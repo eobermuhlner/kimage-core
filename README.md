@@ -770,7 +770,7 @@ format:
     enabled: true               # Whether to debayer raw camera files
     cleanupBadPixels: true      # Remove bad/hot pixels during debayering
     bayerPattern: "RGGB"        # Bayer pattern: RGGB, GRBG, GBRG, BGGR
-    interpolation: "AHD"      # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG
+    interpolation: "RCD"      # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG, RCD
 ```
 
 ### Calibration Configuration
@@ -781,7 +781,7 @@ calibrate:
   debayer:                      # Debayering for calibration frames
     enabled: true
     bayerPattern: "RGGB"
-    interpolation: "AHD"        # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG
+    interpolation: "RCD"        # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG, RCD
   biasDirectory: "bias"         # Directory containing bias frames
   flatDirectory: "flat"         # Directory containing flat frames
   darkflatDirectory: "darkflat" # Directory containing dark flat frames
@@ -926,7 +926,7 @@ enhance:
         enabled: false  # usually done earlier in calibration step
         cleanupBadPixels: true
         bayerPattern: "RGGB"
-        interpolation: "AHD"    # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG
+        interpolation: "RCD"    # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG, RCD
     # Rotation Step
     - rotate:
         angle: 0.0              # Rotation angle: 90, 180, 270, or any angle in degrees
@@ -1127,7 +1127,7 @@ output:
 
 The enhancement pipeline supports these step types (use exactly one per step):
 
-- **`debayer`** - Convert Bayer pattern to RGB (uses AHD by default)
+- **`debayer`** - Convert Bayer pattern to RGB (uses RCD by default)
 - **`rotate`** - Rotate image by specified angle
 - **`crop`** - Crop image to specified rectangle
 - **`whitebalance`** - Apply color correction
@@ -1163,11 +1163,12 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - `None` / `Nearest` / `SuperPixel` / `SuperPixelHalf` — fast but low quality; useful for quick preview or alignment passes
 - `Bilinear` — simple 4-neighbour average; fast, slight colour blurring at edges
 - `Monochrome` — converts Bayer mosaic to luminance only (no colour separation)
-- `AHD` — Adaptive Homogeneity-Directed; good quality, edge-aware; the default
+- `AHD` — Adaptive Homogeneity-Directed; good quality, edge-aware
 - `GLI` — Gradient-Limited Interpolation; similar to AHD with gradient-guided green channel
 - `VNG` — Variable Number of Gradients; selects only low-gradient directions per pixel, reducing zipper artefacts at fine edges; good balance of quality and sharpness
 - `PPG` — Patterned Pixel Grouping; uses hue-transit (ratio) correction for natural colour transitions; works well for high-saturation subjects
-- `AMaZE` — highest quality; multi-pass Laplacian-corrected colour-difference interpolation; slowest but best detail and colour accuracy
+- `AMaZE` — multi-pass Laplacian-corrected colour-difference interpolation; high detail and colour accuracy; slowest algorithm; can produce zipper artifacts in narrowband frames with near-zero Green signal
+- `RCD` — Ratio Corrected Demosaicing; interpolates colour ratios (R/G, B/G) instead of absolute differences; numerically stable when the Green channel contains near-zero signal, making it the recommended choice for dual-narrowband OSC captures; also delivers high-quality results on broadband RGB frames; **the default algorithm**
 
 **Star Detection:**
 - `starThreshold`: 0.1 (more stars, noisier) to 0.5 (fewer stars, cleaner)

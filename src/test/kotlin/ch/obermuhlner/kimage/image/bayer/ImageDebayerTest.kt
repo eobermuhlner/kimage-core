@@ -7,6 +7,7 @@ import ch.obermuhlner.kimage.core.image.bayer.DebayerInterpolation
 import ch.obermuhlner.kimage.core.image.bayer.bayer
 import ch.obermuhlner.kimage.core.image.bayer.debayer
 import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
+import ch.obermuhlner.kimage.core.matrix.values.asXY
 import ch.obermuhlner.kimage.core.matrix.values.values
 import ch.obermuhlner.kimage.image.AbstractImageProcessingTest
 import org.junit.jupiter.api.Assertions.assertAll
@@ -122,6 +123,33 @@ class ImageDebayerTest : AbstractImageProcessingTest() {
         assertTrue(blueMean > 0.1, "RCD Blue channel mean $blueMean should be > 0.1 with near-zero Green signal")
 
         assertReferenceImage("rcd_narrowband_stability", debayered)
+    }
+
+    @Test
+    fun `should RCD debayer not produce colored halos between two bright stars`() {
+        // Two bright R sites at (4,2) and (8,2) flank a dim R site at (6,2) in RGGB.
+        // The Laplacian term: gh = (G_avg) + (2*R_dim - R_bright1 - R_bright2)/4
+        // = 0.05 + (0.1 - 1.8)/4 = -0.375  →  clamped to 0.
+        // Without the fix, gPlane=0 at R(6,2), rRatio explodes to ~5000,
+        // and G(7,2) gets red=clamp(5000*0.05, 0, 1) = 1.0 — a bright colored halo.
+        val width = 20
+        val height = 10
+        val grayMatrix = DoubleMatrix(height, width)
+        val background = 0.05
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                grayMatrix[y, x] = background
+            }
+        }
+        grayMatrix[2, 4] = 0.9  // bright star R site
+        grayMatrix[2, 8] = 0.9  // bright star R site (4 pixels away = pL2/pR2 of R(6,2))
+
+        val bayerImage = MatrixImage(width, height, Channel.Gray to grayMatrix)
+        val debayered = bayerImage.debayer(BayerPattern.RGGB, DebayerInterpolation.RCD)
+
+        // G(7,2) is the G pixel between the two stars; it must not be a bright red halo
+        val redAtHalo = debayered[Channel.Red].asXY()[7, 2]
+        assertTrue(redAtHalo < 0.5, "RCD halo: red at G(7,2) is $redAtHalo, expected < 0.5")
     }
 
     @Test

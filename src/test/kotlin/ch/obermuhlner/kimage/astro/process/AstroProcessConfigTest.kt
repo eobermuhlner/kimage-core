@@ -191,6 +191,31 @@ class AstroProcessConfigTest {
     }
 
     @Test
+    fun `DebayerConfig default interpolation is RCD`() {
+        assertEquals(DebayerInterpolation.RCD, DebayerConfig().interpolation)
+    }
+
+    @Test
+    fun `DebayerConfig without interpolation key deserializes to RCD`() {
+        val yaml = Yaml()
+        val config = yaml.loadAs(
+            "enabled: true\nbayerPattern: RGGB",
+            DebayerConfig::class.java
+        )
+        assertEquals(DebayerInterpolation.RCD, config.interpolation)
+    }
+
+    @Test
+    fun `DebayerConfig with explicit AMaZE deserializes to AMaZE`() {
+        val yaml = Yaml()
+        val config = yaml.loadAs(
+            "enabled: true\nbayerPattern: RGGB\ninterpolation: AMaZE",
+            DebayerConfig::class.java
+        )
+        assertEquals(DebayerInterpolation.AMaZE, config.interpolation)
+    }
+
+    @Test
     fun `DebayerInterpolation RCD deserializes from YAML`() {
         val yaml = Yaml()
         val config = yaml.loadAs(

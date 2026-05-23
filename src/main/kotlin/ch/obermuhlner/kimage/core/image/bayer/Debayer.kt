@@ -818,6 +818,8 @@ fun Image.debayer(
             }
 
             // Step 4: Interpolate R/G ratio at non-R sites
+            // Guard: skip R neighbors whose gPlane ≤ eps to avoid propagating exploded ratios
+            // that arise when the Laplacian correction drove gPlane to 0 at that site.
             for (y in 0 until height) {
                 for (x in 0 until width) {
                     if (!isRSite(x, y)) {
@@ -826,19 +828,19 @@ fun Image.debayer(
                             isBSite(x, y) -> { // B site: diagonal R neighbors
                                 for ((dx, dy) in listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1)) {
                                     val cx = x + dx; val cy = y + dy
-                                    if (inBounds(cx, cy) && isRSite(cx, cy)) neighbors.add(rRatio[cy][cx])
+                                    if (inBounds(cx, cy) && isRSite(cx, cy) && gPlane[cy][cx] > eps) neighbors.add(rRatio[cy][cx])
                                 }
                             }
                             y % 2 == rY -> { // Green in R-row: R neighbors are horizontal
                                 for ((dx, dy) in listOf(-1 to 0, 1 to 0)) {
                                     val cx = x + dx; val cy = y
-                                    if (inBounds(cx, cy) && isRSite(cx, cy)) neighbors.add(rRatio[cy][cx])
+                                    if (inBounds(cx, cy) && isRSite(cx, cy) && gPlane[cy][cx] > eps) neighbors.add(rRatio[cy][cx])
                                 }
                             }
                             else -> { // Green in B-row: R neighbors are vertical
                                 for ((dx, dy) in listOf(0 to -1, 0 to 1)) {
                                     val cx = x; val cy = y + dy
-                                    if (inBounds(cx, cy) && isRSite(cx, cy)) neighbors.add(rRatio[cy][cx])
+                                    if (inBounds(cx, cy) && isRSite(cx, cy) && gPlane[cy][cx] > eps) neighbors.add(rRatio[cy][cx])
                                 }
                             }
                         }
@@ -848,6 +850,7 @@ fun Image.debayer(
             }
 
             // Step 5: Interpolate B/G ratio at non-B sites
+            // Guard: skip B neighbors whose gPlane ≤ eps (same reason as step 4).
             for (y in 0 until height) {
                 for (x in 0 until width) {
                     if (!isBSite(x, y)) {
@@ -856,19 +859,19 @@ fun Image.debayer(
                             isRSite(x, y) -> { // R site: diagonal B neighbors
                                 for ((dx, dy) in listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1)) {
                                     val cx = x + dx; val cy = y + dy
-                                    if (inBounds(cx, cy) && isBSite(cx, cy)) neighbors.add(bRatio[cy][cx])
+                                    if (inBounds(cx, cy) && isBSite(cx, cy) && gPlane[cy][cx] > eps) neighbors.add(bRatio[cy][cx])
                                 }
                             }
                             y % 2 == bY -> { // Green in B-row: B neighbors are horizontal
                                 for ((dx, dy) in listOf(-1 to 0, 1 to 0)) {
                                     val cx = x + dx; val cy = y
-                                    if (inBounds(cx, cy) && isBSite(cx, cy)) neighbors.add(bRatio[cy][cx])
+                                    if (inBounds(cx, cy) && isBSite(cx, cy) && gPlane[cy][cx] > eps) neighbors.add(bRatio[cy][cx])
                                 }
                             }
                             else -> { // Green in R-row: B neighbors are vertical
                                 for ((dx, dy) in listOf(0 to -1, 0 to 1)) {
                                     val cx = x; val cy = y + dy
-                                    if (inBounds(cx, cy) && isBSite(cx, cy)) neighbors.add(bRatio[cy][cx])
+                                    if (inBounds(cx, cy) && isBSite(cx, cy) && gPlane[cy][cx] > eps) neighbors.add(bRatio[cy][cx])
                                 }
                             }
                         }
