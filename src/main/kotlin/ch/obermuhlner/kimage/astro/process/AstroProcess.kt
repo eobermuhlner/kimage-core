@@ -890,7 +890,7 @@ class AstroProcess(val config: ProcessConfig) {
             var image = ImageReader.read(inputFile)
             image = debayerImageIfConfigured(image, config.format.debayer.copy(cleanupBadPixels = false))
 
-            val stars = findStars(image)
+            val stars = findStars(prepareImageForStarFinding(image))
 
             val medianFwmhX = stars.map { it.fwhmX }.median()
             val medianFwmhY = stars.map { it.fwhmY }.median()
@@ -1279,7 +1279,7 @@ class AstroProcess(val config: ProcessConfig) {
         val referenceLight = ImageReader.read(referenceCalibratedFile)
 
         elapsed("Finding reference stars") {
-            referenceStars = findStars(referenceLight, config.align.starThreshold)
+            referenceStars = findStars(prepareImageForStarFinding(referenceLight), config.align.starThreshold)
             referenceImageWidth = referenceLight.width
             referenceImageHeight = referenceLight.height
         }
@@ -1301,7 +1301,7 @@ class AstroProcess(val config: ProcessConfig) {
                     saveTransformMatrix(DoubleMatrix.identity(3), transformFileFor(outputFile))
                     ImageReader.read(referenceCalibratedFile)
                 } else {
-                    val imageStars = elapsed("Finding image stars") { findStars(light, config.align.starThreshold) }
+                    val imageStars = elapsed("Finding image stars") { findStars(prepareImageForStarFinding(light), config.align.starThreshold) }
                     val transform = elapsed("Calculating transformation matrix") {
                         calculateTransformationMatrix(
                             referenceStars.take(config.align.maxStars),
@@ -1857,6 +1857,8 @@ class AstroProcess(val config: ProcessConfig) {
         return Pair(image, dirty)
     }
 
+    private fun prepareImageForStarFinding(image: Image): Image = image.stretchAutoSTF()
+
     private fun extractSingleChannelMatrix(image: Image): ch.obermuhlner.kimage.core.matrix.Matrix {
         return if (image.channels.contains(Channel.Gray)) {
             image[Channel.Gray]
@@ -1888,7 +1890,7 @@ class AstroProcess(val config: ProcessConfig) {
                 )
             } ?: emptyList()
         }
-        return findStars(image, alignConfig.starThreshold).take(alignConfig.maxStars)
+        return findStars(prepareImageForStarFinding(image), alignConfig.starThreshold).take(alignConfig.maxStars)
     }
 
 

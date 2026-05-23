@@ -812,6 +812,8 @@ normalizeBackground:
 ```yaml
 align:
   starThreshold: 0.2            # Star detection threshold (0.1-0.5, lower = more stars)
+                                # Images are automatically pre-stretched before star detection,
+                                # so narrowband images do not need a lower starThreshold
   maxStars: 100                 # Maximum stars to use for alignment (50-500)
   positionTolerance: 2.0        # Pixel tolerance for star position matching (1.0-10.0)
   alignedOutputDirectory: "astro-process/aligned" # Output directory for aligned images
