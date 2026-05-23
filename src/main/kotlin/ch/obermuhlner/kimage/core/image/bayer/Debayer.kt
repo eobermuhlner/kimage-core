@@ -26,7 +26,8 @@ enum class DebayerInterpolation {
     GLI,
     AMaZE,
     VNG,
-    PPG
+    PPG,
+    RCD
 }
 
 fun Image.debayerCleanupBadPixels(
@@ -740,6 +741,151 @@ fun Image.debayer(
                     redMatrixXY[x, y] = clamp(rAcc / cnt * red, 0.0, 1.0)
                     greenMatrixXY[x, y] = clamp(gAcc / cnt * green, 0.0, 1.0)
                     blueMatrixXY[x, y] = clamp(bAcc / cnt * blue, 0.0, 1.0)
+                }
+            }
+        }
+        DebayerInterpolation.RCD -> {
+            val bmos = mosaic.asBoundedXY()
+            fun cfa(x: Int, y: Int): Double = bmos[x, y] ?: 0.0
+            fun inBounds(x: Int, y: Int): Boolean = bmos.isInBounds(x, y)
+            fun isRSite(x: Int, y: Int) = x % 2 == rX && y % 2 == rY
+            fun isBSite(x: Int, y: Int) = x % 2 == bX && y % 2 == bY
+
+            val eps = 1e-5
+
+            val gPlane = Array(height) { DoubleArray(width) }
+            val rRatio = Array(height) { DoubleArray(width) }
+            val bRatio = Array(height) { DoubleArray(width) }
+
+            // Step 1: Copy known Green values
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    if (!isRSite(x, y) && !isBSite(x, y)) {
+                        gPlane[y][x] = cfa(x, y)
+                    }
+                }
+            }
+
+            // Step 2: Interpolate Green at R/B sites using gradient-weighted Laplacian correction
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    if (isRSite(x, y) || isBSite(x, y)) {
+                        val p = cfa(x, y)
+                        val gL = cfa(x - 1, y); val gR = cfa(x + 1, y)
+                        val gU = cfa(x, y - 1); val gD = cfa(x, y + 1)
+                        val pL2 = if (inBounds(x - 2, y)) cfa(x - 2, y) else p
+                        val pR2 = if (inBounds(x + 2, y)) cfa(x + 2, y) else p
+                        val pU2 = if (inBounds(x, y - 2)) cfa(x, y - 2) else p
+                        val pD2 = if (inBounds(x, y + 2)) cfa(x, y + 2) else p
+
+                        val canH = inBounds(x - 1, y) && inBounds(x + 1, y)
+                        val canV = inBounds(x, y - 1) && inBounds(x, y + 1)
+
+                        val gh: Double; val dh: Double
+                        if (canH) {
+                            gh = (gL + gR) / 2.0 + (2.0 * p - pL2 - pR2) / 4.0
+                            dh = (gL - gR).absoluteValue + (p - pL2).absoluteValue + (p - pR2).absoluteValue
+                        } else {
+                            gh = if (inBounds(x - 1, y)) gL else gR
+                            dh = Double.MAX_VALUE / 2.0
+                        }
+
+                        val gv: Double; val dv: Double
+                        if (canV) {
+                            gv = (gU + gD) / 2.0 + (2.0 * p - pU2 - pD2) / 4.0
+                            dv = (gU - gD).absoluteValue + (p - pU2).absoluteValue + (p - pD2).absoluteValue
+                        } else {
+                            gv = if (inBounds(x, y - 1)) gU else gD
+                            dv = Double.MAX_VALUE / 2.0
+                        }
+
+                        val wh = 1.0 / (1.0 + dh)
+                        val wv = 1.0 / (1.0 + dv)
+                        gPlane[y][x] = clamp((wh * gh + wv * gv) / (wh + wv), 0.0, 1.0)
+                    }
+                }
+            }
+
+            // Step 3: Compute color ratios R/G and B/G at known R/B sites
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    if (isRSite(x, y)) {
+                        rRatio[y][x] = cfa(x, y) / (gPlane[y][x] + eps)
+                    } else if (isBSite(x, y)) {
+                        bRatio[y][x] = cfa(x, y) / (gPlane[y][x] + eps)
+                    }
+                }
+            }
+
+            // Step 4: Interpolate R/G ratio at non-R sites
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    if (!isRSite(x, y)) {
+                        val neighbors = mutableListOf<Double>()
+                        when {
+                            isBSite(x, y) -> { // B site: diagonal R neighbors
+                                for ((dx, dy) in listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1)) {
+                                    val cx = x + dx; val cy = y + dy
+                                    if (inBounds(cx, cy) && isRSite(cx, cy)) neighbors.add(rRatio[cy][cx])
+                                }
+                            }
+                            y % 2 == rY -> { // Green in R-row: R neighbors are horizontal
+                                for ((dx, dy) in listOf(-1 to 0, 1 to 0)) {
+                                    val cx = x + dx; val cy = y
+                                    if (inBounds(cx, cy) && isRSite(cx, cy)) neighbors.add(rRatio[cy][cx])
+                                }
+                            }
+                            else -> { // Green in B-row: R neighbors are vertical
+                                for ((dx, dy) in listOf(0 to -1, 0 to 1)) {
+                                    val cx = x; val cy = y + dy
+                                    if (inBounds(cx, cy) && isRSite(cx, cy)) neighbors.add(rRatio[cy][cx])
+                                }
+                            }
+                        }
+                        rRatio[y][x] = if (neighbors.isEmpty()) 1.0 else neighbors.average()
+                    }
+                }
+            }
+
+            // Step 5: Interpolate B/G ratio at non-B sites
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    if (!isBSite(x, y)) {
+                        val neighbors = mutableListOf<Double>()
+                        when {
+                            isRSite(x, y) -> { // R site: diagonal B neighbors
+                                for ((dx, dy) in listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1)) {
+                                    val cx = x + dx; val cy = y + dy
+                                    if (inBounds(cx, cy) && isBSite(cx, cy)) neighbors.add(bRatio[cy][cx])
+                                }
+                            }
+                            y % 2 == bY -> { // Green in B-row: B neighbors are horizontal
+                                for ((dx, dy) in listOf(-1 to 0, 1 to 0)) {
+                                    val cx = x + dx; val cy = y
+                                    if (inBounds(cx, cy) && isBSite(cx, cy)) neighbors.add(bRatio[cy][cx])
+                                }
+                            }
+                            else -> { // Green in R-row: B neighbors are vertical
+                                for ((dx, dy) in listOf(0 to -1, 0 to 1)) {
+                                    val cx = x; val cy = y + dy
+                                    if (inBounds(cx, cy) && isBSite(cx, cy)) neighbors.add(bRatio[cy][cx])
+                                }
+                            }
+                        }
+                        bRatio[y][x] = if (neighbors.isEmpty()) 1.0 else neighbors.average()
+                    }
+                }
+            }
+
+            // Step 6: Recover R and B from ratios; copy to output
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    val g = gPlane[y][x]
+                    val r = if (isRSite(x, y)) cfa(x, y) else clamp(rRatio[y][x] * g, 0.0, 1.0)
+                    val b = if (isBSite(x, y)) cfa(x, y) else clamp(bRatio[y][x] * g, 0.0, 1.0)
+                    redMatrixXY[x, y] = r * red
+                    greenMatrixXY[x, y] = g * green
+                    blueMatrixXY[x, y] = b * blue
                 }
             }
         }

@@ -73,6 +73,24 @@ class ImageDebayerTest : AbstractImageProcessingTest() {
     }
 
     @Test
+    fun `should RCD debayer respect gain multipliers`() {
+        val image = readTestImage()
+        val bayerImage = image.bayer(BayerPattern.RGGB)
+
+        val rcd1 = bayerImage.debayer(BayerPattern.RGGB, DebayerInterpolation.RCD, red = 1.0)
+        val rcd2red = bayerImage.debayer(BayerPattern.RGGB, DebayerInterpolation.RCD, red = 2.0)
+        val rcd2blue = bayerImage.debayer(BayerPattern.RGGB, DebayerInterpolation.RCD, blue = 2.0)
+
+        val redMean1 = rcd1[Channel.Red].values().average()
+        val redMean2 = rcd2red[Channel.Red].values().average()
+        assertTrue(redMean2 > redMean1, "RCD red=2.0 red-mean $redMean2 should be > red=1.0 red-mean $redMean1")
+
+        val blueMean1 = rcd1[Channel.Blue].values().average()
+        val blueMean2 = rcd2blue[Channel.Blue].values().average()
+        assertTrue(blueMean2 > blueMean1, "RCD blue=2.0 blue-mean $blueMean2 should be > blue=1.0 blue-mean $blueMean1")
+    }
+
+    @Test
     fun `should GLI debayer edge pixels without artifacts`() {
         val grayMatrix = DoubleMatrix(6, 6)
         for (y in 0 until 6) {

@@ -2,9 +2,11 @@ package ch.obermuhlner.kimage.astro.process
 
 import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionConfig
 import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionMode
+import ch.obermuhlner.kimage.core.image.bayer.DebayerInterpolation
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.yaml.snakeyaml.Yaml
 
 class AstroProcessConfigTest {
 
@@ -186,5 +188,15 @@ class AstroProcessConfigTest {
         assertEquals(0.0, cfg.blue.red)
         assertEquals(0.0, cfg.blue.green)
         assertEquals(1.0, cfg.blue.blue)
+    }
+
+    @Test
+    fun `DebayerInterpolation RCD deserializes from YAML`() {
+        val yaml = Yaml()
+        val config = yaml.loadAs(
+            "enabled: true\nbayerPattern: RGGB\ninterpolation: RCD",
+            DebayerConfig::class.java
+        )
+        assertEquals(DebayerInterpolation.RCD, config.interpolation)
     }
 }
