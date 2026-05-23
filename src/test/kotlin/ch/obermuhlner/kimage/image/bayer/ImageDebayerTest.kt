@@ -11,6 +11,7 @@ import ch.obermuhlner.kimage.core.matrix.values.asXY
 import ch.obermuhlner.kimage.core.matrix.values.values
 import ch.obermuhlner.kimage.image.AbstractImageProcessingTest
 import org.junit.jupiter.api.Assertions.assertAll
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -150,6 +151,58 @@ class ImageDebayerTest : AbstractImageProcessingTest() {
         // G(7,2) is the G pixel between the two stars; it must not be a bright red halo
         val redAtHalo = debayered[Channel.Red].asXY()[7, 2]
         assertTrue(redAtHalo < 0.5, "RCD halo: red at G(7,2) is $redAtHalo, expected < 0.5")
+    }
+
+    @Test
+    fun `should VNG debayer uniform gray to same value in all channels`() {
+        // For a uniform-value mosaic every gradient is 0, so every direction estimate equals
+        // the center value. All channels must reproduce that value exactly.
+        val value = 0.5
+        val width = 8
+        val height = 8
+        val grayMatrix = DoubleMatrix(height, width)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                grayMatrix[y, x] = value
+            }
+        }
+        val bayerImage = MatrixImage(width, height, Channel.Gray to grayMatrix)
+
+        for (pattern in BayerPattern.entries) {
+            val result = bayerImage.debayer(pattern, DebayerInterpolation.VNG)
+            for (channel in listOf(Channel.Red, Channel.Green, Channel.Blue)) {
+                val matrixXY = result[channel].asXY()
+                for (y in 0 until height) {
+                    for (x in 0 until width) {
+                        assertEquals(value, matrixXY[x, y], 1e-6,
+                            "VNG $pattern: $channel at ($x,$y)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `should VNG debayer produce valid range and no NaN for all Bayer patterns`() {
+        val image = readTestImage()
+        for (pattern in BayerPattern.entries) {
+            val result = image.bayer(pattern).debayer(pattern, DebayerInterpolation.VNG)
+            for (channel in listOf(Channel.Red, Channel.Green, Channel.Blue)) {
+                val vals = result[channel].values().toList()
+                assertFalse(vals.any { it.isNaN() }, "VNG $pattern $channel must not contain NaN")
+                assertFalse(vals.any { it.isInfinite() }, "VNG $pattern $channel must not contain Inf")
+                assertTrue(vals.all { it in 0.0..1.0 }, "VNG $pattern $channel must be in [0,1]")
+            }
+        }
+    }
+
+    @Test
+    fun `should VNG debayer gradient image match reference for all Bayer patterns`() {
+        val image = createGradientTestImage(16, 16)
+        for (pattern in BayerPattern.entries) {
+            val result = image.bayer(pattern).debayer(pattern, DebayerInterpolation.VNG)
+            assertReferenceImage("vng_gradient_${pattern.name}", result)
+        }
     }
 
     @Test

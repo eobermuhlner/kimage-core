@@ -632,23 +632,24 @@ fun Image.debayer(
             fun isRSite(x: Int, y: Int) = x % 2 == rX && y % 2 == rY
             fun isBSite(x: Int, y: Int) = x % 2 == bX && y % 2 == bY
 
-            val dirs = arrayOf(
-                0 to -1, 1 to -1, 1 to 0, 1 to 1,
-                0 to 1, -1 to 1, -1 to 0, -1 to -1
-            )
+            // Two IntArrays instead of Array<Pair<Int,Int>> to avoid boxing
+            val dirDX = intArrayOf(0, 1, 1, 1, 0, -1, -1, -1)
+            val dirDY = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
+
+            // Hoisted outside pixel loop — reused each iteration to avoid 36M allocations
+            val grads = DoubleArray(8)
+            val rEsts = DoubleArray(8)
+            val gEsts = DoubleArray(8)
+            val bEsts = DoubleArray(8)
 
             for (y in 0 until height) {
                 for (x in 0 until width) {
                     val isR = isRSite(x, y)
                     val isB = isBSite(x, y)
+                    val center = cfa(x, y)
 
-                    val grads = DoubleArray(8)
-                    val rEsts = DoubleArray(8)
-                    val gEsts = DoubleArray(8)
-                    val bEsts = DoubleArray(8)
-
-                    for (i in dirs.indices) {
-                        val (ddx, ddy) = dirs[i]
+                    for (i in 0 until 8) {
+                        val ddx = dirDX[i]; val ddy = dirDY[i]
                         val nx1 = x + ddx; val ny1 = y + ddy
                         val nxN1 = x - ddx; val nyN1 = y - ddy
                         val nx2 = x + 2 * ddx; val ny2 = y + 2 * ddy
@@ -657,7 +658,7 @@ fun Image.debayer(
                             (cfa(nx1, ny1) - cfa(nxN1, nyN1)).absoluteValue
                         else Double.MAX_VALUE / 4.0
                         val sameStep = if (bmos.isInBounds(nx2, ny2))
-                            (cfa(x, y) - cfa(nx2, ny2)).absoluteValue
+                            (center - cfa(nx2, ny2)).absoluteValue
                         else 0.0
                         grads[i] = crossGrad + sameStep
 
@@ -667,58 +668,90 @@ fun Image.debayer(
 
                         when {
                             isR -> {
-                                rEsts[i] = cfa(x, y)
+                                rEsts[i] = center
                                 if (isAxisDir) {
-                                    gEsts[i] = if (bmos.isInBounds(nx1, ny1)) cfa(nx1, ny1) else cfa(x, y)
-                                    bEsts[i] = listOf(bmos[nx1 + perpDx, ny1 + perpDy], bmos[nx1 - perpDx, ny1 - perpDy]).average()
-                                        .let { if (it.isNaN()) cfa(x, y) else it }
+                                    gEsts[i] = if (bmos.isInBounds(nx1, ny1)) cfa(nx1, ny1) else center
+                                    val v1 = bmos[nx1 + perpDx, ny1 + perpDy]
+                                    val v2 = bmos[nx1 - perpDx, ny1 - perpDy]
+                                    bEsts[i] = when {
+                                        v1 != null && v2 != null -> (v1 + v2) / 2.0
+                                        v1 != null -> v1
+                                        v2 != null -> v2
+                                        else -> center
+                                    }
                                 } else {
-                                    bEsts[i] = if (bmos.isInBounds(nx1, ny1)) cfa(nx1, ny1) else cfa(x, y)
-                                    gEsts[i] = listOf(bmos[x + ddx, y], bmos[x, y + ddy]).average()
-                                        .let { if (it.isNaN()) cfa(x, y) else it }
+                                    bEsts[i] = if (bmos.isInBounds(nx1, ny1)) cfa(nx1, ny1) else center
+                                    val v1 = bmos[x + ddx, y]
+                                    val v2 = bmos[x, y + ddy]
+                                    gEsts[i] = when {
+                                        v1 != null && v2 != null -> (v1 + v2) / 2.0
+                                        v1 != null -> v1
+                                        v2 != null -> v2
+                                        else -> center
+                                    }
                                 }
                             }
                             isB -> {
-                                bEsts[i] = cfa(x, y)
+                                bEsts[i] = center
                                 if (isAxisDir) {
-                                    gEsts[i] = if (bmos.isInBounds(nx1, ny1)) cfa(nx1, ny1) else cfa(x, y)
-                                    rEsts[i] = listOf(bmos[nx1 + perpDx, ny1 + perpDy], bmos[nx1 - perpDx, ny1 - perpDy]).average()
-                                        .let { if (it.isNaN()) cfa(x, y) else it }
+                                    gEsts[i] = if (bmos.isInBounds(nx1, ny1)) cfa(nx1, ny1) else center
+                                    val v1 = bmos[nx1 + perpDx, ny1 + perpDy]
+                                    val v2 = bmos[nx1 - perpDx, ny1 - perpDy]
+                                    rEsts[i] = when {
+                                        v1 != null && v2 != null -> (v1 + v2) / 2.0
+                                        v1 != null -> v1
+                                        v2 != null -> v2
+                                        else -> center
+                                    }
                                 } else {
-                                    rEsts[i] = if (bmos.isInBounds(nx1, ny1)) cfa(nx1, ny1) else cfa(x, y)
-                                    gEsts[i] = listOf(bmos[x + ddx, y], bmos[x, y + ddy]).average()
-                                        .let { if (it.isNaN()) cfa(x, y) else it }
+                                    rEsts[i] = if (bmos.isInBounds(nx1, ny1)) cfa(nx1, ny1) else center
+                                    val v1 = bmos[x + ddx, y]
+                                    val v2 = bmos[x, y + ddy]
+                                    gEsts[i] = when {
+                                        v1 != null && v2 != null -> (v1 + v2) / 2.0
+                                        v1 != null -> v1
+                                        v2 != null -> v2
+                                        else -> center
+                                    }
                                 }
                             }
                             else -> { // Green pixel
-                                gEsts[i] = cfa(x, y)
+                                gEsts[i] = center
                                 if (isAxisDir) {
                                     when {
                                         bmos.isInBounds(nx1, ny1) && isRSite(nx1, ny1) -> {
                                             rEsts[i] = cfa(nx1, ny1)
-                                            bEsts[i] = listOf(bmos[x + perpDx, y + perpDy], bmos[x - perpDx, y - perpDy]).average()
-                                                .let { if (it.isNaN()) cfa(x, y) else it }
+                                            val v1 = bmos[x + perpDx, y + perpDy]
+                                            val v2 = bmos[x - perpDx, y - perpDy]
+                                            bEsts[i] = when {
+                                                v1 != null && v2 != null -> (v1 + v2) / 2.0
+                                                v1 != null -> v1
+                                                v2 != null -> v2
+                                                else -> center
+                                            }
                                         }
                                         bmos.isInBounds(nx1, ny1) && isBSite(nx1, ny1) -> {
                                             bEsts[i] = cfa(nx1, ny1)
-                                            rEsts[i] = listOf(bmos[x + perpDx, y + perpDy], bmos[x - perpDx, y - perpDy]).average()
-                                                .let { if (it.isNaN()) cfa(x, y) else it }
+                                            val v1 = bmos[x + perpDx, y + perpDy]
+                                            val v2 = bmos[x - perpDx, y - perpDy]
+                                            rEsts[i] = when {
+                                                v1 != null && v2 != null -> (v1 + v2) / 2.0
+                                                v1 != null -> v1
+                                                v2 != null -> v2
+                                                else -> center
+                                            }
                                         }
-                                        else -> { rEsts[i] = cfa(x, y); bEsts[i] = cfa(x, y) }
+                                        else -> { rEsts[i] = center; bEsts[i] = center }
                                     }
                                 } else {
                                     // Diagonal from Green hits another Green; estimate R/B from axis neighbors
                                     var rSum = 0.0; var rCnt = 0; var bSum = 0.0; var bCnt = 0
-                                    for ((px, py) in listOf(x - 1 to y, x + 1 to y, x to y - 1, x to y + 1)) {
-                                        if (bmos.isInBounds(px, py)) {
-                                            when {
-                                                isRSite(px, py) -> { rSum += cfa(px, py); rCnt++ }
-                                                isBSite(px, py) -> { bSum += cfa(px, py); bCnt++ }
-                                            }
-                                        }
-                                    }
-                                    rEsts[i] = if (rCnt > 0) rSum / rCnt else cfa(x, y)
-                                    bEsts[i] = if (bCnt > 0) bSum / bCnt else cfa(x, y)
+                                    if (bmos.isInBounds(x - 1, y)) { val s = x - 1; when { isRSite(s, y) -> { rSum += cfa(s, y); rCnt++ }; isBSite(s, y) -> { bSum += cfa(s, y); bCnt++ } } }
+                                    if (bmos.isInBounds(x + 1, y)) { val s = x + 1; when { isRSite(s, y) -> { rSum += cfa(s, y); rCnt++ }; isBSite(s, y) -> { bSum += cfa(s, y); bCnt++ } } }
+                                    if (bmos.isInBounds(x, y - 1)) { val s = y - 1; when { isRSite(x, s) -> { rSum += cfa(x, s); rCnt++ }; isBSite(x, s) -> { bSum += cfa(x, s); bCnt++ } } }
+                                    if (bmos.isInBounds(x, y + 1)) { val s = y + 1; when { isRSite(x, s) -> { rSum += cfa(x, s); rCnt++ }; isBSite(x, s) -> { bSum += cfa(x, s); bCnt++ } } }
+                                    rEsts[i] = if (rCnt > 0) rSum / rCnt else center
+                                    bEsts[i] = if (bCnt > 0) bSum / bCnt else center
                                 }
                             }
                         }
@@ -728,13 +761,13 @@ fun Image.debayer(
                     val threshold = minGrad * 1.5
 
                     var rAcc = 0.0; var gAcc = 0.0; var bAcc = 0.0; var cnt = 0
-                    for (i in dirs.indices) {
+                    for (i in 0 until 8) {
                         if (grads[i] <= threshold + 1e-10) {
                             rAcc += rEsts[i]; gAcc += gEsts[i]; bAcc += bEsts[i]; cnt++
                         }
                     }
                     if (cnt == 0) {
-                        for (i in dirs.indices) { rAcc += rEsts[i]; gAcc += gEsts[i]; bAcc += bEsts[i] }
+                        for (i in 0 until 8) { rAcc += rEsts[i]; gAcc += gEsts[i]; bAcc += bEsts[i] }
                         cnt = 8
                     }
 
