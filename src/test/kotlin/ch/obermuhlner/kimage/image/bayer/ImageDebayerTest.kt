@@ -10,6 +10,7 @@ import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
 import ch.obermuhlner.kimage.core.matrix.values.values
 import ch.obermuhlner.kimage.image.AbstractImageProcessingTest
 import org.junit.jupiter.api.Assertions.assertAll
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -88,6 +89,39 @@ class ImageDebayerTest : AbstractImageProcessingTest() {
         val blueMean1 = rcd1[Channel.Blue].values().average()
         val blueMean2 = rcd2blue[Channel.Blue].values().average()
         assertTrue(blueMean2 > blueMean1, "RCD blue=2.0 blue-mean $blueMean2 should be > blue=1.0 blue-mean $blueMean1")
+    }
+
+    @Test
+    fun `should RCD debayer be stable with near-zero green signal`() {
+        val width = 20
+        val height = 20
+        val grayMatrix = DoubleMatrix(height, width)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                grayMatrix[y, x] = when {
+                    x % 2 == 0 && y % 2 == 0 -> 0.2 + 0.6 * x / (width - 1).toDouble()
+                    x % 2 == 1 && y % 2 == 1 -> 0.2 + 0.6 * x / (width - 1).toDouble()
+                    else -> 0.0
+                }
+            }
+        }
+        val narrowbandMosaic = MatrixImage(width, height, Channel.Gray to grayMatrix)
+
+        val debayered = narrowbandMosaic.debayer(BayerPattern.RGGB, DebayerInterpolation.RCD)
+
+        for (channel in listOf(Channel.Red, Channel.Green, Channel.Blue)) {
+            val vals = debayered[channel].values().toList()
+            assertFalse(vals.any { it.isNaN() }, "Channel $channel must not contain NaN")
+            assertFalse(vals.any { it.isInfinite() }, "Channel $channel must not contain Infinity")
+            assertTrue(vals.all { it in 0.0..1.0 }, "Channel $channel must be in [0.0, 1.0]")
+        }
+
+        val redMean = debayered[Channel.Red].values().average()
+        val blueMean = debayered[Channel.Blue].values().average()
+        assertTrue(redMean > 0.1, "RCD Red channel mean $redMean should be > 0.1 with near-zero Green signal")
+        assertTrue(blueMean > 0.1, "RCD Blue channel mean $blueMean should be > 0.1 with near-zero Green signal")
+
+        assertReferenceImage("rcd_narrowband_stability", debayered)
     }
 
     @Test
