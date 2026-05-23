@@ -8,13 +8,7 @@ import ch.obermuhlner.kimage.astro.annotate.DeepSkyObjects
 import ch.obermuhlner.kimage.astro.annotate.WCSConverter
 import ch.obermuhlner.kimage.astro.annotate.WCSParser
 import ch.obermuhlner.kimage.astro.background.*
-import ch.obermuhlner.kimage.astro.color.histogram
-import ch.obermuhlner.kimage.astro.color.stretchAutoSTF
-import ch.obermuhlner.kimage.astro.color.stretchLinearPercentile
-import ch.obermuhlner.kimage.astro.color.stretchAsinh
-import ch.obermuhlner.kimage.astro.color.stretchGHS
-import ch.obermuhlner.kimage.astro.color.stretchMasked
-import ch.obermuhlner.kimage.astro.color.stretchSigmoidLike
+import ch.obermuhlner.kimage.astro.color.*
 import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionConfig
 import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionMode
 import ch.obermuhlner.kimage.astro.cosmetic.cosmeticCorrect
@@ -26,7 +20,6 @@ import ch.obermuhlner.kimage.core.image.bayer.DebayerInterpolation
 import ch.obermuhlner.kimage.core.image.bayer.debayer
 import ch.obermuhlner.kimage.core.image.bayer.findBayerBadPixels
 import ch.obermuhlner.kimage.core.image.crop.crop
-import ch.obermuhlner.kimage.core.image.div
 import ch.obermuhlner.kimage.core.image.filter.*
 import ch.obermuhlner.kimage.core.image.hdr.highDynamicRange
 import ch.obermuhlner.kimage.core.image.histogram.histogramImage
@@ -34,22 +27,20 @@ import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.io.ImageWriter
 import ch.obermuhlner.kimage.core.image.lrgb.replaceBrightness
 import ch.obermuhlner.kimage.core.image.noise.*
-import ch.obermuhlner.kimage.core.image.plus
+import ch.obermuhlner.kimage.core.image.remap.remapChannels
 import ch.obermuhlner.kimage.core.image.stack.*
-import ch.obermuhlner.kimage.core.image.stack.StackConfig as CoreStackConfig
-import ch.obermuhlner.kimage.core.matrix.FloatMatrix
 import ch.obermuhlner.kimage.core.image.statistics.normalizeImage
 import ch.obermuhlner.kimage.core.image.transform.rotateLeft
 import ch.obermuhlner.kimage.core.image.transform.rotateRight
 import ch.obermuhlner.kimage.core.image.values.applyEach
 import ch.obermuhlner.kimage.core.image.values.onEach
 import ch.obermuhlner.kimage.core.image.values.values
-import ch.obermuhlner.kimage.core.image.whitebalance.applyWhitebalance
 import ch.obermuhlner.kimage.core.image.whitebalance.applyWhitebalanceCustom
 import ch.obermuhlner.kimage.core.image.whitebalance.applyWhitebalanceGlobal
 import ch.obermuhlner.kimage.core.image.whitebalance.applyWhitebalanceLocal
 import ch.obermuhlner.kimage.core.math.*
 import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
+import ch.obermuhlner.kimage.core.matrix.FloatMatrix
 import ch.obermuhlner.kimage.core.matrix.values.values
 import ch.obermuhlner.kimage.util.elapsed
 import org.yaml.snakeyaml.Yaml
@@ -57,6 +48,7 @@ import java.io.File
 import java.nio.file.Paths
 import java.util.*
 import kotlin.math.*
+import ch.obermuhlner.kimage.core.image.stack.StackConfig as CoreStackConfig
 
 data class ProcessConfig(
     var quick: Boolean = false,
@@ -317,6 +309,7 @@ data class EnhanceStepConfig(
     var maskedProcess: MaskedProcessConfig? = null,
     var quantize: QuantizeConfig? = null,
     var edge: EdgeConfig? = null,
+    var remapChannels: RemapChannelsConfig? = null,
     var addToHighDynamicRange: Boolean = false,
 ) {
     val type: EnhanceStepType
@@ -348,6 +341,7 @@ data class EnhanceStepConfig(
             maskedProcess != null -> EnhanceStepType.MaskedProcess
             quantize != null -> EnhanceStepType.Quantize
             edge != null -> EnhanceStepType.Edge
+            remapChannels != null -> EnhanceStepType.RemapChannels
             else -> throw IllegalArgumentException("No enhancement step configuration found")
         }
 }
@@ -380,6 +374,7 @@ enum class EnhanceStepType {
     MaskedProcess,
     Quantize,
     Edge,
+    RemapChannels,
 }
 
 data class HighDynamicRangeConfig(
@@ -548,6 +543,18 @@ data class EdgeConfig(
     var strength: Double = 1.0,
 )
 
+data class RemapChannelWeightsConfig(
+    var red: Double = 0.0,
+    var green: Double = 0.0,
+    var blue: Double = 0.0,
+)
+
+data class RemapChannelsConfig(
+    var red: RemapChannelWeightsConfig = RemapChannelWeightsConfig(red = 1.0),
+    var green: RemapChannelWeightsConfig = RemapChannelWeightsConfig(green = 1.0),
+    var blue: RemapChannelWeightsConfig = RemapChannelWeightsConfig(blue = 1.0),
+)
+
 data class UnsharpMaskConfig(
     var radius: Int = 1,
     var strength: Double = 1.0,
@@ -598,10 +605,10 @@ data class ExtractStarsConfig(
     var softMaskBlurRadius: Int = 5,
     var inpaint: InpaintAlgorithm = InpaintAlgorithm.Erosion,
     var starImageAlgorithm: StarImageAlgorithm = StarImageAlgorithm.Subtract,
-    var mergeAlgorithm: MergeAlgorithm = MergeAlgorithm.LinearSoftBlend,
+    var mergeAlgorithm: MergeAlgorithm = MergeAlgorithm.AdditiveMerge,
     var starsBranch: BranchConfig = BranchConfig(name = "stars"),
     var backgroundBranch: BranchConfig = BranchConfig(name = "background"),
-    var starThreshold: Double = 0.2,
+    var starThreshold: Double = 0.1,
     var channel: Channel = Channel.Gray,
     // Star mask algorithm selection (default preserves original behaviour)
     var starMaskAlgorithm: StarMaskAlgorithm = StarMaskAlgorithm.FwhmEllipse,
@@ -1812,6 +1819,21 @@ class AstroProcess(val config: ProcessConfig) {
                         if (cfg.strength == 1.0) edgeImage
                         else edgeImage.onEach { v -> (v * cfg.strength).coerceIn(0.0, 1.0) }
                     }
+
+                    EnhanceStepType.RemapChannels -> {
+                        val cfg = enhanceStepConfig.remapChannels!!
+                        it.remapChannels(
+                            redFromRed = cfg.red.red,
+                            redFromGreen = cfg.red.green,
+                            redFromBlue = cfg.red.blue,
+                            greenFromRed = cfg.green.red,
+                            greenFromGreen = cfg.green.green,
+                            greenFromBlue = cfg.green.blue,
+                            blueFromRed = cfg.blue.red,
+                            blueFromGreen = cfg.blue.green,
+                            blueFromBlue = cfg.blue.blue,
+                        )
+                    }
                 }
                 val stepResultImage = enhanceStepConfig.highlightProtection?.let { hp ->
                     it.stretchMasked(hp.threshold, rawResult)
@@ -1920,6 +1942,14 @@ class AstroProcess(val config: ProcessConfig) {
         val backgroundCacheDir = subCacheDir.resolve(cfg.backgroundBranch.name.ifEmpty { "background" })
         starsCacheDir.mkdirs()
         backgroundCacheDir.mkdirs()
+
+        // Write the initial separated star and background images to cache for inspection
+        elapsed("  Writing initial star image") {
+            ImageWriter.write(starImage, starsCacheDir.resolve("step_0.${formatConfig.outputImageExtension}"))
+        }
+        elapsed("  Writing initial background image") {
+            ImageWriter.write(backgroundImage, backgroundCacheDir.resolve("step_0.${formatConfig.outputImageExtension}"))
+        }
 
         val processedStars = processEnhanceSteps(starImage, dirty, cfg.starsBranch.steps, formatConfig, enhanceConfig, starsCacheDir, sourceRegistry).first
         val processedBackground = processEnhanceSteps(backgroundImage, dirty, cfg.backgroundBranch.steps, formatConfig, enhanceConfig, backgroundCacheDir, sourceRegistry).first

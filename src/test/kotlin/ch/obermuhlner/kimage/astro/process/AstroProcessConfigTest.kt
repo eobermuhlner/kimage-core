@@ -76,6 +76,7 @@ class AstroProcessConfigTest {
         assertEquals(EnhanceStepType.MaskedProcess, EnhanceStepConfig(maskedProcess = MaskedProcessConfig()).type)
         assertEquals(EnhanceStepType.Quantize, EnhanceStepConfig(quantize = QuantizeConfig()).type)
         assertEquals(EnhanceStepType.Edge, EnhanceStepConfig(edge = EdgeConfig()).type)
+        assertEquals(EnhanceStepType.RemapChannels, EnhanceStepConfig(remapChannels = RemapChannelsConfig()).type)
     }
 
     @Test
@@ -100,7 +101,7 @@ class AstroProcessConfigTest {
         assertEquals(5, config.softMaskBlurRadius)
         assertEquals(InpaintAlgorithm.Erosion, config.inpaint)
         assertEquals(StarImageAlgorithm.Subtract, config.starImageAlgorithm)
-        assertEquals(MergeAlgorithm.LinearSoftBlend, config.mergeAlgorithm)
+        assertEquals(MergeAlgorithm.AdditiveMerge, config.mergeAlgorithm)
     }
 
     @Test
@@ -171,5 +172,19 @@ class AstroProcessConfigTest {
         assertEquals(1.5, cfg.power)
         assertEquals(0.01, cfg.offset)
         assertEquals(FixPointType.FourCorners, cfg.fixPoints.type)
+    }
+
+    @Test
+    fun `RemapChannelsConfig has identity matrix defaults`() {
+        val cfg = RemapChannelsConfig()
+        assertEquals(1.0, cfg.red.red)
+        assertEquals(0.0, cfg.red.green)
+        assertEquals(0.0, cfg.red.blue)
+        assertEquals(0.0, cfg.green.red)
+        assertEquals(1.0, cfg.green.green)
+        assertEquals(0.0, cfg.green.blue)
+        assertEquals(0.0, cfg.blue.red)
+        assertEquals(0.0, cfg.blue.green)
+        assertEquals(1.0, cfg.blue.blue)
     }
 }

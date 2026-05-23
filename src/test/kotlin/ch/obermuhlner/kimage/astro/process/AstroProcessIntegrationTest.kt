@@ -3,14 +3,10 @@ package ch.obermuhlner.kimage.astro.process
 import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.bayer.BayerPattern
 import ch.obermuhlner.kimage.core.image.bayer.DebayerInterpolation
-import ch.obermuhlner.kimage.core.image.stack.DrizzleConfig
-import ch.obermuhlner.kimage.core.image.stack.DrizzleCropConfig
-import ch.obermuhlner.kimage.core.image.stack.DrizzleKernel
-import ch.obermuhlner.kimage.core.image.stack.DrizzleRejection
-import ch.obermuhlner.kimage.core.image.stack.StackAlgorithm
-import kotlin.math.abs
+import ch.obermuhlner.kimage.core.image.stack.*
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.math.abs
 
 class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
 
@@ -878,41 +874,10 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
     }
 
     @Test
-    fun `processAstro runs with enhance using extractStars with inpainting`() {
-        initTestRun()
-        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
-
-        val config = ProcessConfig(
-            format = FormatConfig(
-                inputImageExtension = "png",
-                outputImageExtension = "png",
-                debayer = DebayerConfig(enabled = false)
-            ),
-            calibrate = CalibrateConfig(enabled = false),
-            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
-            align = AlignConfig(),
-            stack = StackConfig(algorithm = StackAlgorithm.Median),
-            enhance = EnhanceConfig(
-                steps = mutableListOf(
-                    EnhanceStepConfig(
-                        extractStars = ExtractStarsConfig(
-                            inpaint = InpaintAlgorithm.Erosion
-                        )
-                    )
-                )
-            ),
-            output = OutputFormatConfig(
-                outputName = "test_output",
-                outputImageExtensions = mutableListOf("png"),
-            )
-        )
-
-        assertAstroProcess(config)
-    }
-
-    @Test
     fun `processAstro runs with enhance using extractStars with SoftMaskedMultiply`() {
         initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
         createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
 
         val config = ProcessConfig(
@@ -931,9 +896,516 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
                         extractStars = ExtractStarsConfig(
                             inpaint = InpaintAlgorithm.Erosion,
                             starImageAlgorithm = StarImageAlgorithm.SoftMaskedMultiply,
-                            mergeAlgorithm = MergeAlgorithm.AdditiveMerge,
-                            starsBranch = BranchConfig(name = "stars", steps = mutableListOf(EnhanceStepConfig(autoStretch = AutoStretchConfig()))),
-                            backgroundBranch = BranchConfig(name = "background", steps = mutableListOf(EnhanceStepConfig(autoStretch = AutoStretchConfig())))
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf()
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(
+                                        autoStretch = AutoStretchConfig()
+                                    ),
+                                    EnhanceStepConfig(
+                                        sigmoid =  SigmoidConfig(
+                                            midpoint = 0.3,
+                                            strength = 1.2,
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars with FwhmEllipse starMaskAlgorithm`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false, addReadNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            starMaskAlgorithm = StarMaskAlgorithm.FwhmEllipse,
+                            factor = 2.0,
+                            starThreshold = 0.2,
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf()
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(
+                                        autoStretch = AutoStretchConfig()
+                                    ),
+                                    EnhanceStepConfig(
+                                        sigmoid =  SigmoidConfig(
+                                            midpoint = 0.3,
+                                            strength = 1.2,
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars with WhiteTopHat starMaskAlgorithm`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            starMaskAlgorithm = StarMaskAlgorithm.WhiteTopHat,
+                            diskRadius = 5,
+                            maskThreshold = 0.05,
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf()
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(
+                                        autoStretch = AutoStretchConfig()
+                                    ),
+                                    EnhanceStepConfig(
+                                        sigmoid =  SigmoidConfig(
+                                            midpoint = 0.3,
+                                            strength = 1.2,
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars with GaussianBlurDiff starMaskAlgorithm`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            starMaskAlgorithm = StarMaskAlgorithm.GaussianBlurDiff,
+                            blurRadius = 15,
+                            maskThreshold = 0.05,
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf()
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(
+                                        autoStretch = AutoStretchConfig()
+                                    ),
+                                    EnhanceStepConfig(
+                                        sigmoid =  SigmoidConfig(
+                                            midpoint = 0.3,
+                                            strength = 1.2,
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars with DifferenceOfGaussians starMaskAlgorithm`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            starMaskAlgorithm = StarMaskAlgorithm.DifferenceOfGaussians,
+                            dogRadius1 = 2,
+                            dogRadius2 = 8,
+                            maskThreshold = 0.05,
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf()
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(
+                                        autoStretch = AutoStretchConfig()
+                                    ),
+                                    EnhanceStepConfig(
+                                        sigmoid =  SigmoidConfig(
+                                            midpoint = 0.3,
+                                            strength = 1.4,
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars with RegionGrowing starMaskAlgorithm`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            starMaskAlgorithm = StarMaskAlgorithm.RegionGrowing,
+                            growthFactor = 0.5,
+                            starThreshold = 0.2,
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf()
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(
+                                        autoStretch = AutoStretchConfig()
+                                    ),
+                                    EnhanceStepConfig(
+                                        sigmoid =  SigmoidConfig(
+                                            midpoint = 0.3,
+                                            strength = 1.2,
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars with GaussianPsfFit starMaskAlgorithm`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            starMaskAlgorithm = StarMaskAlgorithm.GaussianPsfFit,
+                            factor = 2.0,
+                            starThreshold = 0.2,
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf()
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(
+                                        autoStretch = AutoStretchConfig()
+                                    ),
+                                    EnhanceStepConfig(
+                                        sigmoid =  SigmoidConfig(
+                                            midpoint = 0.3,
+                                            strength = 1.2,
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars with AdaptiveLocalThreshold starMaskAlgorithm`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            starMaskAlgorithm = StarMaskAlgorithm.AdaptiveLocalThreshold,
+                            windowRadius = 8,
+                            kappa = 1.5,
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf()
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(
+                                        autoStretch = AutoStretchConfig()
+                                    ),
+                                    EnhanceStepConfig(
+                                        sigmoid =  SigmoidConfig(
+                                            midpoint = 0.3,
+                                            strength = 1.2,
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars with LuminancePercentile starMaskAlgorithm`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            starMaskAlgorithm = StarMaskAlgorithm.LuminancePercentile,
+                            percentile = 0.98,
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf()
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(
+                                        autoStretch = AutoStretchConfig()
+                                    ),
+                                    EnhanceStepConfig(
+                                        sigmoid =  SigmoidConfig(
+                                            midpoint = 0.3,
+                                            strength = 1.2,
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars without branch configs`() {
+        // This test demonstrates extractStars behavior when starsBranch and backgroundBranch
+        // are not explicitly configured (using defaults with empty steps).
+        // The star and background images pass through unmodified and are merged.
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            // Using defaults: starsBranch and backgroundBranch have empty steps
+                            // This means star/background images pass through without processing
+                            inpaint = InpaintAlgorithm.Erosion,
+                            starMaskAlgorithm = StarMaskAlgorithm.FwhmEllipse
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `extractStars writes initial star and background images to cache directory`() {
+        // Verify that the initial separated star and background images are written
+        // to the step cache directory before any branch processing occurs.
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            inpaint = InpaintAlgorithm.Erosion,
+                            starImageAlgorithm = StarImageAlgorithm.Subtract,
+                            starsBranch = BranchConfig(name = "stars", steps = mutableListOf()),
+                            backgroundBranch = BranchConfig(name = "background", steps = mutableListOf())
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config)
+
+        // Verify the initial separated images are written to the cache directory
+        val enhancedDir = testDir.resolve("astro-process/enhanced")
+        assertTrue(enhancedDir.exists(), "Enhanced directory should exist")
+        
+        // The step_1_ExtractStars directory should contain stars and background subdirectories
+        val extractStarsDir = enhancedDir.resolve("step_1_ExtractStars")
+        assertTrue(extractStarsDir.exists(), "ExtractStars step directory should exist: $extractStarsDir")
+        
+        val starsDir = extractStarsDir.resolve("stars")
+        val backgroundDir = extractStarsDir.resolve("background")
+        
+        assertTrue(starsDir.exists(), "Stars cache directory should exist: $starsDir")
+        assertTrue(backgroundDir.exists(), "Background cache directory should exist: $backgroundDir")
+        
+        // Verify the initial images are written (step_0.png should exist in each branch directory)
+        val starsInputFile = starsDir.resolve("step_0.png")
+        val backgroundInputFile = backgroundDir.resolve("step_0.png")
+        
+        assertTrue(starsInputFile.exists(), "Initial stars image should be written to cache: $starsInputFile")
+        assertTrue(backgroundInputFile.exists(), "Initial background image should be written to cache: $backgroundInputFile")
+    }
+
+    @Test
+    fun `processAstro runs with enhance using remapChannels`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        remapChannels = RemapChannelsConfig(
+                            green = RemapChannelWeightsConfig(blue = 1.0),
+                            blue = RemapChannelWeightsConfig(blue = 1.0),
                         )
                     )
                 )

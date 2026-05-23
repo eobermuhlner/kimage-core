@@ -455,7 +455,7 @@ enhance:
         softMaskBlurRadius: 5                    # Gaussian feather radius applied to all mask algorithms
         inpaint: Erosion                         # Background fill: None | Annulus | Erosion | Polynomial | RBF | Telea
         starImageAlgorithm: Subtract             # Star image creation: Copy | Subtract | SoftMaskedMultiply
-        mergeAlgorithm: LinearSoftBlend          # Branch merge: LinearSoftBlend | AdditiveMerge
+        mergeAlgorithm: AdditiveMerge            # Branch merge: LinearSoftBlend | AdditiveMerge
         starThreshold: 0.2                       # findStars threshold (FwhmEllipse / GaussianPsfFit / RegionGrowing)
         channel: Gray                            # Channel for star detection / mask computation
         # Algorithm-specific parameters (only the relevant ones take effect):
@@ -629,6 +629,25 @@ output:
 ```
 
 `compositeChannels` picks the luminance (BT.709) from RGB sources or uses the Gray channel directly from monochrome sources.
+
+**OSC Dual-Narrowband (Ha+Oiii)**
+
+For One-Shot Color cameras with dual-narrowband filters, Ha is recorded on the Red channel and Oiii on Blue. Use `remapChannels` to route Oiii into both Green and Blue for a standard HOO composite. Omitting a channel's config block leaves it at its identity default (Red passes through unchanged):
+
+```yaml
+enhance:
+  steps:
+    - remapChannels:
+        green:
+          blue: 1.0   # Oiii (input Blue) → output Green
+        blue:
+          blue: 1.0   # Oiii (input Blue) → output Blue
+    - sigmoid:
+        midpoint: 0.3
+        strength: 1.0
+```
+
+Output pixel values are automatically clamped to [0.0, 1.0]. `remapChannels` is most effective before stretching, while channel data is still linear.
 
 **Exposure-Bracket HDR**
 ```yaml
@@ -1003,6 +1022,20 @@ enhance:
         algorithm: "RichardsonLucy"  # Algorithm: RichardsonLucy, Wiener
         psfSigma: 1.5            # PSF sigma for Gaussian kernel (0.5-5.0)
         iterations: 20           # Number of iterations (5-100)
+    # Channel Remap Step (OSC dual-narrowband: Ha on Red, Oiii on Blue → remap Oiii to Green and Blue)
+    - remapChannels:
+        red:                        # Output Red channel weights (default: identity — red: 1.0)
+          red: 1.0                  # Weight from input Red   (0.0 = ignore, 1.0 = full)
+          green: 0.0                # Weight from input Green
+          blue: 0.0                 # Weight from input Blue
+        green:                      # Output Green channel weights (default: identity — green: 1.0)
+          red: 0.0
+          green: 0.0
+          blue: 1.0                 # Map input Blue (Oiii) to output Green
+        blue:                       # Output Blue channel weights (default: identity — blue: 1.0)
+          red: 0.0
+          green: 0.0
+          blue: 1.0                 # Map input Blue (Oiii) to output Blue
     # High Dynamic Range Step
     - highDynamicRange:
         saturationBlurRadius: 3 # Blur radius for saturation calculation
@@ -1113,10 +1146,11 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`deconvolve`** - Richardson-Lucy deconvolution to restore resolution
 - **`cosmeticCorrection`** - Remove hot/cold pixels
 - **`highDynamicRange`** - Combine multiple enhancement results
-- **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply`, default `Subtract`), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge`, default `LinearSoftBlend`). `inpaint: None` uses the legacy copy-and-subtract method.
+- **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply`, default `Subtract`), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge`, default `AdditiveMerge`). `inpaint: None` uses the legacy copy-and-subtract method.
 - **`removeStars`** - Subtract detected stars to produce a starless background image. Parameters: `factor` (star radius multiplier × FWHM, default 1.0), `inpaint` (fill algorithm for holes: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`)
 - **`decompose`** - Split into LRGB/RGB/HSB components, process each, recombine
 - **`compositeChannels`** - Assemble named sources (R, G, B) into a single RGB image
+- **`remapChannels`** - Apply a 3×3 linear channel mix to an RGB image. Each output channel (Red, Green, Blue) is a weighted sum of all three input channels; results are clamped to [0, 1]. Default weights form the identity matrix (safe/non-destructive pass-through). Useful for OSC dual-narrowband captures where Ha maps to Red and Oiii maps to Blue — configuring `green.blue: 1.0` and `blue.blue: 1.0` routes Oiii into both output channels.
 - **`mergeWith`** - HDR-blend a named source into the current image
 - **`stackSources`** - Combine named sources using any stack algorithm
 - **`maskedProcess`** - Apply different steps inside/outside a spatial mask
