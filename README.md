@@ -852,6 +852,16 @@ stack:
                                 #   500000000    – 500 MB
                                 #   2000000000   – 2 GB
                                 #   10000000000  – 10 GB
+  autoStretchPreview:            # Auto-stretched JPEG preview written next to each stacked file
+    enabled: true              # Set false to suppress preview generation entirely
+    shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
+    targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
+    perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
+                               # Preview files are named: {stem}_preview.jpg
+                               # Skip logic: if the preview already exists it is not overwritten
+                               # To disable preview generation entirely:
+                               #   autoStretchPreview:
+                               #     enabled: false
   drizzle:                      # Used only when algorithm: Drizzle
     scale: 2.0                  # Output grid scale factor (1.0 = native, 2.0 = double resolution)
     pixfrac: 0.7                # Drop size as fraction of input pixel side (0.0–1.0]

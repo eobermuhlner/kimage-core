@@ -99,6 +99,7 @@ object ImageReader {
         return JsonImageParser(JsonTokenizer(file.readText())).parseImage()
     }
 
+    @Suppress("UNCHECKED_CAST")
     private fun readFits(file: File): Image {
         val fits = Fits(file)
         val hdu = fits.getHDU(0)

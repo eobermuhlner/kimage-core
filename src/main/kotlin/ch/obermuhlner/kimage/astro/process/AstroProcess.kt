@@ -257,6 +257,13 @@ data class AlignConfig(
     var alignedOutputDirectory: String = "astro-process/aligned",
 )
 
+data class AutoStretchPreviewConfig(
+    var enabled: Boolean = true,
+    var shadowClipping: Double = 2.8,
+    var targetBackground: Double = 0.1,
+    var perChannel: Boolean = false,
+)
+
 data class StackConfig(
     var stackedOutputDirectory: String = "astro-process/stacked",
     var algorithm: StackAlgorithm = StackAlgorithm.Median,
@@ -267,6 +274,7 @@ data class StackConfig(
     var tempDir: String? = null,
     var maxDiskSpaceBytes: String = "max",
     var drizzle: DrizzleConfig = DrizzleConfig(),
+    var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
 )
 
 data class EnhanceConfig(
@@ -1425,9 +1433,43 @@ class AstroProcess(val config: ProcessConfig) {
                 println("Saving $outputStackedFile")
                 ImageWriter.write(stackedImage, outputStackedFile)
 
+                if (config.stack.autoStretchPreview.enabled) {
+                    val previewFile = outputStackedFile.parentFile.resolve("${outputStackedFile.nameWithoutExtension}_preview.jpg")
+                    if (previewFile.exists()) {
+                        println("Stacked preview already exists: $previewFile")
+                    } else {
+                        println("Saving stacked preview $previewFile")
+                        val previewImage = stackedImage.stretchAutoSTF(
+                            config.stack.autoStretchPreview.shadowClipping,
+                            config.stack.autoStretchPreview.targetBackground,
+                            config.stack.autoStretchPreview.perChannel,
+                        )
+                        ImageWriter.write(previewImage, previewFile)
+                    }
+                } else {
+                    println("Skipping stacked preview (autoStretchPreview disabled)")
+                }
+
                 stackedMaxImage?.let {
                     println("Saving $outputStackedMaxFile")
                     ImageWriter.write(it, outputStackedMaxFile)
+
+                    if (config.stack.autoStretchPreview.enabled) {
+                        val maxPreviewFile = outputStackedMaxFile.parentFile.resolve("${outputStackedMaxFile.nameWithoutExtension}_preview.jpg")
+                        if (maxPreviewFile.exists()) {
+                            println("Max-stacked preview already exists: $maxPreviewFile")
+                        } else {
+                            println("Saving max-stacked preview $maxPreviewFile")
+                            val maxPreviewImage = it.stretchAutoSTF(
+                                config.stack.autoStretchPreview.shadowClipping,
+                                config.stack.autoStretchPreview.targetBackground,
+                                config.stack.autoStretchPreview.perChannel,
+                            )
+                            ImageWriter.write(maxPreviewImage, maxPreviewFile)
+                        }
+                    } else {
+                        println("Skipping max-stacked preview (autoStretchPreview disabled)")
+                    }
                 }
 
                 stackedImage

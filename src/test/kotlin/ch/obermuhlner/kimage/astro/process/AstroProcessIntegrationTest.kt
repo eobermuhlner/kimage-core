@@ -3,6 +3,7 @@ package ch.obermuhlner.kimage.astro.process
 import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.bayer.BayerPattern
 import ch.obermuhlner.kimage.core.image.bayer.DebayerInterpolation
+import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.stack.*
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -1383,6 +1384,109 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
         
         assertTrue(starsInputFile.exists(), "Initial stars image should be written to cache: $starsInputFile")
         assertTrue(backgroundInputFile.exists(), "Initial background image should be written to cache: $backgroundInputFile")
+    }
+
+    @Test
+    fun `processAstro writes preview JPEG alongside stacked output when autoStretchPreview enabled`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(
+                algorithm = StackAlgorithm.Median,
+                autoStretchPreview = AutoStretchPreviewConfig(enabled = true)
+            ),
+            enhance = EnhanceConfig(steps = mutableListOf()),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val stackedDir = testDir.resolve(config.stack.stackedOutputDirectory)
+        assertTrue(stackedDir.exists(), "Stacked directory should exist")
+        val previewFiles = stackedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
+        assertTrue(previewFiles.isNotEmpty(), "At least one _preview.jpg should exist in stacked directory")
+        val previewImage = ImageReader.read(previewFiles.first())
+        assertReferenceImage("stacked_preview", previewImage)
+    }
+
+    @Test
+    fun `processAstro writes preview JPEG alongside max-stacked output when autoStretchPreview enabled`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(
+                algorithm = StackAlgorithm.Median,
+                autoStretchPreview = AutoStretchPreviewConfig(enabled = true)
+            ),
+            enhance = EnhanceConfig(steps = mutableListOf()),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val stackedDir = testDir.resolve(config.stack.stackedOutputDirectory)
+        assertTrue(stackedDir.exists(), "Stacked directory should exist")
+        val maxPreviewFiles = stackedDir.listFiles { f -> f.name.contains("stacked-max") && f.name.endsWith("_preview.jpg") } ?: emptyArray()
+        assertTrue(maxPreviewFiles.isNotEmpty(), "At least one stacked-max _preview.jpg should exist in stacked directory")
+        val previewImage = ImageReader.read(maxPreviewFiles.first())
+        assertReferenceImage("stacked_max_preview", previewImage)
+    }
+
+    @Test
+    fun `processAstro does not write preview JPEG when autoStretchPreview disabled`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(
+                algorithm = StackAlgorithm.Median,
+                autoStretchPreview = AutoStretchPreviewConfig(enabled = false)
+            ),
+            enhance = EnhanceConfig(steps = mutableListOf()),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val stackedDir = testDir.resolve(config.stack.stackedOutputDirectory)
+        assertTrue(stackedDir.exists(), "Stacked directory should exist")
+        val previewFiles = stackedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
+        assertTrue(previewFiles.isEmpty(), "No _preview.jpg files should exist when autoStretchPreview is disabled")
     }
 
     @Test
