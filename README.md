@@ -1377,16 +1377,37 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`whitebalance`** - Apply color correction
 - **`removeBackground`** - Remove background gradients
 - **`autoStretch`** - Automatic STF (Screen Transfer Function) stretch; estimates background and noise from the image, then applies a Midtone Transfer Function to bring the background to a target brightness
+
+  ![before](docs/images/enhance_linear_baseline.png) → ![after](docs/images/enhance_autostretch_after.png)
+
 - **`linearPercentile`** - Linear histogram stretching
+
+  ![before](docs/images/enhance_linear_baseline.png) → ![after](docs/images/enhance_linearpercentile_after.png)
+
 - **`arcsinh`** - Hyperbolic arcsine stretch; maps [0,1]→[0,1] via `asinh(β·x)/asinh(β)`, preserving star colour while revealing faint nebulosity
+
+  ![before](docs/images/enhance_linear_baseline.png) → ![after](docs/images/enhance_arcsinh_after.png)
+
 - **`generalizedHyperbolicStretch`** - Generalized Hyperbolic Stretch; state-of-the-art parametric stretch (as in Siril/PixInsight). Uses `SP + asinh(D·sinh(b·(x−SP)))/b` internally, with linear extrapolation outside `[LP, HP]` to protect shadows and highlights. When `b=0`, degenerates to a linear stretch with gain `D`.
+
+  ![before](docs/images/enhance_linear_baseline.png) → ![after](docs/images/enhance_generalizedhyperbolicstretch_after.png)
+
 - **`sigmoid`** - S-curve contrast enhancement
+
+  ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_sigmoid_after.png)
+
 - **`highlightProtection`** (optional modifier, combinable with any stretch step) — after the stretch is applied, pixels whose luminance exceeds `threshold` are linearly blended back toward the original: fully stretched at `threshold`, fully original at luminance 1.0. Prevents star-core blowout ("star whitening"). Parameter: `threshold` (0.0–1.0, default 0.5).
 - **`blur`** - Apply Gaussian blur
 - **`sharpen`** - Apply sharpening filter
 - **`unsharpMask`** - Apply unsharp mask filter
 - **`reduceNoise`** - Multi-scale median-wavelet noise reduction
+
+  ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_reducenoise_after.png)
+
 - **`tgvDenoise`** - TGV2 (Total Generalized Variation, order 2) denoising via the Chambolle-Pock primal-dual algorithm. Edge-preserving variational method that avoids the "plastic" look of wavelet approaches. Parameters: `lambda` (data fidelity; higher = less smoothing, default 100.0), `alpha0` (curvature weight; higher = smoother ramps, less staircase, default 1.0), `alpha1` (gradient weight; higher = flatter regions, softer edges, default 2.0), `iterations` (Chambolle-Pock iterations, default 100).
+
+  ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_tgvdenoise_after.png)
+
 - **`deconvolve`** - Richardson-Lucy deconvolution to restore resolution
 - **`cosmeticCorrection`** - Remove hot/cold pixels
 - **`highDynamicRange`** - Combine multiple enhancement results

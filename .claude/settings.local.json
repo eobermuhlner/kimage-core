@@ -6,11 +6,12 @@
       "Bash(./gradlew compileTestKotlin)",
       "Bash(./gradlew test *)",
       "Bash(./gradlew compileKotlin --info)",
-      "Bash(kimage-astro-process process *)",
       "Bash(./gradlew build *)",
       "Bash(./gradlew \"test\" *)",
       "Bash(./gradlew clean *)",
-      "Bash(./gradlew compileKotlin *)"
+      "Bash(./gradlew compileKotlin *)",
+      "Bash(kimage-astro-process process *)",
+      "Bash(git add *)"
     ]
   }
 }
