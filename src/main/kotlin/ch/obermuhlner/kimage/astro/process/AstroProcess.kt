@@ -841,13 +841,7 @@ class AstroProcess(val config: ProcessConfig) {
             val laplacianImage = image.laplacianFilter()
             val laplacianStddev = laplacianImage.values().stddev()
 
-            // Score calculation
-            val fwhmScore = 1.0 / medianFwmh  // Inverse of FWHM, sharper stars give higher score
-            val starCountScore = stars.size.toDouble()  // More stars contribute positively
-            val sharpnessScore = laplacianStddev  // Higher stddev indicates better sharpness
-            val brightnessScore = 1.0 - kotlin.math.abs(medianValue - 0.5)  // Penalize extreme brightness
-
-            val totalScore = fwhmScore * 0.4 + starCountScore * 0.2 + sharpnessScore * 0.3 + brightnessScore * 0.1
+            val totalScore = calculateQualityScore(medianFwmh, stars.size, laplacianStddev, medianValue)
 
             println("$inputFile : $totalScore score, ${stars.size} stars, median FWMH $medianFwmh (x $medianFwmhX, y $medianFwmhY), median value $medianValue (R $medianRed, G $medianGreen, B $medianBlue)")
         }
@@ -2305,4 +2299,23 @@ fun decToString(decDegrees: Double): String {
     val minutes = floor((absDeg - degrees) * 60).toInt()
     val seconds = (absDeg * 3600) - (degrees * 3600) - (minutes * 60)
     return String.format("%s%02d° %02d' %05.2f\"", sign, degrees, minutes, seconds)
+}
+
+/**
+ * Calculates a composite quality score in [0, 1] for an astrophoto frame.
+ *
+ * All four components are normalized to [0, 1] before weighting so that no
+ * single raw-valued metric can dominate the result:
+ *
+ *   fwhm        — smaller is sharper; normalized as 1/fwhm (already ≤ 1 for fwhm ≥ 1 px)
+ *   starCount   — more stars is better; asymptotic: count / (count + 200)
+ *   laplacian   — higher stddev is sharper; asymptotic: v / (v + 0.02)
+ *   medianValue — penalizes under- and over-exposure symmetrically around 0.5
+ */
+fun calculateQualityScore(fwhm: Double, starCount: Int, laplacianStddev: Double, medianValue: Double): Double {
+    val fwhmScore = 1.0 / fwhm.coerceAtLeast(1.0)
+    val starCountScore = starCount.toDouble() / (starCount + 200.0)
+    val sharpnessScore = laplacianStddev / (laplacianStddev + 0.02)
+    val brightnessScore = 1.0 - kotlin.math.abs(medianValue - 0.5)
+    return fwhmScore * 0.4 + starCountScore * 0.2 + sharpnessScore * 0.3 + brightnessScore * 0.1
 }
