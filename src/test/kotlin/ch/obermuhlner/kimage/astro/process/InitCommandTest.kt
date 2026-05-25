@@ -33,7 +33,6 @@ class InitCommandTest {
         darkDirectory = "dark",
         flatDirectory = "flat",
         darkflatDirectory = "darkflat",
-        sigmoidMidpoint = 0.01,
         targetName = null,
         lightFileCount = 10,
     )

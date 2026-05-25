@@ -90,23 +90,15 @@ enhance:
       maxPercentile: 0.9999     # White point (higher = more aggressive)
     addToHighDynamicRange: true # Include this result in HDR processing
 
-  # Step 6: Blur - Smooth transition for HDR processing
-  - blur:
-      strength: 0.1             # Blur amount (0.0-1.0, subtle smoothing)
-
-  # Step 7: Initial Sigmoid - Brighten darker areas
-  # Narrowband has a very low background; use a lower midpoint than broadband.
-  - sigmoid:
-      midpoint: 0.005           # Midpoint of S-curve (lower = brighter, 0.001-1.0)
-      strength: 1.1             # Curve strength (1.0 = linear, higher = more contrast)
-
-  # Step 8: Second Histogram Stretch - Further detail enhancement
-  - linearPercentile:
-      minPercentile: 0.0001     # Maintain black point
-      maxPercentile: 0.9999     # Maintain white point
+  # Step 6: Adaptive Base Stretch - Image-adaptive non-linear stretch
+  # Narrowband data has sparse, low-background signal; autoStretch adapts correctly.
+  - autoStretch:
+      shadowClipping: 2.8       # Shadow clipping in sigma units (2.8 = standard)
+      targetBackground: 0.1     # Darker target for narrowband, leaving more room for sigmoid development
+      perChannel: false         # Apply same stretch to all channels (preserves colour)
     addToHighDynamicRange: true # Include this result in HDR processing
 
-  # Steps 9-12: Multiple Sigmoid Applications - Build up contrast gradually
+  # Steps 7-10: Multiple Sigmoid Applications - Build up contrast gradually
   - sigmoid:
       midpoint: 0.4             # Mid-tone targeting
       strength: 1.1             # Gentle contrast increase
@@ -124,18 +116,18 @@ enhance:
       strength: 1.1
     addToHighDynamicRange: true
 
-  # Step 13: HDR Combination - Merge multiple enhancement results
+  # Step 11: HDR Combination - Merge multiple enhancement results
   - highDynamicRange:
       contrastWeight: 0.2       # Weight for contrast enhancement (0.0-1.0)
       saturationWeight: 0.1     # Weight for color saturation (0.0-1.0)
       exposureWeight: 1.0       # Weight for exposure blending (0.0-2.0)
 
-  # Step 14: Final Sigmoid - Last contrast adjustment
+  # Step 12: Final Sigmoid - Last contrast adjustment
   - sigmoid:
       midpoint: 0.3             # Final midpoint adjustment
       strength: 1.1             # Final contrast polish
 
-  # Step 15: Noise Reduction - Clean up the final image
+  # Step 13: Noise Reduction - Clean up the final image
   - reduceNoise:
       thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
       thresholds:               # Multiple scales for different noise types

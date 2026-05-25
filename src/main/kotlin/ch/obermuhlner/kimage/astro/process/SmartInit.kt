@@ -1,9 +1,5 @@
 package ch.obermuhlner.kimage.astro.process
 
-import ch.obermuhlner.kimage.core.image.io.ImageReader
-import ch.obermuhlner.kimage.core.image.values.values
-import ch.obermuhlner.kimage.core.math.clamp
-import ch.obermuhlner.kimage.core.math.median
 import nom.tam.fits.Fits
 import nom.tam.fits.ImageHDU
 import java.io.File
@@ -17,7 +13,6 @@ data class SmartInitDetection(
     val darkDirectory: String,
     val flatDirectory: String,
     val darkflatDirectory: String,
-    val sigmoidMidpoint: Double,
     val targetName: String?,
     val lightFileCount: Int,
 )
@@ -85,21 +80,6 @@ internal fun readFitsHeaderInfo(file: File): FitsHeaderInfo {
     }
 }
 
-internal fun computeSigmoidMidpoint(lightFiles: List<File>): Double {
-    if (lightFiles.isEmpty()) return 0.01
-    val medians = lightFiles.mapNotNull { file ->
-        try {
-            val image = ImageReader.read(file)
-            val sampled = image.values().filterIndexed { i, _ -> i % 64 == 0 }.toList().toDoubleArray()
-            if (sampled.isEmpty()) null else sampled.median()
-        } catch (_: Exception) {
-            null
-        }
-    }
-    if (medians.isEmpty()) return 0.01
-    return clamp(medians.toDoubleArray().median(), 0.001, 0.3)
-}
-
 fun detectSmartInitConfig(workingDir: File = File(".")): SmartInitDetection {
     val (lightFiles, inputDirectory) = detectLightFiles(workingDir)
 
@@ -135,13 +115,10 @@ fun detectSmartInitConfig(workingDir: File = File(".")): SmartInitDetection {
         darkDirectory = darkDirectory,
         flatDirectory = flatDirectory,
         darkflatDirectory = darkflatDirectory,
-        sigmoidMidpoint = computeSigmoidMidpoint(lightFiles.take(3)),
         targetName = targetName,
         lightFileCount = lightFiles.size,
     )
 }
-
-private fun formatMidpoint(d: Double): String = "%.4f".format(d)
 
 fun generateSmartConfigText(detection: SmartInitDetection, templateText: String): String {
     var text = templateText
@@ -167,12 +144,6 @@ fun generateSmartConfigText(detection: SmartInitDetection, templateText: String)
             "  inputDirectory: ${detection.inputDirectory}\n  inputImageExtension:"
         )
     }
-
-    // R4: sigmoid midpoint — replace only the first occurrence (the initial stretch sigmoid)
-    text = text.replaceFirst(
-        Regex("""(\s{6}midpoint: )0\.01(\s+# Midpoint of S-curve)"""),
-        "$1${formatMidpoint(detection.sigmoidMidpoint)}$2"
-    )
 
     // R2: inject calibrate section before the enhance section when any directory name differs from default
     val hasNonDefaultCalib = detection.biasDirectory != "bias" ||
@@ -206,7 +177,6 @@ fun printDetectionSummary(detection: SmartInitDetection) {
     println("  Light frames : ${detection.lightFileCount} *.${detection.inputExtension} in '${detection.inputDirectory}'")
     println("  Debayer      : ${if (detection.debayerEnabled) "enabled (pattern: ${detection.bayerPattern})" else "disabled (already RGB/debayered)"}")
     println("  Calibration  : bias='${detection.biasDirectory}', dark='${detection.darkDirectory}', flat='${detection.flatDirectory}', darkflat='${detection.darkflatDirectory}'")
-    println("  Sigmoid      : midpoint=${formatMidpoint(detection.sigmoidMidpoint)}")
     if (detection.targetName != null) println("  Target       : ${detection.targetName}")
     if (detection.lightFileCount == 0) println("  WARNING: No light frames found. Please set inputImageExtension in the generated config.")
 }

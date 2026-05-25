@@ -1,9 +1,5 @@
 package ch.obermuhlner.kimage.astro.process
 
-import ch.obermuhlner.kimage.core.image.Channel
-import ch.obermuhlner.kimage.core.image.MatrixImage
-import ch.obermuhlner.kimage.core.image.io.ImageWriter
-import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -121,50 +117,6 @@ class SmartInitTest {
         assertEquals("bias", result)
     }
 
-    // ---- computeSigmoidMidpoint ----
-
-    @Test
-    fun `computeSigmoidMidpoint returns 0_01 for empty file list`() {
-        val midpoint = computeSigmoidMidpoint(emptyList())
-        assertEquals(0.01, midpoint)
-    }
-
-    @Test
-    fun `computeSigmoidMidpoint derives low midpoint from dark image`() {
-        val file = tempDir.resolve("dark.tif").toFile()
-        val image = createUniformImage(0.003)
-        ImageWriter.write(image, file)
-        val midpoint = computeSigmoidMidpoint(listOf(file))
-        assertTrue(midpoint in 0.001..0.01, "Expected midpoint near 0.003, got $midpoint")
-    }
-
-    @Test
-    fun `computeSigmoidMidpoint derives mid-level midpoint from suburban-sky image`() {
-        val file = tempDir.resolve("suburban.tif").toFile()
-        val image = createUniformImage(0.08)
-        ImageWriter.write(image, file)
-        val midpoint = computeSigmoidMidpoint(listOf(file))
-        assertTrue(midpoint in 0.05..0.15, "Expected midpoint near 0.08, got $midpoint")
-    }
-
-    @Test
-    fun `computeSigmoidMidpoint clamps bright image to 0_3`() {
-        val file = tempDir.resolve("bright.tif").toFile()
-        val image = createUniformImage(0.5)
-        ImageWriter.write(image, file)
-        val midpoint = computeSigmoidMidpoint(listOf(file))
-        assertEquals(0.3, midpoint)
-    }
-
-    @Test
-    fun `computeSigmoidMidpoint clamps very dark image to 0_001`() {
-        val file = tempDir.resolve("veryDark.tif").toFile()
-        val image = createUniformImage(0.0001)
-        ImageWriter.write(image, file)
-        val midpoint = computeSigmoidMidpoint(listOf(file))
-        assertEquals(0.001, midpoint)
-    }
-
     // ---- generateSmartConfigText ----
 
     private fun defaultDetection() = SmartInitDetection(
@@ -176,7 +128,6 @@ class SmartInitTest {
         darkDirectory = "dark",
         flatDirectory = "flat",
         darkflatDirectory = "darkflat",
-        sigmoidMidpoint = 0.01,
         targetName = null,
         lightFileCount = 10,
     )
@@ -227,17 +178,6 @@ class SmartInitTest {
     }
 
     @Test
-    fun `generateSmartConfigText replaces first sigmoid midpoint only`() {
-        val text = generateSmartConfigText(defaultDetection().copy(sigmoidMidpoint = 0.0500), templateText)
-        // First sigmoid (step 6) should use new midpoint
-        assertTrue(text.contains("midpoint: 0.0500"), "Expected midpoint 0.0500, text had: ${text.lines().filter { "midpoint" in it }}")
-        // Subsequent sigmoids (steps 8-12) should keep 0.4
-        val midpointLines = text.lines().filter { it.contains("midpoint:") }
-        val fourPointLines = midpointLines.filter { it.contains("0.4") }
-        assertTrue(fourPointLines.size >= 4, "Expected at least 4 lines with midpoint 0.4, got $fourPointLines")
-    }
-
-    @Test
     fun `generateSmartConfigText does not inject calibrate section for default directory names`() {
         val text = generateSmartConfigText(defaultDetection(), templateText)
         assertFalse(text.contains("calibrate:"))
@@ -271,15 +211,4 @@ class SmartInitTest {
         assertTrue(text.contains("title: \"Object Name\""))
     }
 
-    // ---- helpers ----
-
-    private fun createUniformImage(level: Double): MatrixImage {
-        val size = 64
-        val matrix = DoubleMatrix.matrixOf(size, size) { _, _ -> level }
-        return MatrixImage(size, size,
-            Channel.Red to matrix,
-            Channel.Green to matrix,
-            Channel.Blue to matrix,
-        )
-    }
 }
