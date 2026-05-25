@@ -100,7 +100,6 @@ kimage-astro-process init osc-broadband --force  # overwrite with explicit templ
 | **Calibration directories** | Checks for `bias/biases/`, `dark/darks/`, `flat/flats/`, `darkflat/darkflats/dark_flat/` (case-insensitive) | `calibrate.*Directory` |
 | **Bayer pattern** | Reads `BAYERPAT` FITS header from the first light frame | `format.debayer.bayerPattern` |
 | **Debayer on/off** | Disabled for TIFF/PNG/JPEG (already RGB); disabled for 3-channel FITS | `format.debayer.enabled` |
-| **Sigmoid midpoint** | Samples up to 3 light frames, computes median background level, clamps to [0.001, 0.3] | First `sigmoid.midpoint` in enhance steps |
 | **Target name** | Reads `OBJECT` FITS header from the first light frame | `annotate.decorate.title` |
 
 Calibration is never explicitly disabled — the pipeline skips any calibration stage whose directory does not exist. If `init` writes a non-default directory name (e.g. `darkDirectory: darks`), it found that directory on disk; otherwise it writes the default name and the stage is silently skipped when that directory is absent.
@@ -316,30 +315,25 @@ align:
 
 ### Final Image Brightness
 
-`init` estimates a starting `midpoint` from the median background level of your frames. If the result is still too dark or too bright, tweak it manually:
+Default workflows use `autoStretch` for the initial stretch. Brightness is controlled by `targetBackground` — where the sky background lands on a 0–1 scale after stretching:
 
 **Problem: Final image too dark**
-1. Make sure black pixel artifacts at borders are cropped away
-2. Decrease the `midpoint` in the first `sigmoid` step:
 ```yaml
 enhance:
   steps:
-    # ... other steps ...
-    - sigmoid:
-        midpoint: 0.005      # Lower value = brighter
-        strength: 1.1
+    - autoStretch:
+        targetBackground: 0.2    # Raise to brighten (default 0.15)
 ```
 
 **Problem: Final image too bright/blown out**
-1. Increase the `midpoint` in the first `sigmoid` step:
 ```yaml
 enhance:
   steps:
-    # ... other steps ...
-    - sigmoid:
-        midpoint: 0.02       # Higher value = darker
-        strength: 1.1
+    - autoStretch:
+        targetBackground: 0.08   # Lower to darken (default 0.15)
 ```
+
+Typical range is 0.05 (dark/subtle) to 0.3 (bright). The subsequent `sigmoid` steps in the default pipeline fine-tune contrast but do not control overall brightness.
 
 ### Performance Issues
 
