@@ -17,6 +17,8 @@ class SmartInitTest {
     @TempDir
     lateinit var tempDir: Path
 
+    private val templateText = WorkflowRegistry.loadFromClasspath("osc-broadband")
+
     // ---- detectLightFiles ----
 
     @Test
@@ -181,52 +183,52 @@ class SmartInitTest {
 
     @Test
     fun `generateSmartConfigText default detection preserves default extension`() {
-        val text = generateSmartConfigText(defaultDetection())
+        val text = generateSmartConfigText(defaultDetection(), templateText)
         assertTrue(text.contains("inputImageExtension: fit"), "Should contain default extension")
     }
 
     @Test
     fun `generateSmartConfigText uses detected fits extension`() {
-        val text = generateSmartConfigText(defaultDetection().copy(inputExtension = "fits"))
+        val text = generateSmartConfigText(defaultDetection().copy(inputExtension = "fits"), templateText)
         assertTrue(text.contains("inputImageExtension: fits"))
         assertFalse(text.contains("inputImageExtension: fit\n") || text.contains("inputImageExtension: fit "), "Should not contain the old 'fit' value")
     }
 
     @Test
     fun `generateSmartConfigText uses detected tif extension`() {
-        val text = generateSmartConfigText(defaultDetection().copy(inputExtension = "tif"))
+        val text = generateSmartConfigText(defaultDetection().copy(inputExtension = "tif"), templateText)
         assertTrue(text.contains("inputImageExtension: tif"))
     }
 
     @Test
     fun `generateSmartConfigText injects inputDirectory for light subdirectory`() {
-        val text = generateSmartConfigText(defaultDetection().copy(inputDirectory = "light"))
+        val text = generateSmartConfigText(defaultDetection().copy(inputDirectory = "light"), templateText)
         assertTrue(text.contains("inputDirectory: light"))
     }
 
     @Test
     fun `generateSmartConfigText does not inject inputDirectory for root`() {
-        val text = generateSmartConfigText(defaultDetection())
+        val text = generateSmartConfigText(defaultDetection(), templateText)
         assertFalse(text.contains("inputDirectory:"))
     }
 
     @Test
     fun `generateSmartConfigText disables debayer for tiff`() {
-        val text = generateSmartConfigText(defaultDetection().copy(debayerEnabled = false))
+        val text = generateSmartConfigText(defaultDetection().copy(debayerEnabled = false), templateText)
         assertTrue(text.contains("enabled: false"))
         assertFalse(text.contains("    enabled: true               # Convert Bayer"))
     }
 
     @Test
     fun `generateSmartConfigText replaces bayer pattern`() {
-        val text = generateSmartConfigText(defaultDetection().copy(bayerPattern = "GRBG"))
+        val text = generateSmartConfigText(defaultDetection().copy(bayerPattern = "GRBG"), templateText)
         assertTrue(text.contains("bayerPattern: GRBG"))
         assertFalse(text.contains("bayerPattern: RGGB"))
     }
 
     @Test
     fun `generateSmartConfigText replaces first sigmoid midpoint only`() {
-        val text = generateSmartConfigText(defaultDetection().copy(sigmoidMidpoint = 0.0500))
+        val text = generateSmartConfigText(defaultDetection().copy(sigmoidMidpoint = 0.0500), templateText)
         // First sigmoid (step 6) should use new midpoint
         assertTrue(text.contains("midpoint: 0.0500"), "Expected midpoint 0.0500, text had: ${text.lines().filter { "midpoint" in it }}")
         // Subsequent sigmoids (steps 8-12) should keep 0.4
@@ -237,20 +239,20 @@ class SmartInitTest {
 
     @Test
     fun `generateSmartConfigText does not inject calibrate section for default directory names`() {
-        val text = generateSmartConfigText(defaultDetection())
+        val text = generateSmartConfigText(defaultDetection(), templateText)
         assertFalse(text.contains("calibrate:"))
     }
 
     @Test
     fun `generateSmartConfigText injects calibrate section when dark dir is non-default`() {
-        val text = generateSmartConfigText(defaultDetection().copy(darkDirectory = "darks"))
+        val text = generateSmartConfigText(defaultDetection().copy(darkDirectory = "darks"), templateText)
         assertTrue(text.contains("calibrate:"))
         assertTrue(text.contains("darkDirectory: darks"))
     }
 
     @Test
     fun `generateSmartConfigText calibrate section appears before enhance section`() {
-        val text = generateSmartConfigText(defaultDetection().copy(flatDirectory = "flats"))
+        val text = generateSmartConfigText(defaultDetection().copy(flatDirectory = "flats"), templateText)
         val calibratePos = text.indexOf("calibrate:")
         val enhancePos = text.indexOf("enhance:")
         assertTrue(calibratePos < enhancePos, "calibrate section should precede enhance section")
@@ -258,14 +260,14 @@ class SmartInitTest {
 
     @Test
     fun `generateSmartConfigText sets target name in annotation title`() {
-        val text = generateSmartConfigText(defaultDetection().copy(targetName = "M42"))
+        val text = generateSmartConfigText(defaultDetection().copy(targetName = "M42"), templateText)
         assertTrue(text.contains("title: \"M42\""))
         assertFalse(text.contains("title: \"Object Name\""))
     }
 
     @Test
     fun `generateSmartConfigText leaves default annotation title when target name absent`() {
-        val text = generateSmartConfigText(defaultDetection())
+        val text = generateSmartConfigText(defaultDetection(), templateText)
         assertTrue(text.contains("title: \"Object Name\""))
     }
 

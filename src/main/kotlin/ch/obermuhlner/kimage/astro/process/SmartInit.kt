@@ -143,8 +143,8 @@ fun detectSmartInitConfig(workingDir: File = File(".")): SmartInitDetection {
 
 private fun formatMidpoint(d: Double): String = "%.4f".format(d)
 
-fun generateSmartConfigText(detection: SmartInitDetection): String {
-    var text = defaultAstroProcessConfigText
+fun generateSmartConfigText(detection: SmartInitDetection, templateText: String): String {
+    var text = templateText
 
     // R3: debayer enabled/disabled
     if (!detection.debayerEnabled) {

@@ -53,6 +53,8 @@ import kotlin.math.*
 import ch.obermuhlner.kimage.core.image.stack.StackConfig as CoreStackConfig
 
 data class ProcessConfig(
+    var description: String? = null,
+    var version: Int = 1,
     var quick: Boolean = false,
     var quickCount: Int = 3,
     var target: TargetConfig = TargetConfig(),
@@ -708,156 +710,66 @@ data class MaskConfig(
     var objectName: String? = null,
 )
 
-val defaultAstroProcessConfigText = """
-# kimage Astrophotography Processing Configuration
-#
-# This file defines the complete pipeline for processing astrophotography images:
-# 1. Calibration - Remove sensor artifacts using bias/dark/flat frames
-# 2. Alignment - Align images based on star positions
-# 3. Stacking - Combine aligned images to reduce noise
-# 4. Enhancement - Apply contrast stretching, noise reduction, etc.
-#
-# Most settings work well by default. Common changes:
-# - Set inputImageExtension to your file format ("fit", "tif", "jpg", etc.)
-# - Enable filenameTokens if your files have structured names
-# - Enable quick mode for testing (quick: true, quickCount: 3)
-# - Adjust enhancement steps for different brightness/contrast needs
+internal fun handleInitListCommand(registry: WorkflowRegistry, log: (String) -> Unit = ::println) {
+    val workflows = registry.list()
+    log("Available workflows:")
+    for (entry in workflows) {
+        log("  %-28s %s".format(entry.name, entry.description))
+    }
+    log("")
+    log("Workflow templates directory: ${registry.workflowsDir}")
+}
 
-# Quick Mode Settings - Process limited images for testing
-quick: false                    # Set to true for testing with fewer images
-quickCount: 3                   # Number of images to process in quick mode
+internal fun handleInitCommand(
+    args: List<String>,
+    configFile: File,
+    registry: WorkflowRegistry,
+    detection: SmartInitDetection? = null,
+    reader: java.io.BufferedReader = System.`in`.bufferedReader(),
+    log: (String) -> Unit = ::println
+): Int {
+    val force = "--force" in args
+    val workflowName = args.filter { !it.startsWith("--") }.firstOrNull()
 
-# Input/Output Format Configuration
-format:
-  debayer:                      # Debayering configuration for raw camera files
-    enabled: true               # Convert Bayer pattern to RGB (disable if already RGB)
-    bayerPattern: RGGB          # Camera sensor pattern: RGGB, GRBG, GBRG, BGGR
-  inputImageExtension: fit      # Input file format (fit, tif, jpg, png, etc.)
-  outputImageExtension: tif     # Intermediate file format (tif recommended)
-  filenameTokens:               # Extract metadata from structured filenames
-    enabled: false              # Set to true if filenames contain structured info
-    separator: "_"              # Character separating tokens in filenames
-    names:                      # Token names matching filename order (separated by separator)
-      - targetType              # e.g., "Light", "Dark", "Flat"
-      - targetName              # e.g., "M42", "NGC7000", "Orion"
-      - exposureTime            # e.g., "300s", "120s", "60s"
-      - binLevel                # e.g., "1x1", "2x2", "3x3"
-      - camera                  # e.g., "ASI294MC", "Canon5D", "ZWO"
-      - iso                     # e.g., "ISO800", "ISO1600", "ISO3200"
-      - dateTime                # e.g., "20240115", "2024-01-15"
-      - temperature             # e.g., "-10C", "5C", "15C"
-      - sequenceNumber          # e.g., "001", "042", "999"
+    if (configFile.exists() && !force) {
+        log("Config file already exists. Use --force to overwrite.")
+        return 1
+    }
 
-# Enhancement Pipeline - Applied in order after calibration/alignment/stacking
-enhance:
-  steps:
-  # Step 1: Rotation - Correct image orientation
-  - rotate:
-      angle: 0                  # Rotation angle in degrees (90, 180, 270, or any value)
+    val templateText = if (workflowName != null) {
+        try {
+            registry.load(workflowName)
+        } catch (e: WorkflowNotFoundException) {
+            log(e.message ?: "Workflow not found. Use 'init --list' to see available workflows.")
+            return 1
+        }
+    } else {
+        val workflows = registry.list()
+        log("Available workflows:")
+        for ((i, entry) in workflows.withIndex()) {
+            log("  %d. %-28s %s".format(i + 1, entry.name, entry.description))
+        }
+        log("Select workflow [1]: ")
+        val line = reader.readLine()?.trim() ?: ""
+        val choice = if (line.isEmpty()) 1 else line.toIntOrNull()
+        if (choice == null || choice < 1 || choice > workflows.size) {
+            log("Invalid selection: '$line'. Please enter a number between 1 and ${workflows.size}.")
+            return 1
+        }
+        registry.load(workflows[choice - 1].name)
+    }
 
-  # Step 2: Cropping - Remove edge artifacts and unwanted borders
-  - crop:
-      x: 100                    # Left crop (pixels from left edge)
-      y: 100                    # Top crop (pixels from top edge)
-      width: -100               # Width (negative = image_width - x + width)
-      height: -100              # Height (negative = image_height - y + height)
-
-  # Step 3: White Balance - Correct color casts
-  - whitebalance:
-      enabled: true
-      type: Local               # Local (recommended), Global, or Custom
-      fixPoints:                # Points used for local white balance
-        type: FourCorners       # FourCorners (recommended), Grid, EightCorners, Custom
-        borderDistance: 100     # Distance from image edges for corner sampling
-      localMedianRadius: 50     # Radius for local median calculation
-      valueRangeMin: 0.2        # Minimum value range for white balance
-      valueRangeMax: 0.9        # Maximum value range for white balance
-
-  # Step 4: Initial Histogram Stretch - Bring out initial detail
-  - linearPercentile:
-      minPercentile: 0.0001     # Black point (lower = more aggressive)
-      maxPercentile: 0.9999     # White point (higher = more aggressive)
-    addToHighDynamicRange: true # Include this result in HDR processing
-
-  # Step 5: Blur - Smooth transition for HDR processing
-  - blur:
-      strength: 0.1             # Blur amount (0.0-1.0, subtle smoothing)
-
-  # Step 6: Initial Sigmoid - Brighten darker areas
-  - sigmoid:
-      midpoint: 0.01            # Midpoint of S-curve (lower = brighter, 0.001-1.0)
-      strength: 1.1             # Curve strength (1.0 = linear, higher = more contrast)
-
-  # Step 7: Second Histogram Stretch - Further detail enhancement
-  - linearPercentile:
-      minPercentile: 0.0001     # Maintain black point
-      maxPercentile: 0.9999     # Maintain white point
-    addToHighDynamicRange: true # Include this result in HDR processing
-
-  # Steps 8-12: Multiple Sigmoid Applications - Build up contrast gradually
-  - sigmoid:
-      midpoint: 0.4             # Mid-tone targeting
-      strength: 1.1             # Gentle contrast increase
-    addToHighDynamicRange: true # Include in HDR
-  - sigmoid:
-      midpoint: 0.4             # Consistent mid-tone work
-      strength: 1.1
-    addToHighDynamicRange: true
-  - sigmoid:
-      midpoint: 0.4             # Continue building contrast
-      strength: 1.1
-    addToHighDynamicRange: true
-  - sigmoid:
-      midpoint: 0.4             # Further contrast refinement
-      strength: 1.1
-    addToHighDynamicRange: true
-
-  # Step 13: HDR Combination - Merge multiple enhancement results
-  - highDynamicRange:
-      contrastWeight: 0.2       # Weight for contrast enhancement (0.0-1.0)
-      saturationWeight: 0.1     # Weight for color saturation (0.0-1.0)
-      exposureWeight: 1.0       # Weight for exposure blending (0.0-2.0)
-
-  # Step 14: Final Sigmoid - Last contrast adjustment
-  - sigmoid:
-      midpoint: 0.3             # Final midpoint adjustment
-      strength: 1.1             # Final contrast polish
-
-  # Step 15: Noise Reduction - Clean up the final image
-  - reduceNoise:
-      thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
-      thresholds:               # Multiple scales for different noise types
-        - 0.01                  # Coarse noise threshold
-        - 0.001                 # Fine noise threshold
-
-# Annotation Configuration - Add titles, markers, and graphics to final images
-annotate:
-  enabled: false                # Set to true to create annotated versions
-  decorate:                     # Text and marker decorations
-    enabled: true               # Enable decorative elements
-    title: "Object Name"        # Main title (use tokens like {targetName})
-    subtitle: "{stackedCount}x{exposureTime}" # Subtitle with dynamic info
-    text: "Object Description"  # Additional descriptive text
-    markerStyle: Square         # Marker shape: Square, Rectangle, Circle
-    markerLabelStyle: Index     # Label style: Index, Name, Info1, Info2, None
-    colorTheme: Cyan            # Color scheme: Cyan, Green, Red, Blue, Yellow, Magenta
-
-# Output Configuration - Final file naming and formats
-output:
-  # Output filename pattern using tokens
-  # Available tokens: {parentDir}, {firstInput}, {inputCount}, {stackedCount},
-  # {calibration}, plus any custom tokens from filenameTokens
-  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}"
-  outputImageExtensions:        # Generate multiple formats
-    - tif                       # TIFF - Best quality, large files
-    - jpg                       # JPEG - Good for sharing, smaller files
-    - png                       # PNG - Good for web, lossless compression
-""".trimIndent()
+    val effectiveDetection = detection ?: detectSmartInitConfig()
+    printDetectionSummary(effectiveDetection)
+    configFile.writeText(generateSmartConfigText(effectiveDetection, templateText))
+    log("Created ${configFile.name}")
+    return 0
+}
 
 fun main(args: Array<String>) {
     val yaml = Yaml()
     val configFile = File("kimage-astro-process.yaml")
-    val defaultConfig = yaml.loadAs(defaultAstroProcessConfigText, ProcessConfig::class.java)
+    val defaultConfig = yaml.loadAs(WorkflowRegistry.loadFromClasspath("osc-broadband"), ProcessConfig::class.java)
 
     val config = if (configFile.exists()) {
         configFile.inputStream().use { input ->
@@ -878,10 +790,13 @@ fun main(args: Array<String>) {
             println(yaml.dumpAsMap(config))
         }
         "init" -> {
-            val detection = detectSmartInitConfig()
-            printDetectionSummary(detection)
-            configFile.writeText(generateSmartConfigText(detection))
-            println("Created ${configFile.name}")
+            val initArgs = args.drop(1)
+            if ("--list" in initArgs) {
+                handleInitListCommand(WorkflowRegistry())
+                return
+            }
+            val exitCode = handleInitCommand(initArgs, configFile, WorkflowRegistry())
+            if (exitCode != 0) kotlin.system.exitProcess(exitCode)
         }
         "stars" -> {
             AstroProcess(config).imageAnalysis()

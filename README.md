@@ -46,10 +46,48 @@ quickCount: 3
 
 | Command | Purpose |
 |---------|---------|
-| `init` | Scan directory and create a tailored configuration file |
+| `init [<workflow-name>] [--force] [--list]` | Scan directory and create a tailored configuration file |
 | `process` | Run the complete processing pipeline |
 | `config` | Show current configuration |
 | `stars` | Analyze star quality and focus |
+
+## `init` Command
+
+`init` selects a workflow template, applies smart detection of your directory's files, and writes `kimage-astro-process.yaml`.
+
+### Workflow Templates
+
+Six built-in workflow templates are available:
+
+| Workflow name | Best for |
+|---|---|
+| `osc-broadband` | OSC camera, broadband RGB targets (galaxies, nebulae) — **default** |
+| `osc-narrowband-ha-oiii` | OSC camera, two-band narrowband (HOO palette) |
+| `osc-narrowband-ha-oiii-sii` | OSC camera, three-band narrowband (SHO palette) |
+| `osc-small-object` | OSC camera, small objects — includes crop and drizzle steps |
+| `starless` | Separate star/nebulosity processing with recombination |
+| `mono-rgb` | Mono camera, pre-debayered RGB or luminance frames |
+
+Templates are extracted to a per-user directory on first use so you can inspect and copy them.
+
+### `init` Flags
+
+| Flag | Effect |
+|---|---|
+| *(no arguments)* | Generates a config based on the `osc-broadband` template with smart detection applied |
+| `<workflow-name>` | Generates a config based on the named template (e.g. `init mono-rgb`) |
+| `--list` | Lists all available workflow templates and their descriptions, then exits without writing any config |
+| `--force` | Overwrites an existing `kimage-astro-process.yaml` (without this flag, `init` refuses to overwrite) |
+
+Examples:
+```sh
+kimage-astro-process init                        # default broadband template + smart detection
+kimage-astro-process init osc-narrowband-ha-oiii # narrowband HOO template
+kimage-astro-process init mono-rgb               # mono camera template
+kimage-astro-process init --list                 # show available workflows and templates directory
+kimage-astro-process init --force                # regenerate config, overwriting any existing one
+kimage-astro-process init osc-broadband --force  # overwrite with explicit template choice
+```
 
 ## What `init` Detects
 
