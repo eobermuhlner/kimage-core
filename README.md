@@ -70,6 +70,24 @@ Six built-in workflow templates are available:
 
 Templates are extracted to a per-user directory on first use so you can inspect and copy them.
 
+### Choosing a Workflow
+
+**Step 1 — What camera type?**
+- **OSC (one-shot colour)** — single sensor capturing R, G, B via a Bayer filter → use any `osc-*` workflow
+- **Mono** — single-channel sensor with separate RGB filter exposures → use `mono-rgb`
+
+**Step 2 — What kind of target?**
+
+| If you are shooting… | Use |
+|---|---|
+| Galaxies, star clusters, emission nebulae under dark skies | `osc-broadband` ← default |
+| Narrowband with Ha + OIII filters (HOO palette) | `osc-narrowband-ha-oiii` |
+| Narrowband with Ha + OIII + SII filters (SHO palette) | `osc-narrowband-ha-oiii-sii` |
+| A small/compact target and want 2× resolution via drizzle | `osc-small-object` |
+| Any target where you want to process stars and nebulosity independently | `starless` |
+
+**Not sure?** Start with `osc-broadband` — it handles most targets well. Switch any time by rerunning `init <name> --force`.
+
 ### `init` Flags
 
 | Flag | Effect |
@@ -87,6 +105,130 @@ kimage-astro-process init mono-rgb               # mono camera template
 kimage-astro-process init --list                 # show available workflows and templates directory
 kimage-astro-process init --force                # regenerate config, overwriting any existing one
 kimage-astro-process init osc-broadband --force  # overwrite with explicit template choice
+```
+
+### Custom Workflows
+
+Workflow templates are plain YAML files stored in a per-user directory. Running `init --list` prints the path; the default locations are:
+
+| OS | Path |
+|---|---|
+| Windows | `%APPDATA%\kimage-astro-process\workflows\` |
+| Linux / macOS | `~/.config/kimage-astro-process/workflows/` |
+
+To create your own workflow:
+1. Copy a bundled template as a starting point (e.g. `cp osc-broadband.yaml my-workflow.yaml`)
+2. Edit the YAML — any valid `kimage-astro-process.yaml` is a valid workflow file
+3. Use it with `init`: `kimage-astro-process init my-workflow`
+
+The only required field is `description:` (shown by `--list`). Everything else inherits the `osc-broadband` defaults. A minimal custom workflow that only overrides the enhancement steps:
+
+```yaml
+description: "My custom workflow"
+enhance:
+  steps:
+    - autoStretch:
+        targetBackground: 0.2
+    - sigmoid: { midpoint: 0.4, strength: 1.2 }
+    - reduceNoise:
+        thresholding: Soft
+        thresholds: [0.01, 0.001]
+```
+
+### The Default Pipeline — `osc-broadband`
+
+Running `init` without arguments writes this pipeline (plus calibrate/align/stack sections filled in by smart detection). The enhancement steps are annotated below — these are the sections you will most often customise:
+
+```yaml
+description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
+
+quick: false                    # Set to true for testing (processes quickCount frames only)
+quickCount: 3
+
+format:
+  debayer:
+    enabled: true               # Convert Bayer mosaic to RGB
+    bayerPattern: RGGB          # Your sensor pattern: RGGB, GRBG, GBRG, BGGR
+  inputImageExtension: fit      # Input format (fit, tif, jpg, png, …)
+  outputImageExtension: tif     # Intermediate format (tif recommended)
+  filenameTokens:               # Extract metadata from structured filenames
+    enabled: false              # Set true if filenames encode target/exposure/etc.
+    separator: "_"
+    names: [targetType, targetName, exposureTime, binLevel, camera, iso, dateTime, temperature, sequenceNumber]
+
+enhance:
+  steps:
+
+  # Step 1 — Rotate: correct camera orientation before processing
+  - rotate:
+      angle: 0                  # degrees; 90/180/270 for cardinal flips
+
+  # Step 2 — Crop: remove stacking-edge artefacts and vignetting borders
+  - crop:
+      x: 100                    # pixels from left
+      y: 100                    # pixels from top
+      width: -100               # negative = full width minus this many pixels
+      height: -100
+
+  # Step 3 — White balance: neutralise colour cast before stretching
+  - whitebalance:
+      enabled: true
+      type: Local               # Local (sample corners) or Global (whole image) or Custom
+      fixPoints:
+        type: FourCorners
+        borderDistance: 100     # how far from the edge to sample
+      localMedianRadius: 50
+
+  # Step 4 — Linear percentile stretch: lift the black point gently
+  - linearPercentile:
+      minPercentile: 0.0001     # very conservative — preserves faint detail
+      maxPercentile: 0.9999
+    addToHighDynamicRange: true # snapshot this result for HDR combination later
+
+  # Step 5 — autoStretch: adaptive non-linear stretch (PixInsight-compatible STF)
+  - autoStretch:
+      shadowClipping: 2.8       # black point = median − (2.8 × noise); raise for dark skies
+      targetBackground: 0.15    # where to land the sky background (0.05 dark … 0.3 bright)
+      perChannel: false         # false = luminance-based (preserves colour); true = per-channel
+    addToHighDynamicRange: true
+
+  # Steps 6–9 — Sigmoid ×4: build contrast gradually in the mid-tones
+  # midpoint 0.4 = work on the upper-mid range; strength 1.1 = gentle push each pass
+  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+    addToHighDynamicRange: true
+  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+    addToHighDynamicRange: true
+  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+    addToHighDynamicRange: true
+  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+    addToHighDynamicRange: true
+
+  # Step 10 — HDR combination: merge all addToHighDynamicRange snapshots
+  # Recovers highlight/shadow detail lost during stretching
+  - highDynamicRange:
+      contrastWeight: 0.2       # how much to favour the high-contrast snapshot
+      saturationWeight: 0.1     # how much to boost colour saturation
+      exposureWeight: 1.0       # how much to favour the best-exposed snapshot
+
+  # Step 11 — Final sigmoid: last contrast polish after HDR
+  - sigmoid:
+      midpoint: 0.3
+      strength: 1.1
+
+  # Step 12 — Noise reduction: wavelet-based multi-scale denoise
+  - reduceNoise:
+      thresholding: Soft        # Soft preserves detail better than Hard
+      thresholds: [0.01, 0.001] # coarse noise, then fine noise
+
+annotate:
+  enabled: false                # Set true to overlay title / deep-sky object markers
+  decorate:
+    title: "Object Name"
+    subtitle: "{stackedCount}x{exposureTime}"
+
+output:
+  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}"
+  outputImageExtensions: [tif, jpg, png]
 ```
 
 ## What `init` Detects
