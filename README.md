@@ -1004,6 +1004,13 @@ calibrate:
   darkskip: false               # Skip dark subtraction from light frames (for short exposures)
   darkScalingFactor: 1.0        # Scale dark frame by (lightExp/darkExp) before subtraction
   calibratedOutputDirectory: "astro-process/calibrated" # Output directory for calibrated images
+  autoStretchPreview:            # Auto-stretched JPEG preview written next to each calibrated file
+    enabled: true              # Set false to suppress preview generation entirely
+    shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
+    targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
+    perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
+                               # Preview files are named: {stem}_preview.jpg
+                               # Skip logic: if the preview already exists it is not overwritten
 ```
 
 ### Background Correction Configuration

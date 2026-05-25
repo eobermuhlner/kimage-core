@@ -238,6 +238,7 @@ data class CalibrateConfig(
     var darkskip: Boolean = false,
     var darkScalingFactor: Double = 1.0,
     var calibratedOutputDirectory: String = "astro-process/calibrated",
+    var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
 )
 
 data class NormalizeBackgroundConfig(
@@ -1094,6 +1095,23 @@ class AstroProcess(val config: ProcessConfig) {
 
                 println("Saving $outputFile")
                 elapsed("Writing calibrated light frame") { ImageWriter.write(light, outputFile) }
+
+                if (config.calibrate.autoStretchPreview.enabled) {
+                    val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
+                    if (previewFile.exists()) {
+                        println("Calibrated preview already exists: $previewFile")
+                    } else {
+                        println("Saving calibrated preview $previewFile")
+                        val previewImage = light.stretchAutoSTF(
+                            config.calibrate.autoStretchPreview.shadowClipping,
+                            config.calibrate.autoStretchPreview.targetBackground,
+                            config.calibrate.autoStretchPreview.perChannel,
+                        )
+                        ImageWriter.write(previewImage, previewFile)
+                    }
+                } else {
+                    println("Skipping calibrated preview (autoStretchPreview disabled)")
+                }
 
                 outputFile
             }

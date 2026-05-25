@@ -1681,6 +1681,118 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
     }
 
     @Test
+    fun `processAstro writes preview JPEG alongside each calibrated frame when calibrate autoStretchPreview enabled mono`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 5, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(
+                enabled = false,
+                autoStretchPreview = AutoStretchPreviewConfig(enabled = true)
+            ),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(autoStretchPreview = AutoStretchPreviewConfig(enabled = false)),
+            stack = StackConfig(algorithm = StackAlgorithm.Median, autoStretchPreview = AutoStretchPreviewConfig(enabled = false)),
+            enhance = EnhanceConfig(steps = mutableListOf()),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val calibratedDir = testDir.resolve(config.calibrate.calibratedOutputDirectory)
+        assertTrue(calibratedDir.exists(), "Calibrated directory should exist")
+        val previewFiles = calibratedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
+        assertTrue(previewFiles.isNotEmpty(), "At least one _preview.jpg should exist in calibrated directory")
+        val previewImage = ImageReader.read(previewFiles.first())
+        assertReferenceImage("calibrated_preview_mono", previewImage)
+    }
+
+    @Test
+    fun `processAstro writes colour preview JPEG alongside each calibrated frame when calibrate autoStretchPreview enabled OSC`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 5, addBiasNoise = false, bayerPattern = BayerPattern.RGGB)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(
+                    enabled = true,
+                    cleanupBadPixels = false,
+                    bayerPattern = BayerPattern.RGGB,
+                    interpolation = DebayerInterpolation.SuperPixelHalf,
+                )
+            ),
+            calibrate = CalibrateConfig(
+                enabled = false,
+                autoStretchPreview = AutoStretchPreviewConfig(enabled = true)
+            ),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(autoStretchPreview = AutoStretchPreviewConfig(enabled = false)),
+            stack = StackConfig(algorithm = StackAlgorithm.Median, autoStretchPreview = AutoStretchPreviewConfig(enabled = false)),
+            enhance = EnhanceConfig(steps = mutableListOf()),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val calibratedDir = testDir.resolve(config.calibrate.calibratedOutputDirectory)
+        assertTrue(calibratedDir.exists(), "Calibrated directory should exist")
+        val previewFiles = calibratedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
+        assertTrue(previewFiles.isNotEmpty(), "At least one _preview.jpg should exist in calibrated directory")
+        val previewImage = ImageReader.read(previewFiles.first())
+        assertTrue(
+            previewImage.channels.containsAll(listOf(Channel.Red, Channel.Green, Channel.Blue)),
+            "OSC calibrated preview should have three RGB channels, got: ${previewImage.channels}"
+        )
+        assertReferenceImage("calibrated_preview_osc", previewImage)
+    }
+
+    @Test
+    fun `processAstro does not write preview JPEG in calibrated directory when calibrate autoStretchPreview disabled`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 5, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(
+                enabled = false,
+                autoStretchPreview = AutoStretchPreviewConfig(enabled = false)
+            ),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(autoStretchPreview = AutoStretchPreviewConfig(enabled = false)),
+            stack = StackConfig(algorithm = StackAlgorithm.Median, autoStretchPreview = AutoStretchPreviewConfig(enabled = false)),
+            enhance = EnhanceConfig(steps = mutableListOf()),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val calibratedDir = testDir.resolve(config.calibrate.calibratedOutputDirectory)
+        assertTrue(calibratedDir.exists(), "Calibrated directory should exist")
+        val previewFiles = calibratedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
+        assertTrue(previewFiles.isEmpty(), "No _preview.jpg files should exist in calibrated directory when autoStretchPreview is disabled")
+    }
+
+    @Test
     fun `processAstro does not write preview JPEG in aligned directory when autoStretchPreview disabled`() {
         initTestRun()
         createRandomAstroImages(testDir, "light", 5, addBiasNoise = false)
