@@ -823,27 +823,16 @@ class AstroProcess(val config: ProcessConfig) {
 
         val inputFiles = files.filter { it.extension == inputImageExtension }.filterNotNull().sorted()
 
-        for (inputFile in inputFiles) {
-            var image = ImageReader.read(inputFile)
-            image = debayerImageIfConfigured(image, config.format.debayer.copy(cleanupBadPixels = false))
+        val results = inputFiles.parallelStream()
+            .map { inputFile ->
+                val image = ImageReader.read(inputFile)
+                val result = analyzeImageQuality(image, config.format.debayer)
+                inputFile to result
+            }
+            .collect(java.util.stream.Collectors.toList())
 
-            val stars = findStars(prepareImageForStarFinding(image))
-
-            val medianFwmhX = stars.map { it.fwhmX }.median()
-            val medianFwmhY = stars.map { it.fwhmY }.median()
-            val medianFwmh = stars.map { (it.fwhmX + it.fwhmY) / 2.0 }.median()
-
-            val medianValue = image.values().median()
-            val medianRed = image[Channel.Red].values().median()
-            val medianGreen = image[Channel.Green].values().median()
-            val medianBlue = image[Channel.Blue].values().median()
-
-            val laplacianImage = image.laplacianFilter()
-            val laplacianStddev = laplacianImage.values().stddev()
-
-            val totalScore = calculateQualityScore(medianFwmh, stars.size, laplacianStddev, medianValue)
-
-            println("$inputFile : $totalScore score, ${stars.size} stars, median FWMH $medianFwmh (x $medianFwmhX, y $medianFwmhY), median value $medianValue (R $medianRed, G $medianGreen, B $medianBlue)")
+        results.sortedBy { it.first }.forEach { (inputFile, result) ->
+            println("$inputFile : ${result.qualityScore} score, ${result.starCount} stars, median FWMH ${result.medianFwhm} (x ${result.medianFwhmX}, y ${result.medianFwhmY}), median value ${result.medianValue} (R ${result.medianRed}, G ${result.medianGreen}, B ${result.medianBlue})")
         }
     }
 
@@ -2318,4 +2307,66 @@ fun calculateQualityScore(fwhm: Double, starCount: Int, laplacianStddev: Double,
     val sharpnessScore = laplacianStddev / (laplacianStddev + 0.02)
     val brightnessScore = 1.0 - kotlin.math.abs(medianValue - 0.5)
     return fwhmScore * 0.4 + starCountScore * 0.2 + sharpnessScore * 0.3 + brightnessScore * 0.1
+}
+
+data class ImageQualityResult(
+    val starCount: Int,
+    val medianFwhmX: Double,
+    val medianFwhmY: Double,
+    val medianFwhm: Double,
+    val medianValue: Double,
+    val medianRed: Double,
+    val medianGreen: Double,
+    val medianBlue: Double,
+    val laplacianStddev: Double,
+    val qualityScore: Double,
+)
+
+/**
+ * Analyzes image quality for the `stars` command.
+ *
+ * When debayer is enabled, uses SuperPixelHalf (half-resolution, trivial algorithm) instead of
+ * the configured high-quality interpolation. This makes debayer, star finding, Laplacian, and
+ * statistics ~4x faster. FWHM values are scaled back to full-pixel units by multiplying by 2.
+ */
+fun analyzeImageQuality(image: Image, debayerConfig: DebayerConfig): ImageQualityResult {
+    val processedImage: Image
+    val fwhmScale: Double
+    if (debayerConfig.enabled) {
+        processedImage = image.debayer(
+            debayerConfig.bayerPattern,
+            interpolation = DebayerInterpolation.SuperPixelHalf,
+        )
+        fwhmScale = 2.0
+    } else {
+        processedImage = image
+        fwhmScale = 1.0
+    }
+
+    val stars = findStars(processedImage.stretchAutoSTF())
+
+    val medianFwhmX = stars.map { it.fwhmX * fwhmScale }.median()
+    val medianFwhmY = stars.map { it.fwhmY * fwhmScale }.median()
+    val medianFwhm = stars.map { (it.fwhmX + it.fwhmY) / 2.0 * fwhmScale }.median()
+
+    val medianValue = processedImage.values().median()
+    val medianRed = processedImage[Channel.Red].values().median()
+    val medianGreen = processedImage[Channel.Green].values().median()
+    val medianBlue = processedImage[Channel.Blue].values().median()
+
+    val laplacianStddev = processedImage.laplacianFilter().values().stddev()
+    val qualityScore = calculateQualityScore(medianFwhm, stars.size, laplacianStddev, medianValue)
+
+    return ImageQualityResult(
+        starCount = stars.size,
+        medianFwhmX = medianFwhmX,
+        medianFwhmY = medianFwhmY,
+        medianFwhm = medianFwhm,
+        medianValue = medianValue,
+        medianRed = medianRed,
+        medianGreen = medianGreen,
+        medianBlue = medianBlue,
+        laplacianStddev = laplacianStddev,
+        qualityScore = qualityScore,
+    )
 }
