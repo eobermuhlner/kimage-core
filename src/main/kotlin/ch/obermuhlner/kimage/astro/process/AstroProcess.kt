@@ -262,6 +262,7 @@ data class AlignConfig(
     var maxStars: Int = 100,
     var positionTolerance: Double = 2.0,
     var alignedOutputDirectory: String = "astro-process/aligned",
+    var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
 )
 
 data class AutoStretchPreviewConfig(
@@ -1247,6 +1248,23 @@ class AstroProcess(val config: ProcessConfig) {
                     dirtyAligned = true
                     println("Saving $outputFile")
                     ImageWriter.write(alignedImage, outputFile)
+
+                    if (config.align.autoStretchPreview.enabled) {
+                        val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
+                        if (previewFile.exists()) {
+                            println("Aligned preview already exists: $previewFile")
+                        } else {
+                            println("Saving aligned preview $previewFile")
+                            val previewImage = alignedImage.stretchAutoSTF(
+                                config.align.autoStretchPreview.shadowClipping,
+                                config.align.autoStretchPreview.targetBackground,
+                                config.align.autoStretchPreview.perChannel,
+                            )
+                            ImageWriter.write(previewImage, previewFile)
+                        }
+                    } else {
+                        println("Skipping aligned preview (autoStretchPreview disabled)")
+                    }
 
                     outputFile
                 } else {

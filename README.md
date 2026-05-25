@@ -1031,6 +1031,16 @@ align:
   maxStars: 100                 # Maximum stars to use for alignment (50-500)
   positionTolerance: 2.0        # Pixel tolerance for star position matching (1.0-10.0)
   alignedOutputDirectory: "astro-process/aligned" # Output directory for aligned images
+  autoStretchPreview:            # Auto-stretched JPEG preview written next to each aligned file
+    enabled: true              # Set false to suppress preview generation entirely
+    shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
+    targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
+    perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
+                               # Preview files are named: {stem}_preview.jpg
+                               # Skip logic: if the preview already exists it is not overwritten
+                               # To disable preview generation entirely:
+                               #   autoStretchPreview:
+                               #     enabled: false
 ```
 
 ### Stacking Configuration

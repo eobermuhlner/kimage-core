@@ -1603,4 +1603,113 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
         assertAstroProcess(config)
     }
 
+    @Test
+    fun `processAstro writes preview JPEG alongside each aligned frame when autoStretchPreview enabled mono`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 5, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(
+                autoStretchPreview = AutoStretchPreviewConfig(enabled = true)
+            ),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(steps = mutableListOf()),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val alignedDir = testDir.resolve(config.align.alignedOutputDirectory)
+        assertTrue(alignedDir.exists(), "Aligned directory should exist")
+        val previewFiles = alignedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
+        assertTrue(previewFiles.isNotEmpty(), "At least one _preview.jpg should exist in aligned directory")
+        val previewImage = ImageReader.read(previewFiles.first())
+        assertReferenceImage("aligned_preview_mono", previewImage)
+    }
+
+    @Test
+    fun `processAstro writes colour preview JPEG alongside each aligned frame when autoStretchPreview enabled OSC`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 5, addBiasNoise = false, bayerPattern = BayerPattern.RGGB)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(
+                    enabled = true,
+                    cleanupBadPixels = false,
+                    bayerPattern = BayerPattern.RGGB,
+                    interpolation = DebayerInterpolation.SuperPixelHalf,
+                )
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(
+                autoStretchPreview = AutoStretchPreviewConfig(enabled = true)
+            ),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(steps = mutableListOf()),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val alignedDir = testDir.resolve(config.align.alignedOutputDirectory)
+        assertTrue(alignedDir.exists(), "Aligned directory should exist")
+        val previewFiles = alignedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
+        assertTrue(previewFiles.isNotEmpty(), "At least one _preview.jpg should exist in aligned directory")
+        val previewImage = ImageReader.read(previewFiles.first())
+        assertTrue(
+            previewImage.channels.containsAll(listOf(Channel.Red, Channel.Green, Channel.Blue)),
+            "OSC preview should have three RGB channels, got: ${previewImage.channels}"
+        )
+        assertReferenceImage("aligned_preview_osc", previewImage)
+    }
+
+    @Test
+    fun `processAstro does not write preview JPEG in aligned directory when autoStretchPreview disabled`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 5, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(
+                autoStretchPreview = AutoStretchPreviewConfig(enabled = false)
+            ),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(steps = mutableListOf()),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val alignedDir = testDir.resolve(config.align.alignedOutputDirectory)
+        assertTrue(alignedDir.exists(), "Aligned directory should exist")
+        val previewFiles = alignedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
+        assertTrue(previewFiles.isEmpty(), "No _preview.jpg files should exist in aligned directory when autoStretchPreview is disabled")
+    }
+
 }
