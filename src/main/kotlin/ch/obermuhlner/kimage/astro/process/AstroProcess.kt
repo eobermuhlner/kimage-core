@@ -832,7 +832,7 @@ class AstroProcess(val config: ProcessConfig) {
             .collect(java.util.stream.Collectors.toList())
 
         results.sortedBy { it.first }.forEach { (inputFile, result) ->
-            println("$inputFile : ${result.qualityScore} score, ${result.starCount} stars, median FWMH ${result.medianFwhm} (x ${result.medianFwhmX}, y ${result.medianFwhmY}), median value ${result.medianValue} (R ${result.medianRed}, G ${result.medianGreen}, B ${result.medianBlue})")
+            println("$inputFile : ${result.qualityScore} score, ${result.starCount} stars, median FWHM ${result.medianFwhm} (x ${result.medianFwhmX}, y ${result.medianFwhmY}), median value ${result.medianValue} (R ${result.medianRed}, G ${result.medianGreen}, B ${result.medianBlue})")
         }
     }
 

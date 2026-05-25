@@ -396,7 +396,11 @@ The software automatically skips steps where output files already exist, so dele
 ```sh
 kimage-astro-process stars
 ```
-This shows star count, FWHM (focus quality - lower is better), sharpness, and overall quality scores.
+Each line shows the overall quality score (0–1, higher is better), star count, median FWHM in pixels (lower = sharper focus), and median pixel values per channel. Example:
+```
+light001.fit : 0.72 score, 143 stars, median FWHM 4.2 (x 4.0, y 4.4), median value 0.11 (R 0.10, G 0.12, B 0.09)
+```
+The quality score combines sharpness (FWHM + Laplacian), star count, and exposure level. Use it to rank and reject frames before processing.
 
 **Best Practices:**
 - **Use Good Calibration Frames** - Quality bias, dark, and flat frames make a huge difference
@@ -556,7 +560,7 @@ Remove stars entirely to produce a starless image, useful for processing nebulos
 enhance:
   steps:
     - removeStars:
-        factor: 2.0           # Star ellipse radius multiplier × FWHM (default 2.0)
+        factor: 1.0           # Star ellipse radius multiplier × FWHM (default 1.0)
         inpaint: Erosion       # Fill algorithm for star holes (default: Erosion)
     - sigmoid: { midpoint: 0.3, strength: 1.2 }
 ```
