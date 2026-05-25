@@ -799,7 +799,14 @@ format:
     enabled: true               # Whether to debayer raw camera files
     cleanupBadPixels: true      # Remove bad/hot pixels during debayering
     bayerPattern: "RGGB"        # Bayer pattern: RGGB, GRBG, GBRG, BGGR
-    interpolation: "RCD"      # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG, RCD
+    interpolation: "RCD"        # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG, RCD
+    badPixelMinSigma: 0.001     # Minimum noise floor for hot-pixel detection (lower = more sensitive).
+                                # Default 0.001 works for narrowband; increase to ~0.01 only if false
+                                # positives appear in broadband images with very smooth backgrounds.
+    badPixelGradientThresholdFactor: 10.0   # A pixel must deviate from neighbors by this many times
+                                            # badPixelMinSigma to be a candidate bad pixel.
+    badPixelSteepCountThresholdFactor: 0.75 # Fraction of neighbors that must show steep gradients
+                                            # (protects against flagging bright stars as hot pixels).
 ```
 
 ### Calibration Configuration
@@ -968,6 +975,7 @@ enhance:
         cleanupBadPixels: true
         bayerPattern: "RGGB"
         interpolation: "RCD"    # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG, RCD
+        badPixelMinSigma: 0.001 # Lower = more sensitive; reduce further for very dark narrowband
     # Rotation Step
     - rotate:
         angle: 0.0              # Rotation angle: 90, 180, 270, or any angle in degrees

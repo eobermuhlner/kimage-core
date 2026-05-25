@@ -1087,7 +1087,7 @@ fun Image.debayer(
 }
 
 fun Matrix.findBayerBadPixels(
-    minSigma: Double = 0.01,
+    minSigma: Double = 0.001,
     gradientThresholdFactor: Double = 10.0,
     steepCountThresholdFactor: Double = 0.75
 ): Set<PointXY> {

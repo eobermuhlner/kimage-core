@@ -219,6 +219,9 @@ data class DebayerConfig(
     var cleanupBadPixels: Boolean = true,
     var bayerPattern: BayerPattern = BayerPattern.RGGB,
     var interpolation: DebayerInterpolation = DebayerInterpolation.RCD,
+    var badPixelMinSigma: Double = 0.001,
+    var badPixelGradientThresholdFactor: Double = 10.0,
+    var badPixelSteepCountThresholdFactor: Double = 0.75,
 )
 
 data class CalibrateConfig(
@@ -1640,15 +1643,20 @@ class AstroProcess(val config: ProcessConfig) {
             step(type.name) {
                 val rawResult = when (type) {
                     EnhanceStepType.Debayer -> {
-                        val badPixels = if (enhanceStepConfig.debayer!!.cleanupBadPixels) {
+                        val debayerConfig = enhanceStepConfig.debayer!!
+                        val badPixels = if (debayerConfig.cleanupBadPixels) {
                             val mosaic = image[Channel.Red]
-                            val badPixels = mosaic.findBayerBadPixels()
+                            val badPixels = mosaic.findBayerBadPixels(
+                                minSigma = debayerConfig.badPixelMinSigma,
+                                gradientThresholdFactor = debayerConfig.badPixelGradientThresholdFactor,
+                                steepCountThresholdFactor = debayerConfig.badPixelSteepCountThresholdFactor,
+                            )
                             println("Found ${badPixels.size} bad pixels")
                             badPixels
                         } else {
                             emptySet()
                         }
-                        it.debayer(enhanceStepConfig.debayer!!.bayerPattern, interpolation = enhanceStepConfig.debayer!!.interpolation, badpixelCoords = badPixels)
+                        it.debayer(debayerConfig.bayerPattern, interpolation = debayerConfig.interpolation, badpixelCoords = badPixels)
                     }
 
                     EnhanceStepType.Crop -> {
@@ -2290,7 +2298,11 @@ class AstroProcess(val config: ProcessConfig) {
         return if (debayerConfig.enabled) {
             val badPixels = if (debayerConfig.cleanupBadPixels) {
                 val mosaic = image[Channel.Red]
-                val badPixels = mosaic.findBayerBadPixels()
+                val badPixels = mosaic.findBayerBadPixels(
+                    minSigma = debayerConfig.badPixelMinSigma,
+                    gradientThresholdFactor = debayerConfig.badPixelGradientThresholdFactor,
+                    steepCountThresholdFactor = debayerConfig.badPixelSteepCountThresholdFactor,
+                )
                 println("Found ${badPixels.size} bad pixels")
                 badPixels
             } else {
