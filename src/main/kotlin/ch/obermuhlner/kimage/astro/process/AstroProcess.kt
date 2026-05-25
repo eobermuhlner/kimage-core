@@ -27,6 +27,8 @@ import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.io.ImageWriter
 import ch.obermuhlner.kimage.core.image.lrgb.replaceBrightness
 import ch.obermuhlner.kimage.core.image.noise.*
+import ch.obermuhlner.kimage.core.image.remap.SignalSpec
+import ch.obermuhlner.kimage.core.image.remap.SignalTransform
 import ch.obermuhlner.kimage.core.image.remap.remapChannels
 import ch.obermuhlner.kimage.core.image.stack.*
 import ch.obermuhlner.kimage.core.image.statistics.normalizeImage
@@ -551,16 +553,25 @@ data class EdgeConfig(
     var strength: Double = 1.0,
 )
 
-data class RemapChannelWeightsConfig(
-    var red: Double = 0.0,
-    var green: Double = 0.0,
-    var blue: Double = 0.0,
+data class SignalTransformConfig(
+    var type: String = "",
+    var gamma: Double = 1.0,
+    var scale: Double = 1.0,
+    var offset: Double = 0.0,
+    var midpoint: Double = 0.5,
+    var strength: Double = 5.0,
+)
+
+data class SignalConfig(
+    var from: Map<String, Double> = emptyMap(),
+    var transform: SignalTransformConfig? = null,
 )
 
 data class RemapChannelsConfig(
-    var red: RemapChannelWeightsConfig = RemapChannelWeightsConfig(red = 1.0),
-    var green: RemapChannelWeightsConfig = RemapChannelWeightsConfig(green = 1.0),
-    var blue: RemapChannelWeightsConfig = RemapChannelWeightsConfig(blue = 1.0),
+    var signals: Map<String, SignalConfig> = emptyMap(),
+    var red: Map<String, Double> = mapOf("red" to 1.0),
+    var green: Map<String, Double> = mapOf("green" to 1.0),
+    var blue: Map<String, Double> = mapOf("blue" to 1.0),
 )
 
 data class UnsharpMaskConfig(
@@ -1864,17 +1875,20 @@ class AstroProcess(val config: ProcessConfig) {
 
                     EnhanceStepType.RemapChannels -> {
                         val cfg = enhanceStepConfig.remapChannels!!
-                        it.remapChannels(
-                            redFromRed = cfg.red.red,
-                            redFromGreen = cfg.red.green,
-                            redFromBlue = cfg.red.blue,
-                            greenFromRed = cfg.green.red,
-                            greenFromGreen = cfg.green.green,
-                            greenFromBlue = cfg.green.blue,
-                            blueFromRed = cfg.blue.red,
-                            blueFromGreen = cfg.blue.green,
-                            blueFromBlue = cfg.blue.blue,
+                        val signals = cfg.signals.mapValues { (_, sc) ->
+                            SignalSpec(
+                                from = sc.from,
+                                transform = sc.transform?.let { t ->
+                                    SignalTransform(type = t.type, gamma = t.gamma, scale = t.scale, offset = t.offset, midpoint = t.midpoint, strength = t.strength)
+                                }
+                            )
+                        }
+                        val outputWeights = mapOf(
+                            Channel.Red to cfg.red,
+                            Channel.Green to cfg.green,
+                            Channel.Blue to cfg.blue,
                         )
+                        it.remapChannels(signals, outputWeights)
                     }
                 }
                 val stepResultImage = enhanceStepConfig.highlightProtection?.let { hp ->

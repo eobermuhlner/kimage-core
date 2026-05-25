@@ -647,7 +647,36 @@ enhance:
         strength: 1.0
 ```
 
-Output pixel values are automatically clamped to [0.0, 1.0]. `remapChannels` is most effective before stretching, while channel data is still linear.
+For more control, use the `signals` block to define named intermediate values with optional per-signal transforms. This HOO palette example extracts Ha from Red and blends Green+Blue into Oiii, then applies a `power` transform to the Oiii signal to compensate for non-linear sensitivity differences before routing into both output channels:
+
+```yaml
+enhance:
+  steps:
+    - remapChannels:
+        signals:
+          ha:
+            from:
+              red: 1.0
+          oiii:
+            from:
+              green: 0.7
+              blue: 0.3
+            transform:
+              type: power
+              gamma: 1.2
+        red:
+          ha: 1.0
+        green:
+          oiii: 0.8
+          ha: 0.2
+        blue:
+          oiii: 1.0
+    - sigmoid:
+        midpoint: 0.3
+        strength: 1.0
+```
+
+Signal values are clamped to [0, 1] after the transform; output channel values are clamped again after mixing. `remapChannels` is most effective before stretching, while channel data is still linear.
 
 **Exposure-Bracket HDR**
 ```yaml
@@ -1162,7 +1191,19 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`removeStars`** - Subtract detected stars to produce a starless background image. Parameters: `factor` (star radius multiplier × FWHM, default 1.0), `inpaint` (fill algorithm for holes: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`)
 - **`decompose`** - Split into LRGB/RGB/HSB components, process each, recombine
 - **`compositeChannels`** - Assemble named sources (R, G, B) into a single RGB image
-- **`remapChannels`** - Apply a 3×3 linear channel mix to an RGB image. Each output channel (Red, Green, Blue) is a weighted sum of all three input channels; results are clamped to [0, 1]. Default weights form the identity matrix (safe/non-destructive pass-through). Useful for OSC dual-narrowband captures where Ha maps to Red and Oiii maps to Blue — configuring `green.blue: 1.0` and `blue.blue: 1.0` routes Oiii into both output channels.
+- **`remapChannels`** - Apply a linear channel mix to an RGB image. Each output channel (`red`, `green`, `blue`) is a weighted sum whose sources are raw input channels and/or named signals; results are clamped to [0, 1]. Default weights form the identity matrix (safe/non-destructive pass-through).
+
+  **Output channel weights** — each of `red`, `green`, `blue` is a map from source name to weight. Source names are raw channel names (`red`, `green`, `blue`) or declared signal names. Omitting a channel leaves it at its identity default.
+
+  **`signals` block (optional)** — defines named intermediate values computed before output channels are mixed. Each signal entry has:
+  - `from` — map from raw channel name (`red`, `green`, `blue`) to weight; the weighted sum is clamped to [0, 1] before the optional transform
+  - `transform` (optional) — applies a non-linear correction after the mix:
+    - `type: power` — applies `value ^ gamma`; `gamma` defaults to `1.0` (identity). Use `gamma > 1` to darken a signal, `gamma < 1` to brighten it.
+    - `type: linear` — applies `scale * value + offset`; `scale` defaults to `1.0`, `offset` defaults to `0.0`. Note: a negative `offset` will clip shadow detail to 0.
+    - `type: sigmoid` — applies a logistic S-curve `1 / (1 + exp(-strength * (value - midpoint)))`; `midpoint` defaults to `0.5` (inflection point), `strength` defaults to `5.0` (steepness). Compresses extreme values while preserving midtone contrast.
+    - `type: asinh` — applies a normalized arc-hyperbolic-sine stretch `asinh(scale * value) / asinh(scale)`; `scale` defaults to `1.0`. Higher scale = more aggressive shadow lift. Maps 0→0 and 1→1 regardless of scale.
+
+  Signal values are computed once per pixel and shared across all output channels that reference them. Signal names cannot appear in another signal's `from` map (no chaining). Unknown source names in output weight maps or signal `from` maps produce an `IllegalArgumentException` at pipeline start.
 - **`mergeWith`** - HDR-blend a named source into the current image
 - **`stackSources`** - Combine named sources using any stack algorithm
 - **`maskedProcess`** - Apply different steps inside/outside a spatial mask

@@ -179,15 +179,60 @@ class AstroProcessConfigTest {
     @Test
     fun `RemapChannelsConfig has identity matrix defaults`() {
         val cfg = RemapChannelsConfig()
-        assertEquals(1.0, cfg.red.red)
-        assertEquals(0.0, cfg.red.green)
-        assertEquals(0.0, cfg.red.blue)
-        assertEquals(0.0, cfg.green.red)
-        assertEquals(1.0, cfg.green.green)
-        assertEquals(0.0, cfg.green.blue)
-        assertEquals(0.0, cfg.blue.red)
-        assertEquals(0.0, cfg.blue.green)
-        assertEquals(1.0, cfg.blue.blue)
+        assertEquals(mapOf("red" to 1.0), cfg.red)
+        assertEquals(mapOf("green" to 1.0), cfg.green)
+        assertEquals(mapOf("blue" to 1.0), cfg.blue)
+        assertEquals(emptyMap<String, SignalConfig>(), cfg.signals)
+    }
+
+    @Test
+    fun `RemapChannelsConfig deserializes legacy per-channel weight YAML`() {
+        val yaml = Yaml()
+        val config = yaml.loadAs(
+            """
+            red:
+              red: 1.0
+            green:
+              blue: 1.0
+            blue:
+              blue: 1.0
+            """.trimIndent(),
+            RemapChannelsConfig::class.java
+        )
+        assertEquals(mapOf("red" to 1.0), config.red)
+        assertEquals(mapOf("blue" to 1.0), config.green)
+        assertEquals(mapOf("blue" to 1.0), config.blue)
+        assertEquals(emptyMap<String, SignalConfig>(), config.signals)
+    }
+
+    @Test
+    fun `RemapChannelsConfig deserializes signals block from YAML`() {
+        val yaml = Yaml()
+        val config = yaml.loadAs(
+            """
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+            red:
+              ha: 0.0
+            green:
+              oiii: 1.0
+            blue:
+              oiii: 0.0
+            """.trimIndent(),
+            RemapChannelsConfig::class.java
+        )
+        assertEquals(mapOf("red" to 1.0), config.signals["ha"]!!.from)
+        assertNull(config.signals["ha"]!!.transform)
+        assertEquals(mapOf("green" to 0.7, "blue" to 0.3), config.signals["oiii"]!!.from)
+        assertEquals(mapOf("ha" to 0.0), config.red)
+        assertEquals(mapOf("oiii" to 1.0), config.green)
+        assertEquals(mapOf("oiii" to 0.0), config.blue)
     }
 
     @Test

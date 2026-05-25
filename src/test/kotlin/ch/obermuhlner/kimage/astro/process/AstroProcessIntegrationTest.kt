@@ -1508,8 +1508,88 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
                 steps = mutableListOf(
                     EnhanceStepConfig(
                         remapChannels = RemapChannelsConfig(
-                            green = RemapChannelWeightsConfig(blue = 1.0),
-                            blue = RemapChannelWeightsConfig(blue = 1.0),
+                            green = mapOf("blue" to 1.0),
+                            blue = mapOf("blue" to 1.0),
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using remapChannels with zero-weight signal outputs`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        remapChannels = RemapChannelsConfig(
+                            signals = mapOf(
+                                "ha" to SignalConfig(from = mapOf("red" to 1.0)),
+                                "oiii" to SignalConfig(from = mapOf("green" to 0.7, "blue" to 0.3)),
+                            ),
+                            red = mapOf("ha" to 0.0),
+                            green = mapOf("oiii" to 1.0),
+                            blue = mapOf("oiii" to 0.0),
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using remapChannels with named signals`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        remapChannels = RemapChannelsConfig(
+                            signals = mapOf(
+                                "oiii" to SignalConfig(
+                                    from = mapOf("green" to 0.7, "blue" to 0.3),
+                                    transform = SignalTransformConfig(type = "power", gamma = 1.5),
+                                ),
+                            ),
+                            red = mapOf("red" to 1.0),
+                            green = mapOf("oiii" to 1.0),
+                            blue = mapOf("oiii" to 1.0),
                         )
                     )
                 )
