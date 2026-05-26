@@ -1376,6 +1376,9 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`crop`** - Crop image to specified rectangle
 - **`whitebalance`** - Apply color correction
 - **`removeBackground`** - Remove background gradients
+
+  ![before](docs/images/enhance_removebackground_before.png) → ![after](docs/images/enhance_removebackground_after.png)
+
 - **`autoStretch`** - Automatic STF (Screen Transfer Function) stretch; estimates background and noise from the image, then applies a Midtone Transfer Function to bring the background to a target brightness
 
   ![before](docs/images/enhance_linear_baseline.png) → ![after](docs/images/enhance_autostretch_after.png)
@@ -1411,8 +1414,16 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`deconvolve`** - Richardson-Lucy deconvolution to restore resolution
 - **`cosmeticCorrection`** - Remove hot/cold pixels
 - **`highDynamicRange`** - Combine multiple enhancement results
+
+  ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_highdynamicrange_after.png)
+
 - **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply`, default `Subtract`), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge`, default `AdditiveMerge`). `inpaint: None` uses the legacy copy-and-subtract method.
+
+  ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_extractstars_after.png)
+
 - **`removeStars`** - Subtract detected stars to produce a starless background image. Parameters: `factor` (star radius multiplier × FWHM, default 1.0), `inpaint` (fill algorithm for holes: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`)
+
+  ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_removestars_after.png)
 - **`decompose`** - Split into LRGB/RGB/HSB components, process each, recombine
 - **`compositeChannels`** - Assemble named sources (R, G, B) into a single RGB image
 - **`remapChannels`** - Apply a linear channel mix to an RGB image. Each output channel (`red`, `green`, `blue`) is a weighted sum whose sources are raw input channels and/or named signals; results are clamped to [0, 1]. Default weights form the identity matrix (safe/non-destructive pass-through).

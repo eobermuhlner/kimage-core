@@ -92,21 +92,21 @@ Adds a `createGradientBaseline()` helper (linear baseline with a programmatic in
 
 ### Implementation steps
 
-- [ ] Implement `createGradientBaseline()`: take `createLinearBaseline()` and add a smooth, channel-varying linear spatial ramp (e.g., channel R ramps left-to-right 0→0.25, channel G ramps top-to-bottom 0→0.25, channel B diagonally 0→0.25), blended additively and clipped to [0.0, 1.0]
-- [ ] Add `docRemoveBackground` test: use `createGradientBaseline()` as before; call the background-estimation and subtraction functions from `astro.background.Interpolate` to produce the after image; write before to `enhance_removebackground_before.png` and after to `enhance_removebackground_after.png` using `ImageWriter`, assert both files exist, are 100×100, and differ (the gradient baseline is unique to this step so it gets its own before file)
-- [ ] Add README image line immediately beneath the `removeBackground` step description in `### Available Enhancement Step Types`
+- [x] Implement `createGradientBaseline()`: take `createLinearBaseline()` and add a smooth, channel-varying linear spatial ramp (e.g., channel R ramps left-to-right 0→0.25, channel G ramps top-to-bottom 0→0.25, channel B diagonally 0→0.25), blended additively and clipped to [0.0, 1.0]
+- [x] Add `docRemoveBackground` test: use `createGradientBaseline()` as before; call the background-estimation and subtraction functions from `astro.background.Interpolate` to produce the after image; write before to `enhance_removebackground_before.png` and after to `enhance_removebackground_after.png` using `ImageWriter`, assert both files exist, are 100×100, and differ (the gradient baseline is unique to this step so it gets its own before file)
+- [x] Add README image line immediately beneath the `removeBackground` step description in `### Available Enhancement Step Types`
 
 ### Acceptance criteria
 
-- [ ] Running `docRemoveBackground` produces `docs/images/enhance_removebackground_before.png` and `docs/images/enhance_removebackground_after.png`
-- [ ] Both files are 100×100 pixels
-- [ ] The after image has at least one pixel that differs from the before image
-- [ ] `README.md` contains the image reference line for the `removeBackground` step entry
+- [x] Running `docRemoveBackground` produces `docs/images/enhance_removebackground_before.png` and `docs/images/enhance_removebackground_after.png`
+- [x] Both files are 100×100 pixels
+- [x] The after image has at least one pixel that differs from the before image
+- [x] `README.md` contains the image reference line for the `removeBackground` step entry
 
 ### Quality gates
 
-- [ ] `./gradlew build` compiles with no new warnings
-- [ ] `./gradlew test` passes with no regressions
+- [x] `./gradlew build` compiles with no new warnings
+- [x] `./gradlew test` passes with no regressions
 
 ---
 
@@ -118,22 +118,22 @@ Generates before/after documentation pairs for `extractStars` and `removeStars` 
 
 ### Implementation steps
 
-- [ ] Add `docExtractStars` test: call `createStretchedBaseline()` to get the before image; configure a minimal `ProcessConfig` with calibration and alignment disabled and a single `extractStars` enhance step; run `AstroProcess` with the stretched baseline as the only light frame; save the pipeline output as "after"; call `writeDocAfterImage("extractstars", ...)`
-- [ ] Add `docRemoveStars` test: same setup with a `removeStars` enhance step; save the pipeline output as "after"; call `writeDocAfterImage("removestars", ...)`
-- [ ] Add README image lines immediately beneath the `extractStars` and `removeStars` step descriptions, using `enhance_stretched_baseline.png` as the before image
+- [x] Add `docExtractStars` test: call `createStretchedBaseline()` to get the before image; configure a minimal `ProcessConfig` with calibration and alignment disabled and a single `extractStars` enhance step; run `AstroProcess` with the stretched baseline as the only light frame; save the pipeline output as "after"; call `writeDocAfterImage("extractstars", ...)`
+- [x] Add `docRemoveStars` test: same setup with a `removeStars` enhance step; save the pipeline output as "after"; call `writeDocAfterImage("removestars", ...)`
+- [x] Add README image lines immediately beneath the `extractStars` and `removeStars` step descriptions, using `enhance_stretched_baseline.png` as the before image
 
 ### Acceptance criteria
 
-- [ ] Running both test methods produces `enhance_extractstars_after.png` and `enhance_removestars_after.png` in `docs/images/`
-- [ ] Both after files are 100×100 pixels
-- [ ] Each after file has at least one pixel that differs from the stretched baseline
-- [ ] `README.md` contains image reference lines for `extractStars` and `removeStars`, with `enhance_stretched_baseline.png` as the before image
-- [ ] Neither test triggers calibration or alignment processing (config has those stages disabled)
+- [x] Running both test methods produces `enhance_extractstars_after.png` and `enhance_removestars_after.png` in `docs/images/`
+- [x] Both after files are 100×100 pixels
+- [x] Each after file has at least one pixel that differs from the stretched baseline
+- [x] `README.md` contains image reference lines for `extractStars` and `removeStars`, with `enhance_stretched_baseline.png` as the before image
+- [x] Neither test triggers calibration or alignment processing (config has those stages disabled)
 
 ### Quality gates
 
-- [ ] `./gradlew build` compiles with no new warnings
-- [ ] `./gradlew test` passes with no regressions
+- [x] `./gradlew build` compiles with no new warnings
+- [x] `./gradlew test` passes with no regressions
 
 ---
 
@@ -145,19 +145,19 @@ Generates the `highDynamicRange` before/after documentation pair by constructing
 
 ### Implementation steps
 
-- [ ] Call `createStretchedBaseline()` (writes `enhance_stretched_baseline.png`) to get the auto-stretched variant; apply `stretchSigmoidLike` to produce the sigmoid variant; call `createLinearBaseline()` for the raw linear variant
-- [ ] Call `highDynamicRange(listOf({ linear }, { stretched }, { sigmoid }))` to produce the combined output
-- [ ] Use the stretched baseline as "before" and the HDR result as "after"; call `writeDocAfterImage("highdynamicrange", ...)`
-- [ ] Add README image line immediately beneath the `highDynamicRange` step description, using `enhance_stretched_baseline.png` as the before image
+- [x] Call `createStretchedBaseline()` (writes `enhance_stretched_baseline.png`) to get the auto-stretched variant; apply `stretchSigmoidLike` to produce the sigmoid variant; call `createLinearBaseline()` for the raw linear variant
+- [x] Call `highDynamicRange(listOf({ linear }, { stretched }, { sigmoid }))` to produce the combined output
+- [x] Use the stretched baseline as "before" and the HDR result as "after"; call `writeDocAfterImage("highdynamicrange", ...)`
+- [x] Add README image line immediately beneath the `highDynamicRange` step description, using `enhance_stretched_baseline.png` as the before image
 
 ### Acceptance criteria
 
-- [ ] Running `docHighDynamicRange` produces `docs/images/enhance_highdynamicrange_after.png`
-- [ ] The after file is 100×100 pixels
-- [ ] The after file has at least one pixel that differs from the stretched baseline
-- [ ] `README.md` contains the image reference line for the `highDynamicRange` step entry, with `enhance_stretched_baseline.png` as the before image
+- [x] Running `docHighDynamicRange` produces `docs/images/enhance_highdynamicrange_after.png`
+- [x] The after file is 100×100 pixels
+- [x] The after file has at least one pixel that differs from the stretched baseline
+- [x] `README.md` contains the image reference line for the `highDynamicRange` step entry, with `enhance_stretched_baseline.png` as the before image
 
 ### Quality gates
 
-- [ ] `./gradlew build` compiles with no new warnings
-- [ ] `./gradlew test` passes with no regressions
+- [x] `./gradlew build` compiles with no new warnings
+- [x] `./gradlew test` passes with no regressions
