@@ -236,6 +236,54 @@ class AstroProcessConfigTest {
     }
 
     @Test
+    fun `SignalConfig with expression field deserializes correctly from YAML`() {
+        val yaml = Yaml()
+        val config = yaml.loadAs(
+            """
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              s-synthetic:
+                expression: "ha * 2.0"
+            red:
+              ha: 1.0
+            green:
+              s-synthetic: 1.0
+            blue:
+              blue: 1.0
+            """.trimIndent(),
+            RemapChannelsConfig::class.java
+        )
+        assertEquals(mapOf("red" to 1.0), config.signals["ha"]!!.from)
+        assertEquals("ha * 2.0", config.signals["s-synthetic"]!!.expression)
+        assertEquals(emptyMap<String, Double>(), config.signals["s-synthetic"]!!.from)
+    }
+
+    @Test
+    fun `SignalConfig with both expression and from deserializes without error (validation deferred to core)`() {
+        val yaml = Yaml()
+        val config = yaml.loadAs(
+            """
+            signals:
+              sig:
+                from:
+                  red: 1.0
+                expression: "red * 2.0"
+            red:
+              red: 1.0
+            green:
+              green: 1.0
+            blue:
+              blue: 1.0
+            """.trimIndent(),
+            RemapChannelsConfig::class.java
+        )
+        assertEquals(mapOf("red" to 1.0), config.signals["sig"]!!.from)
+        assertEquals("red * 2.0", config.signals["sig"]!!.expression)
+    }
+
+    @Test
     fun `DebayerConfig default interpolation is RCD`() {
         assertEquals(DebayerInterpolation.RCD, DebayerConfig().interpolation)
     }

@@ -371,4 +371,239 @@ class ImageChannelRemapTest : AbstractImageProcessingTest() {
         )
         assertReferenceImage("identity", result)
     }
+
+    // --- Expression signal tests ---
+
+    @Test
+    fun `expression ha times 2 on value 0_5 produces 1_0`() {
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.5),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        val result = image.remapChannels(
+            signals = mapOf(
+                "ha" to SignalSpec(from = mapOf("red" to 1.0)),
+                "doubled" to SignalSpec(expression = "ha * 2.0"),
+            ),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("doubled" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        assertEquals(1.0, result.getPixel(0, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `expression red times red on value 0_6 produces 0_36`() {
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.6),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        val result = image.remapChannels(
+            signals = mapOf("sq" to SignalSpec(expression = "red * red")),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("sq" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        assertEquals(0.36, result.getPixel(0, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `expression signal routed into Green channel produces correct value`() {
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.5),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        val result = image.remapChannels(
+            signals = mapOf("doubled" to SignalSpec(expression = "green * 2.0")),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("red" to 1.0),
+                Channel.Green to mapOf("doubled" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        assertEquals(1.0, result.getPixel(0, 0, Channel.Green), 1e-6)
+    }
+
+    @Test
+    fun `expression references from-based signal and evaluates after it`() {
+        // ha = from red = 0.5; doubled = ha * 2.0 = 1.0 (confirms from-based computed first)
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.5),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        val result = image.remapChannels(
+            signals = mapOf(
+                "ha" to SignalSpec(from = mapOf("red" to 1.0)),
+                "doubled" to SignalSpec(expression = "ha * 2.0"),
+            ),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("doubled" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        assertEquals(1.0, result.getPixel(0, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `expression and from both set throws IllegalArgumentException`() {
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.5),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            image.remapChannels(
+                signals = mapOf("sig" to SignalSpec(from = mapOf("red" to 1.0), expression = "red * 2.0")),
+                outputWeights = mapOf(
+                    Channel.Red to mapOf("sig" to 1.0),
+                    Channel.Green to mapOf("green" to 1.0),
+                    Channel.Blue to mapOf("blue" to 1.0),
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `expression syntax error throws IllegalArgumentException`() {
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.5),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            image.remapChannels(
+                signals = mapOf("sig" to SignalSpec(expression = "red +")),
+                outputWeights = mapOf(
+                    Channel.Red to mapOf("sig" to 1.0),
+                    Channel.Green to mapOf("green" to 1.0),
+                    Channel.Blue to mapOf("blue" to 1.0),
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `expression sqrt(ha) on value 0_25 produces 0_5`() {
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.25),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        val result = image.remapChannels(
+            signals = mapOf(
+                "ha" to SignalSpec(from = mapOf("red" to 1.0)),
+                "sqrtHa" to SignalSpec(expression = "sqrt(ha)"),
+            ),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("sqrtHa" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        assertEquals(0.5, result.getPixel(0, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `expression referencing undeclared name throws IllegalArgumentException`() {
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.5),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            image.remapChannels(
+                signals = mapOf("sig" to SignalSpec(expression = "typo * 2")),
+                outputWeights = mapOf(
+                    Channel.Red to mapOf("sig" to 1.0),
+                    Channel.Green to mapOf("green" to 1.0),
+                    Channel.Blue to mapOf("blue" to 1.0),
+                )
+            )
+        }
+    }
+
+    // --- Expression signal chaining tests ---
+
+    @Test
+    fun `chained expression signals produce correct result`() {
+        // ha = red = 0.4, oiii = green = 0.2
+        // ratio = ha / (oiii + 0.05) = 0.4 / 0.25 = 1.6, clamped to 1.0
+        // enhanced = ratio * ratio = 1.0 * 1.0 = 1.0
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.4),
+            DoubleMatrix.matrixOf(1, 1, 0.2),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        val result = image.remapChannels(
+            signals = mapOf(
+                "ha" to SignalSpec(from = mapOf("red" to 1.0)),
+                "oiii" to SignalSpec(from = mapOf("green" to 1.0)),
+                "ratio" to SignalSpec(expression = "ha / (oiii + 0.05)"),
+                "enhanced" to SignalSpec(expression = "ratio * ratio"),
+            ),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("enhanced" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        // ratio = 0.4/0.25 = 1.6, clamped to 1.0; enhanced = 1.0^2 = 1.0
+        assertEquals(1.0, result.getPixel(0, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `expression signals declared in reverse dependency order still evaluate correctly`() {
+        // enhanced declared before ratio in the map; topological sort must reorder them
+        // ha = 0.5; ratio = ha * 2.0 = 1.0 (clamped); enhanced = ratio * ratio = 1.0
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.5),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        val result = image.remapChannels(
+            signals = linkedMapOf(
+                "enhanced" to SignalSpec(expression = "ratio * ratio"),
+                "ratio" to SignalSpec(expression = "ha * 2.0"),
+                "ha" to SignalSpec(from = mapOf("red" to 1.0)),
+            ),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("enhanced" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        // ratio = 0.5 * 2.0 = 1.0; enhanced = 1.0 * 1.0 = 1.0
+        assertEquals(1.0, result.getPixel(0, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `cycle between two expression signals throws IllegalArgumentException`() {
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.5),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+            DoubleMatrix.matrixOf(1, 1, 0.0),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            image.remapChannels(
+                signals = mapOf(
+                    "a" to SignalSpec(expression = "b * 2"),
+                    "b" to SignalSpec(expression = "a * 2"),
+                ),
+                outputWeights = mapOf(
+                    Channel.Red to mapOf("a" to 1.0),
+                    Channel.Green to mapOf("green" to 1.0),
+                    Channel.Blue to mapOf("blue" to 1.0),
+                )
+            )
+        }
+    }
 }

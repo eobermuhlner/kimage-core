@@ -1430,15 +1430,50 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
   **Output channel weights** — each of `red`, `green`, `blue` is a map from source name to weight. Source names are raw channel names (`red`, `green`, `blue`) or declared signal names. Omitting a channel leaves it at its identity default.
 
-  **`signals` block (optional)** — defines named intermediate values computed before output channels are mixed. Each signal entry has:
-  - `from` — map from raw channel name (`red`, `green`, `blue`) to weight; the weighted sum is clamped to [0, 1] before the optional transform
-  - `transform` (optional) — applies a non-linear correction after the mix:
+  **`signals` block (optional)** — defines named intermediate values computed before output channels are mixed. Each signal entry has one of:
+  - `from` — map from raw channel name (`red`, `green`, `blue`) to weight; the weighted sum is clamped to [0, 1] before the optional transform. `from:` and `expression:` are mutually exclusive.
+  - `expression` (`String`) — a free-form mathematical formula evaluated per pixel. May reference raw channel names (`red`, `green`, `blue`) and any previously defined signal names (both `from:`-based and expression-based). Signals are evaluated in topologically sorted dependency order regardless of their declaration order in YAML, so an expression signal may reference another expression signal defined later in the file. A cycle between expression signals produces an `IllegalArgumentException` at pipeline start. Supported operators and functions:
+    - Arithmetic: `+`, `-`, `*`, `/` with standard precedence; unary `-`; parentheses
+    - Numeric literals: integer and decimal (e.g. `2`, `0.05`)
+    - `sqrt(x)`, `pow(x, n)`, `abs(x)`, `min(x, y)`, `max(x, y)`, `exp(x)`, `log(x)`, `asinh(x)`
+    - `clamp(v)` — clamps to [0, 1]; `clamp(v, lo, hi)` — clamps to [lo, hi]
+    - Division by zero, `sqrt` of a negative, or `log(0)` silently produces `0.0` (no crash)
+    - An unknown function name or a reference to an undeclared signal name → `IllegalArgumentException` at pipeline start
+  - `transform` (optional, for `from:`-based signals only) — applies a non-linear correction after the mix:
     - `type: power` — applies `value ^ gamma`; `gamma` defaults to `1.0` (identity). Use `gamma > 1` to darken a signal, `gamma < 1` to brighten it.
     - `type: linear` — applies `scale * value + offset`; `scale` defaults to `1.0`, `offset` defaults to `0.0`. Note: a negative `offset` will clip shadow detail to 0.
     - `type: sigmoid` — applies a logistic S-curve `1 / (1 + exp(-strength * (value - midpoint)))`; `midpoint` defaults to `0.5` (inflection point), `strength` defaults to `5.0` (steepness). Compresses extreme values while preserving midtone contrast.
     - `type: asinh` — applies a normalized arc-hyperbolic-sine stretch `asinh(scale * value) / asinh(scale)`; `scale` defaults to `1.0`. Higher scale = more aggressive shadow lift. Maps 0→0 and 1→1 regardless of scale.
 
-  Signal values are computed once per pixel and shared across all output channels that reference them. Signal names cannot appear in another signal's `from` map (no chaining). Unknown source names in output weight maps or signal `from` maps produce an `IllegalArgumentException` at pipeline start.
+  Signal values are computed once per pixel and shared across all output channels that reference them. Signal names cannot appear in another signal's `from` map; use `expression:` for signal-to-signal references. Unknown source names in output weight maps or signal `from` maps produce an `IllegalArgumentException` at pipeline start.
+
+  **Narrowband HOO with expression signal example** — extracts Ha from Red and Oiii from Green/Blue, then computes a synthetic ratio signal and routes everything into output channels:
+
+  ```yaml
+  enhance:
+    steps:
+      - remapChannels:
+          signals:
+            ha:
+              from:
+                red: 1.0
+            oiii:
+              from:
+                green: 0.7
+                blue: 0.3
+            s-synthetic:
+              expression: "ha * ha / (oiii + 0.05)"
+          red:
+            ha: 1.0
+          green:
+            s-synthetic: 1.0
+          blue:
+            oiii: 1.0
+  ```
+
+  The `+ 0.05` epsilon in the denominator guards against division by zero in dark sky regions where the Oiii signal is near 0. Without it, black pixels in the Oiii frame would produce `Infinity`, which is coerced to `0.0` — but the epsilon preserves the relative ratio shape across faint signal areas.
+
+  > **Note:** Expression signals are most meaningful when the data is still linear (before stretching). Ratio formulas such as `ha / oiii` behave very differently on stretched vs. linear data — apply `remapChannels` early in the enhance step list, before any `sigmoid` or `autoStretch` step.
 - **`mergeWith`** - HDR-blend a named source into the current image
 - **`stackSources`** - Combine named sources using any stack algorithm
 - **`maskedProcess`** - Apply different steps inside/outside a spatial mask

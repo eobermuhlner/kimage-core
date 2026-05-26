@@ -572,6 +572,7 @@ data class SignalTransformConfig(
 data class SignalConfig(
     var from: Map<String, Double> = emptyMap(),
     var transform: SignalTransformConfig? = null,
+    var expression: String? = null,
 )
 
 data class RemapChannelsConfig(
@@ -1822,7 +1823,8 @@ class AstroProcess(val config: ProcessConfig) {
                                 from = sc.from,
                                 transform = sc.transform?.let { t ->
                                     SignalTransform(type = t.type, gamma = t.gamma, scale = t.scale, offset = t.offset, midpoint = t.midpoint, strength = t.strength)
-                                }
+                                },
+                                expression = sc.expression,
                             )
                         }
                         val outputWeights = mapOf(

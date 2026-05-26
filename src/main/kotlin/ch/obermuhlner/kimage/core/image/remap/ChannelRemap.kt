@@ -9,8 +9,9 @@ import kotlin.math.exp
 import kotlin.math.pow
 
 data class SignalSpec(
-    val from: Map<String, Double>,
+    val from: Map<String, Double> = emptyMap(),
     val transform: SignalTransform? = null,
+    val expression: String? = null,
 )
 
 data class SignalTransform(
@@ -60,12 +61,23 @@ fun Image.remapChannels(
     val rawChannelNames = setOf("red", "green", "blue")
 
     for ((signalName, spec) in signals) {
-        for (key in spec.from.keys) {
-            if (key !in rawChannelNames) {
-                throw IllegalArgumentException("Unknown raw channel name '$key' in signal '$signalName'")
+        if (spec.expression != null && spec.from.isNotEmpty()) {
+            throw IllegalArgumentException(
+                "Signal '$signalName' has both 'expression' and 'from' set; they are mutually exclusive"
+            )
+        }
+    }
+
+    for ((signalName, spec) in signals) {
+        if (spec.expression == null) {
+            for (key in spec.from.keys) {
+                if (key !in rawChannelNames) {
+                    throw IllegalArgumentException("Unknown raw channel name '$key' in signal '$signalName'")
+                }
             }
         }
     }
+
     val validSourceNames = rawChannelNames + signals.keys
     for ((channel, weights) in outputWeights) {
         for (key in weights.keys) {
@@ -75,25 +87,58 @@ fun Image.remapChannels(
         }
     }
 
+    // Compile expression signals at configuration time (throws on syntax/name errors before pixel work)
+    val compiledExpressions: Map<String, CompiledExpression> = signals
+        .filter { (_, spec) -> spec.expression != null }
+        .mapValues { (_, spec) -> compileExpression(spec.expression!!, validSourceNames) }
+
+    // Build signal-to-signal dependencies (raw channel refs are not signal deps)
+    val signalDeps: Map<String, Set<String>> = signals.mapValues { (name, spec) ->
+        if (spec.expression != null) {
+            (compiledExpressions[name]?.referencedNames ?: emptySet()).intersect(signals.keys)
+        } else {
+            emptySet()
+        }
+    }
+    val orderedSignalNames = resolveSignalOrder(signalDeps)
+
     val redIn = this[Channel.Red]
     val greenIn = this[Channel.Green]
     val blueIn = this[Channel.Blue]
 
     val rawMatrices = mapOf("red" to redIn, "green" to greenIn, "blue" to blueIn)
 
-    val signalMatrices: Map<String, FloatMatrix> = signals.mapValues { (_, spec) ->
-        FloatMatrix(redIn.rows, redIn.cols) { row, col ->
-            var v = spec.from.entries.sumOf { (ch, w) -> rawMatrices[ch]!![row, col] * w }
-            if (spec.transform != null) {
-                v = when (spec.transform.type) {
-                    "power" -> v.pow(spec.transform.gamma)
-                    "linear" -> spec.transform.scale * v + spec.transform.offset
-                    "sigmoid" -> 1.0 / (1.0 + exp(-spec.transform.strength * (v - spec.transform.midpoint)))
-                    "asinh" -> if (spec.transform.scale == 0.0) v else asinh(spec.transform.scale * v) / asinh(spec.transform.scale)
-                    else -> v
+    // Evaluate signals in topological order so each signal's dependencies are ready
+    val signalValues = mutableMapOf<String, FloatMatrix>()
+    for (name in orderedSignalNames) {
+        val spec = signals[name]!!
+        if (spec.expression != null) {
+            val compiled = compiledExpressions[name]!!
+            signalValues[name] = FloatMatrix(redIn.rows, redIn.cols) { row, col ->
+                val vars = buildMap<String, Double> {
+                    put("red", redIn[row, col])
+                    put("green", greenIn[row, col])
+                    put("blue", blueIn[row, col])
+                    for ((sigName, sigMatrix) in signalValues) {
+                        put(sigName, sigMatrix[row, col])
+                    }
                 }
+                compiled.evaluate(vars).coerceIn(0.0, 1.0).toFloat()
             }
-            v.coerceIn(0.0, 1.0).toFloat()
+        } else {
+            signalValues[name] = FloatMatrix(redIn.rows, redIn.cols) { row, col ->
+                var v = spec.from.entries.sumOf { (ch, w) -> rawMatrices[ch]!![row, col] * w }
+                if (spec.transform != null) {
+                    v = when (spec.transform.type) {
+                        "power" -> v.pow(spec.transform.gamma)
+                        "linear" -> spec.transform.scale * v + spec.transform.offset
+                        "sigmoid" -> 1.0 / (1.0 + exp(-spec.transform.strength * (v - spec.transform.midpoint)))
+                        "asinh" -> if (spec.transform.scale == 0.0) v else asinh(spec.transform.scale * v) / asinh(spec.transform.scale)
+                        else -> v
+                    }
+                }
+                v.coerceIn(0.0, 1.0).toFloat()
+            }
         }
     }
 
@@ -104,7 +149,7 @@ fun Image.remapChannels(
             }
         return FloatMatrix(redIn.rows, redIn.cols) { row, col ->
             weights.entries.sumOf { (src, w) ->
-                (rawMatrices[src]?.get(row, col) ?: signalMatrices[src]!!.get(row, col).toDouble()) * w
+                (rawMatrices[src]?.get(row, col) ?: signalValues[src]!!.get(row, col)) * w
             }.coerceIn(0.0, 1.0).toFloat()
         }
     }

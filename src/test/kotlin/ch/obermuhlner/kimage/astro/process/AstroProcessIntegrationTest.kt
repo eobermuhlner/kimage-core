@@ -1604,6 +1604,87 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
     }
 
     @Test
+    fun `processAstro runs with enhance using remapChannels with expression signal`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        remapChannels = RemapChannelsConfig(
+                            signals = mapOf(
+                                "ha" to SignalConfig(from = mapOf("red" to 1.0)),
+                                "oiii" to SignalConfig(from = mapOf("green" to 0.7, "blue" to 0.3)),
+                                "s-synthetic" to SignalConfig(expression = "ha * ha / (oiii + 0.05)"),
+                            ),
+                            red = mapOf("ha" to 1.0),
+                            green = mapOf("s-synthetic" to 1.0),
+                            blue = mapOf("oiii" to 1.0),
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using remapChannels with chained expression signals`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        remapChannels = RemapChannelsConfig(
+                            signals = mapOf(
+                                "ha" to SignalConfig(from = mapOf("red" to 1.0)),
+                                "oiii" to SignalConfig(from = mapOf("green" to 0.7, "blue" to 0.3)),
+                                "ratio" to SignalConfig(expression = "ha / (oiii + 0.05)"),
+                                "enhanced" to SignalConfig(expression = "ratio * ratio"),
+                            ),
+                            red = mapOf("ha" to 1.0),
+                            green = mapOf("enhanced" to 1.0),
+                            blue = mapOf("oiii" to 1.0),
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+    }
+
+    @Test
     fun `processAstro writes preview JPEG alongside each aligned frame when autoStretchPreview enabled mono`() {
         initTestRun()
         createRandomAstroImages(testDir, "light", 5, addBiasNoise = false)
