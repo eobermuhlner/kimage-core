@@ -50,26 +50,7 @@ enhance:
       width: -100               # Width (negative = image_width - x + width)
       height: -100              # Height (negative = image_height - y + height)
 
-  # Step 3: HOO Palette Mapping - Remap OSC channels to narrowband signals
-  # Ha is extracted from the red channel; OIII from the blue channel.
-  # Adjust weights to compensate for your filter's transmission and exposure.
-  - remapChannels:
-      signals:
-        ha:
-          from:
-            red: 1.0
-        oiii:
-          from:
-            blue: 0.7
-            green: 0.3
-      red:
-        ha: 1.0
-      green:
-        oiii: 1.0
-      blue:
-        oiii: 1.0
-
-  # Step 4: White Balance - Correct residual color casts after remapping
+  # Step 3: White Balance - Correct residual color casts after remapping
   - whitebalance:
       enabled: true
       type: Local               # Local (recommended), Global, or Custom
@@ -80,13 +61,13 @@ enhance:
       valueRangeMin: 0.2        # Minimum value range for white balance
       valueRangeMax: 0.9        # Maximum value range for white balance
 
-  # Step 5: Initial Histogram Stretch - Bring out initial detail
+  # Step 4: Initial Histogram Stretch - Bring out initial detail
   - linearPercentile:
       minPercentile: 0.0001     # Black point (lower = more aggressive)
       maxPercentile: 0.9999     # White point (higher = more aggressive)
     addToHighDynamicRange: true # Include this result in HDR processing
 
-  # Step 6: Adaptive Base Stretch - Image-adaptive non-linear stretch
+  # Step 5: Adaptive Base Stretch - Image-adaptive non-linear stretch
   # Narrowband data has sparse, low-background signal; autoStretch adapts correctly.
   - autoStretch:
       shadowClipping: 2.8       # Shadow clipping in sigma units (2.8 = standard)
@@ -94,7 +75,7 @@ enhance:
       perChannel: false         # Apply same stretch to all channels (preserves colour)
     addToHighDynamicRange: true # Include this result in HDR processing
 
-  # Steps 7-10: Multiple Sigmoid Applications - Build up contrast gradually
+  # Steps 6-9: Multiple Sigmoid Applications - Build up contrast gradually
   - sigmoid:
       midpoint: 0.4             # Mid-tone targeting
       strength: 1.1             # Gentle contrast increase
@@ -112,23 +93,152 @@ enhance:
       strength: 1.1
     addToHighDynamicRange: true
 
-  # Step 11: HDR Combination - Merge multiple enhancement results
+  # Step 10: HDR Combination - Merge multiple enhancement results
   - highDynamicRange:
       contrastWeight: 0.2       # Weight for contrast enhancement (0.0-1.0)
       saturationWeight: 0.1     # Weight for color saturation (0.0-1.0)
       exposureWeight: 1.0       # Weight for exposure blending (0.0-2.0)
 
-  # Step 12: Final Sigmoid - Last contrast adjustment
+  # Step 11: Final Sigmoid - Last contrast adjustment
   - sigmoid:
       midpoint: 0.3             # Final midpoint adjustment
       strength: 1.1             # Final contrast polish
 
-  # Step 13: Noise Reduction - Clean up the final image
+  # Step 12: Noise Reduction - Clean up the final image
   - reduceNoise:
       thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
       thresholds:               # Multiple scales for different noise types
         - 0.01                  # Coarse noise threshold
         - 0.001                 # Fine noise threshold
+
+  branches:
+    - name: "HOO"
+      steps:
+        - remapChannels:
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+            red:
+              ha: 1.0
+            green:
+              oiii: 1.0
+            blue:
+              oiii: 1.0
+
+    - name: "Ha"
+      steps:
+        - remapChannels:
+            signals:
+              ha:
+                from:
+                  red: 1.0
+            red:
+              ha: 1.0
+            green:
+              ha: 1.0
+            blue:
+              ha: 1.0
+
+    - name: "Oiii"
+      steps:
+        - remapChannels:
+            signals:
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+            red:
+              oiii: 1.0
+            green:
+              oiii: 1.0
+            blue:
+              oiii: 1.0
+
+    - name: "Sii Classic"
+      steps:
+        - remapChannels:
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+              siii:
+                expression: "ha * ha / (oiii + 0.05)"
+            red:
+              siii: 1.0
+            green:
+              siii: 1.0
+            blue:
+              siii: 1.0
+
+    - name: "Sii Subtracted"
+      steps:
+        - remapChannels:
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+              sii:
+                expression: "ha * pow(1 - oiii, 1.5)"
+            red:
+              sii: 1.0
+            green:
+              sii: 1.0
+            blue:
+              sii: 1.0
+
+    - name: "SHO Classic"
+      steps:
+        - remapChannels:
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+              siii:
+                expression: "ha * ha / (oiii + 0.05)"
+            red:
+              siii: 1.0
+            green:
+              ha: 1.0
+            blue:
+              oiii: 1.0
+
+
+    - name: "SHO Subtracted"
+      steps:
+        - remapChannels:
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+              siii:
+                expression: "ha * pow(1 - oiii, 1.5)"
+            red:
+              siii: 1.0
+            green:
+              ha: 1.0
+            blue:
+              oiii: 1.0
 
 # Annotation Configuration - Add titles, markers, and graphics to final images
 annotate:

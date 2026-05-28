@@ -1435,8 +1435,18 @@ The enhancement pipeline supports these step types (use exactly one per step):
   - `expression` (`String`) — a free-form mathematical formula evaluated per pixel. May reference raw channel names (`red`, `green`, `blue`) and any previously defined signal names (both `from:`-based and expression-based). Signals are evaluated in topologically sorted dependency order regardless of their declaration order in YAML, so an expression signal may reference another expression signal defined later in the file. A cycle between expression signals produces an `IllegalArgumentException` at pipeline start. Supported operators and functions:
     - Arithmetic: `+`, `-`, `*`, `/` with standard precedence; unary `-`; parentheses
     - Numeric literals: integer and decimal (e.g. `2`, `0.05`)
-    - `sqrt(x)`, `pow(x, n)`, `abs(x)`, `min(x, y)`, `max(x, y)`, `exp(x)`, `log(x)`, `asinh(x)`
+    - `sqrt(x)`, `pow(x, n)`, `abs(x)`, `exp(x)`, `log(x)`, `asinh(x)`
     - `clamp(v)` — clamps to [0, 1]; `clamp(v, lo, hi)` — clamps to [lo, hi]
+    - `min(a, b, …)`, `max(a, b, …)` — per-pixel minimum / maximum across 2 or more values
+    - `median(a, b, …)` — per-pixel median; even argument count averages the two middle values
+    - `avg(a, b, …)` — per-pixel arithmetic mean across 2 or more values
+    - **Image-wide aggregate forms** — when called with exactly one bare signal or channel name, these four functions operate over all pixels of that channel and return a single scalar reused for every output pixel:
+      - `min(name)` — image-wide minimum; e.g. `ha - min(ha)` shifts the floor to zero
+      - `max(name)` — image-wide maximum; e.g. `red / max(red)` normalizes to peak
+      - `median(name)` — image-wide median; e.g. `ha - median(ha)` subtracts sky background
+      - `avg(name)` — image-wide arithmetic mean
+      - Combining them: `(ha - min(ha)) / (max(ha) - min(ha))` produces a full linear stretch
+      - The argument must be a bare name — `max(red + green)` is rejected at pipeline start with a descriptive error
     - Division by zero, `sqrt` of a negative, or `log(0)` silently produces `0.0` (no crash)
     - An unknown function name or a reference to an undeclared signal name → `IllegalArgumentException` at pipeline start
   - `transform` (optional, for `from:`-based signals only) — applies a non-linear correction after the mix:
@@ -1472,6 +1482,28 @@ The enhancement pipeline supports these step types (use exactly one per step):
   ```
 
   The `+ 0.05` epsilon in the denominator guards against division by zero in dark sky regions where the Oiii signal is near 0. Without it, black pixels in the Oiii frame would produce `Infinity`, which is coerced to `0.0` — but the epsilon preserves the relative ratio shape across faint signal areas.
+
+  **Normalization with aggregate functions** — use image-wide `min`/`max` to normalize a channel to [0, 1] without hard-coding values:
+
+  ```yaml
+  enhance:
+    steps:
+      - remapChannels:
+          signals:
+            ha:
+              from:
+                red: 1.0
+            ha-norm:
+              expression: "(ha - min(ha)) / (max(ha) - min(ha))"
+          red:
+            ha-norm: 1.0
+          green:
+            ha-norm: 0.5
+          blue:
+            ha-norm: 0.0
+  ```
+
+  `min(ha)` and `max(ha)` each scan all pixels of the `ha` signal once before the per-pixel loop begins, so every output pixel sees the same globally computed scalar. Aggregate functions work on computed (expression) signals too — `max(ha-norm)` would scan the fully-evaluated `ha-norm` matrix.
 
   > **Note:** Expression signals are most meaningful when the data is still linear (before stretching). Ratio formulas such as `ha / oiii` behave very differently on stretched vs. linear data — apply `remapChannels` early in the enhance step list, before any `sigmoid` or `autoStretch` step.
 - **`mergeWith`** - HDR-blend a named source into the current image

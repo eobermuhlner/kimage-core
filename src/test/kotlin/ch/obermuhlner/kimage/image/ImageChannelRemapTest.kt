@@ -586,6 +586,133 @@ class ImageChannelRemapTest : AbstractImageProcessingTest() {
     }
 
     @Test
+    fun `expression median of three channels produces per-pixel median`() {
+        // red=0.1, green=0.5, blue=0.9 -> median = 0.5
+        val image = MatrixImage(
+            DoubleMatrix.matrixOf(1, 1, 0.1),
+            DoubleMatrix.matrixOf(1, 1, 0.5),
+            DoubleMatrix.matrixOf(1, 1, 0.9),
+        )
+        val result = image.remapChannels(
+            signals = mapOf("med" to SignalSpec(expression = "median(red, green, blue)")),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("med" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        assertEquals(0.5, result.getPixel(0, 0, Channel.Red), 1e-6)
+    }
+
+    // --- Aggregate single-arg function integration tests ---
+
+    @Test
+    fun `aggregate max(red) normalizes channel so maximum pixel equals 1_0`() {
+        // red values: 0.2, 0.5, 0.8 -> max = 0.8; red/max(red) -> 0.25, 0.625, 1.0
+        val red = DoubleMatrix.matrixOf(1, 3, 0.2, 0.5, 0.8)
+        val green = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val blue = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val image = MatrixImage(red, green, blue)
+        val result = image.remapChannels(
+            signals = mapOf("norm" to SignalSpec(expression = "red / max(red)")),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("norm" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        assertEquals(1.0, result.getPixel(2, 0, Channel.Red), 1e-6)
+        assertEquals(0.25, result.getPixel(0, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `aggregate min(red) returns image-wide minimum`() {
+        val red = DoubleMatrix.matrixOf(1, 3, 0.2, 0.5, 0.8)
+        val green = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val blue = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val image = MatrixImage(red, green, blue)
+        val result = image.remapChannels(
+            signals = mapOf("minVal" to SignalSpec(expression = "min(red)")),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("minVal" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        // All pixels should equal the image-wide min (0.2)
+        assertEquals(0.2, result.getPixel(0, 0, Channel.Red), 1e-6)
+        assertEquals(0.2, result.getPixel(1, 0, Channel.Red), 1e-6)
+        assertEquals(0.2, result.getPixel(2, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `full linear stretch produces output min 0_0 and max 1_0`() {
+        // ha = red, values: 0.2, 0.5, 0.8 -> stretch to [0, 1]
+        val red = DoubleMatrix.matrixOf(1, 3, 0.2, 0.5, 0.8)
+        val green = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val blue = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val image = MatrixImage(red, green, blue)
+        val result = image.remapChannels(
+            signals = mapOf(
+                "ha" to SignalSpec(from = mapOf("red" to 1.0)),
+                "stretched" to SignalSpec(expression = "(ha - min(ha)) / (max(ha) - min(ha))"),
+            ),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("stretched" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        assertEquals(0.0, result.getPixel(0, 0, Channel.Red), 1e-6)
+        assertEquals(1.0, result.getPixel(2, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `aggregate avg(red) equals arithmetic mean of red matrix`() {
+        // red values: 0.2, 0.4, 0.6 -> avg = 0.4
+        val red = DoubleMatrix.matrixOf(1, 3, 0.2, 0.4, 0.6)
+        val green = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val blue = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val image = MatrixImage(red, green, blue)
+        val result = image.remapChannels(
+            signals = mapOf("avgVal" to SignalSpec(expression = "avg(red)")),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("avgVal" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        // All pixels should equal the average (0.4)
+        assertEquals(0.4, result.getPixel(0, 0, Channel.Red), 1e-6)
+        assertEquals(0.4, result.getPixel(1, 0, Channel.Red), 1e-6)
+        assertEquals(0.4, result.getPixel(2, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
+    fun `aggregate median(ha) over computed signal correctly aggregates that signal`() {
+        // ha = red, red values: 0.2, 0.4, 0.6 -> median(ha) = 0.4 for all pixels
+        val red = DoubleMatrix.matrixOf(1, 3, 0.2, 0.4, 0.6)
+        val green = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val blue = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)
+        val image = MatrixImage(red, green, blue)
+        val result = image.remapChannels(
+            signals = mapOf(
+                "ha" to SignalSpec(from = mapOf("red" to 1.0)),
+                "medVal" to SignalSpec(expression = "median(ha)"),
+            ),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("medVal" to 1.0),
+                Channel.Green to mapOf("green" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        // All pixels equal the image-wide median of ha (0.4)
+        assertEquals(0.4, result.getPixel(0, 0, Channel.Red), 1e-6)
+        assertEquals(0.4, result.getPixel(1, 0, Channel.Red), 1e-6)
+        assertEquals(0.4, result.getPixel(2, 0, Channel.Red), 1e-6)
+    }
+
+    @Test
     fun `cycle between two expression signals throws IllegalArgumentException`() {
         val image = MatrixImage(
             DoubleMatrix.matrixOf(1, 1, 0.5),

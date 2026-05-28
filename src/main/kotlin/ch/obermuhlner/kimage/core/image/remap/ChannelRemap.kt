@@ -3,7 +3,10 @@ package ch.obermuhlner.kimage.core.image.remap
 import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
+import ch.obermuhlner.kimage.core.math.median
 import ch.obermuhlner.kimage.core.matrix.FloatMatrix
+import ch.obermuhlner.kimage.core.matrix.Matrix
+import ch.obermuhlner.kimage.core.matrix.values.values
 import kotlin.math.asinh
 import kotlin.math.exp
 import kotlin.math.pow
@@ -95,7 +98,10 @@ fun Image.remapChannels(
     // Build signal-to-signal dependencies (raw channel refs are not signal deps)
     val signalDeps: Map<String, Set<String>> = signals.mapValues { (name, spec) ->
         if (spec.expression != null) {
-            (compiledExpressions[name]?.referencedNames ?: emptySet()).intersect(signals.keys)
+            val compiled = compiledExpressions[name]!!
+            val perPixelDeps = compiled.referencedNames.intersect(signals.keys)
+            val aggregateDeps = compiled.requiredAggregates.values.flatten().intersect(signals.keys)
+            perPixelDeps + aggregateDeps
         } else {
             emptySet()
         }
@@ -114,6 +120,24 @@ fun Image.remapChannels(
         val spec = signals[name]!!
         if (spec.expression != null) {
             val compiled = compiledExpressions[name]!!
+            // Aggregate scalars are computed after each source signal's matrix is fully built
+            // (guaranteed by topological order in orderedSignalNames) and before the per-pixel loop.
+            val aggregateScalars = buildMap<String, Double> {
+                for ((funcName, varNames) in compiled.requiredAggregates) {
+                    for (varName in varNames) {
+                        val matrix: Matrix = rawMatrices[varName] ?: signalValues[varName]
+                            ?: error("Aggregate source '$varName' not yet computed")
+                        val scalar = when (funcName) {
+                            "min" -> matrix.values().min()
+                            "max" -> matrix.values().max()
+                            "median" -> matrix.values().median()
+                            "avg" -> matrix.values().average()
+                            else -> error("Unknown aggregate function: $funcName")
+                        }
+                        put("__agg_${funcName}_${varName}", scalar)
+                    }
+                }
+            }
             signalValues[name] = FloatMatrix(redIn.rows, redIn.cols) { row, col ->
                 val vars = buildMap<String, Double> {
                     put("red", redIn[row, col])
@@ -122,6 +146,7 @@ fun Image.remapChannels(
                     for ((sigName, sigMatrix) in signalValues) {
                         put(sigName, sigMatrix[row, col])
                     }
+                    putAll(aggregateScalars)
                 }
                 compiled.evaluate(vars).coerceIn(0.0, 1.0).toFloat()
             }
