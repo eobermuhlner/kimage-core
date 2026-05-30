@@ -361,6 +361,7 @@ Enhancement uses a flexible step-by-step approach. Common steps include:
 
 - **rotate** - Rotate the image
 - **crop** - Remove unwanted edges
+- **scale** - Resize the image by a uniform scale factor
 - **whitebalance** - Color correction
 - **autoStretch** - Automatic STF stretch (luminance-based, PixInsight-compatible)
 - **edge** - Edge detection/enhancement (Sobel, Laplacian, etc.)
@@ -1239,6 +1240,10 @@ enhance:
         y: 100                  # Y coordinate (negative values count from bottom)
         width: -100             # Width (negative = image_width - x + width)
         height: -100            # Height (negative = image_height - y + height)
+    # Scaling Step
+    - scale:
+        factor: 1.0             # Uniform scale factor (2.0 = double resolution, 0.5 = half)
+        scaling: Bicubic        # Interpolation algorithm: Nearest, Bilinear, Bicubic
     # White Balance Step
     - whitebalance:
         enabled: true
@@ -1433,6 +1438,19 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`debayer`** - Convert Bayer pattern to RGB (uses RCD by default)
 - **`rotate`** - Rotate image by specified angle
 - **`crop`** - Crop image to specified rectangle
+- **`scale`** - Resize the image by a uniform scale factor. Parameters: `factor` (Double, default `1.0`; scale multiplier applied to both width and height — `2.0` doubles resolution, `0.5` halves it), `scaling` (interpolation algorithm, default `Bicubic`; valid values: `Nearest` | `Bilinear` | `Bicubic`)
+
+  ```yaml
+  # Minimal — scale to 50 % using default Bicubic interpolation
+  - scale:
+      factor: 0.5
+
+  # Explicit algorithm selection
+  - scale:
+      factor: 2.0
+      scaling: Bicubic   # Nearest | Bilinear | Bicubic
+  ```
+
 - **`whitebalance`** - Apply color correction
 - **`removeBackground`** - Remove background gradients
 

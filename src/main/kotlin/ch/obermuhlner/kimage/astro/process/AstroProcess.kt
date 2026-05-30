@@ -32,6 +32,7 @@ import ch.obermuhlner.kimage.core.image.remap.SignalTransform
 import ch.obermuhlner.kimage.core.image.remap.remapChannels
 import ch.obermuhlner.kimage.core.image.stack.*
 import ch.obermuhlner.kimage.core.image.statistics.normalizeImage
+import ch.obermuhlner.kimage.core.image.scaling.scaleBy
 import ch.obermuhlner.kimage.core.image.transform.rotateLeft
 import ch.obermuhlner.kimage.core.image.transform.rotateRight
 import ch.obermuhlner.kimage.core.image.values.applyEach
@@ -301,6 +302,7 @@ data class EnhanceStepConfig(
     var debayer: DebayerConfig? = null,
     var crop: RectangleConfig? = null,
     var rotate: RotateConfig? = null,
+    var scale: ScaleConfig? = null,
     var reduceNoise: ReduceNoiseConfig? = null,
     var tgvDenoise: TGVDenoiseConfig? = null,
     var whitebalance: WhitebalanceConfig? = null,
@@ -334,6 +336,7 @@ data class EnhanceStepConfig(
             debayer != null -> EnhanceStepType.Debayer
             crop != null -> EnhanceStepType.Crop
             rotate != null -> EnhanceStepType.Rotate
+            scale != null -> EnhanceStepType.Scale
             reduceNoise != null -> EnhanceStepType.ReduceNoise
             tgvDenoise != null -> EnhanceStepType.TGVDenoise
             whitebalance != null -> EnhanceStepType.Whitebalance
@@ -367,6 +370,7 @@ enum class EnhanceStepType {
     Debayer,
     Crop,
     Rotate,
+    Scale,
     Whitebalance,
     RemoveBackground,
     AutoStretch,
@@ -407,6 +411,11 @@ data class SharpenConfig(
 
 data class RotateConfig(
     var angle: Double = 0.0,
+)
+
+data class ScaleConfig(
+    var factor: Double = 1.0,
+    var scaling: ch.obermuhlner.kimage.core.matrix.scaling.Scaling = ch.obermuhlner.kimage.core.matrix.scaling.Scaling.Bicubic,
 )
 
 data class RectangleConfig(
@@ -1658,6 +1667,11 @@ class AstroProcess(val config: ProcessConfig) {
                                 applyTransformationToImage(it, transformationMatrix)
                             }
                         }
+                    }
+
+                    EnhanceStepType.Scale -> {
+                        val cfg = enhanceStepConfig.scale!!
+                        it.scaleBy(cfg.factor, cfg.factor, scaling = cfg.scaling)
                     }
 
                     EnhanceStepType.LinearPercentile -> {

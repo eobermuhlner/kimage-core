@@ -5,6 +5,7 @@ import ch.obermuhlner.kimage.core.image.bayer.BayerPattern
 import ch.obermuhlner.kimage.core.image.bayer.DebayerInterpolation
 import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.stack.*
+import ch.obermuhlner.kimage.core.matrix.scaling.Scaling
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -2120,6 +2121,78 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
         assertTrue(alignedDir.exists(), "Aligned directory should exist")
         val previewFiles = alignedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
         assertTrue(previewFiles.isEmpty(), "No _preview.jpg files should exist in aligned directory when autoStretchPreview is disabled")
+    }
+
+    @Test
+    fun `processAstro applies scale factor 2_0 with Bicubic interpolation`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 5, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        scale = ScaleConfig(factor = 2.0, scaling = Scaling.Bicubic)
+                    )
+                )
+            ),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val outputDir = testDir.resolve("astro-process/output")
+        val outputImage = ImageReader.read(outputDir.listFiles()!!.first())
+        assertEquals(width * 2, outputImage.width, "Width should be doubled by scale factor 2.0")
+        assertEquals(height * 2, outputImage.height, "Height should be doubled by scale factor 2.0")
+    }
+
+    @Test
+    fun `processAstro applies scale factor 0_5 with Nearest interpolation`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 5, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        scale = ScaleConfig(factor = 0.5, scaling = Scaling.Nearest)
+                    )
+                )
+            ),
+            output = OutputFormatConfig(
+                outputName = "test_output",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        assertAstroProcess(config)
+
+        val outputDir = testDir.resolve("astro-process/output")
+        val outputImage = ImageReader.read(outputDir.listFiles()!!.first())
+        assertEquals(width / 2, outputImage.width, "Width should be halved by scale factor 0.5")
+        assertEquals(height / 2, outputImage.height, "Height should be halved by scale factor 0.5")
     }
 
 }
