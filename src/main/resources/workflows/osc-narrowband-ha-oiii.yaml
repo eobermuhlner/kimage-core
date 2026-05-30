@@ -159,7 +159,7 @@ enhance:
             blue:
               oiii: 1.0
 
-    - name: "Sii Classic"
+    - name: "Sii Dominance"
       steps:
         - remapChannels:
             signals:
@@ -170,16 +170,16 @@ enhance:
                 from:
                   green: 0.7
                   blue: 0.3
-              siii:
+              sii:
                 expression: "ha * ha / (oiii + 0.05)"
             red:
-              siii: 1.0
+              sii: 1.0
             green:
-              siii: 1.0
+              sii: 1.0
             blue:
-              siii: 1.0
+              sii: 1.0
 
-    - name: "Sii Subtracted"
+    - name: "Sii Softmask"
       steps:
         - remapChannels:
             signals:
@@ -199,7 +199,7 @@ enhance:
             blue:
               sii: 1.0
 
-    - name: "SHO Classic"
+    - name: "SHO Dominance"
       steps:
         - remapChannels:
             signals:
@@ -210,17 +210,17 @@ enhance:
                 from:
                   green: 0.7
                   blue: 0.3
-              siii:
+              sii:
                 expression: "ha * ha / (oiii + 0.05)"
             red:
-              siii: 1.0
+              sii: 1.0
             green:
               ha: 1.0
             blue:
               oiii: 1.0
 
 
-    - name: "SHO Subtracted"
+    - name: "SHO Softmask"
       steps:
         - remapChannels:
             signals:
@@ -231,10 +231,10 @@ enhance:
                 from:
                   green: 0.7
                   blue: 0.3
-              siii:
+              sii:
                 expression: "ha * pow(1 - oiii, 1.5)"
             red:
-              siii: 1.0
+              sii: 1.0
             green:
               ha: 1.0
             blue:
@@ -257,7 +257,7 @@ output:
   # Output filename pattern using tokens
   # Available tokens: {parentDir}, {firstInput}, {inputCount}, {stackedCount},
   # {calibration}, plus any custom tokens from filenameTokens
-  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}"
+  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}_{branchName}"
   outputImageExtensions:        # Generate multiple formats
     - tif                       # TIFF - Best quality, large files
     - jpg                       # JPEG - Good for sharing, smaller files
