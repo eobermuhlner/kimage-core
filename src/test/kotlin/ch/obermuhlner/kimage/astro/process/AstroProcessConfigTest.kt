@@ -18,6 +18,55 @@ class AstroProcessConfigTest {
     }
 
     @Test
+    fun `BranchConfig has outputName defaulting to null`() {
+        val config = BranchConfig()
+        assertNull(config.outputName)
+    }
+
+    @Test
+    fun `BranchConfig has branches defaulting to null`() {
+        val config = BranchConfig()
+        assertNull(config.branches)
+    }
+
+    @Test
+    fun `BranchConfig two-level nested branch YAML deserializes correctly`() {
+        val yaml = Yaml()
+        val config = yaml.loadAs(
+            """
+            branches:
+              - name: HOO
+                branches:
+                  - name: Soft
+                  - name: Hard
+            """.trimIndent(),
+            EnhanceConfig::class.java
+        )
+        val hooBranch = config.branches!![0]
+        assertEquals("HOO", hooBranch.name)
+        assertNotNull(hooBranch.branches)
+        assertEquals(2, hooBranch.branches!!.size)
+        assertEquals("Soft", hooBranch.branches!![0].name)
+        assertEquals("Hard", hooBranch.branches!![1].name)
+    }
+
+    @Test
+    fun `BranchConfig flat YAML without branches field deserializes without error`() {
+        val yaml = Yaml()
+        val config = yaml.loadAs(
+            """
+            branches:
+              - name: HOO
+                steps: []
+            """.trimIndent(),
+            EnhanceConfig::class.java
+        )
+        val hooBranch = config.branches!![0]
+        assertEquals("HOO", hooBranch.name)
+        assertNull(hooBranch.branches)
+    }
+
+    @Test
     fun `EnhanceConfig has branches and input fields`() {
         val config = EnhanceConfig()
         assertNull(config.branches)

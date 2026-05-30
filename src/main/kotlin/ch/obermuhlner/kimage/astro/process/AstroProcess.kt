@@ -613,6 +613,8 @@ enum class InfoTokens {
 data class BranchConfig(
     var name: String = "",
     var steps: MutableList<EnhanceStepConfig> = mutableListOf(),
+    var outputName: String? = null,
+    var branches: MutableList<BranchConfig>? = null,
 )
 
 data class SourceConfig(
@@ -1461,24 +1463,60 @@ class AstroProcess(val config: ProcessConfig) {
                     Pair(enhanceInputImage, dirty)
                 }
 
-                for (branch in config.enhance.branches!!) {
-                    val branchInfoTokens = infoTokens.toMutableMap()
-                    branchInfoTokens[InfoTokens.branchName.name] = branch.name
-
-                    val branchCacheDir = currentDir.resolve(config.enhance.enhancedOutputDirectory)
-                        .resolve(branch.name.ifEmpty { "anonymous" })
+                fun processBranch(
+                    image: Image,
+                    isDirty: Boolean,
+                    namePath: List<String>,
+                    parentCacheDir: File,
+                    branch: BranchConfig,
+                    inheritedOutputName: String? = null,
+                    namesSinceInherited: List<String> = emptyList(),
+                ) {
+                    val segmentName = branch.name.ifEmpty { "anonymous" }
+                    val branchCacheDir = parentCacheDir.resolve(segmentName)
                     branchCacheDir.mkdirs()
 
-                    val enhancedImage = elapsed("enhance branch '${branch.name}'") {
+                    val (branchImage, branchDirty) = elapsed("enhance branch '${branch.name}'") {
                         processEnhanceSteps(
-                            commonImage, commonDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry
-                        ).first
+                            image, isDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry
+                        )
                     }
 
-                    println()
-                    println("### Writing output images for branch '${branch.name}' ...")
-                    processOutput(enhancedImage, branchInfoTokens, config.output)
-                    processAnnotate(enhancedImage, branchInfoTokens, wcsFile, config.annotate, config.output)
+                    val currentNamePath = namePath + branch.name
+
+                    val newInheritedOutputName: String?
+                    val newNamesSinceInherited: List<String>
+                    if (branch.outputName != null) {
+                        newInheritedOutputName = branch.outputName
+                        newNamesSinceInherited = emptyList()
+                    } else {
+                        newInheritedOutputName = inheritedOutputName
+                        newNamesSinceInherited = namesSinceInherited + branch.name
+                    }
+
+                    if (!branch.branches.isNullOrEmpty()) {
+                        for (subBranch in branch.branches!!) {
+                            processBranch(branchImage, branchDirty, currentNamePath, branchCacheDir, subBranch, newInheritedOutputName, newNamesSinceInherited)
+                        }
+                    } else {
+                        val branchName = when {
+                            branch.outputName != null -> branch.outputName!!
+                            inheritedOutputName != null -> (listOf(inheritedOutputName) + namesSinceInherited + branch.name).joinToString("_")
+                            else -> currentNamePath.joinToString("_")
+                        }
+                        val branchInfoTokens = infoTokens.toMutableMap()
+                        branchInfoTokens[InfoTokens.branchName.name] = branchName
+
+                        println()
+                        println("### Writing output images for branch '${branch.name}' ...")
+                        processOutput(branchImage, branchInfoTokens, config.output)
+                        processAnnotate(branchImage, branchInfoTokens, wcsFile, config.annotate, config.output)
+                    }
+                }
+
+                val enhancedBaseDir = currentDir.resolve(config.enhance.enhancedOutputDirectory)
+                for (branch in config.enhance.branches!!) {
+                    processBranch(commonImage, commonDirty, emptyList(), enhancedBaseDir, branch)
                 }
             } else {
                 val enhancedImage = elapsed("enhance") {

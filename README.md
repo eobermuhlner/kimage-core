@@ -595,6 +595,60 @@ enhance:
 
 The shared prefix result is cached under `astro-process/enhanced/common/`; each branch's steps are cached under their own subdirectory.
 
+### Nested Branches — Shared Colour Mapping with Multiple Stretches
+
+A branch can contain its own `branches` list, letting you share a common processing step across related variants without repeating YAML. Output files are written only at the leaf branches; intermediate parent branches produce no output.
+
+```yaml
+enhance:
+  branches:
+    - name: "HOO"
+      steps:
+        - remapChannels:          # colour mapping runs once for all children
+            red:  { ha: 1.0 }
+            green: { oiii: 1.0 }
+            blue:  { oiii: 1.0 }
+      branches:
+        - name: "Soft"
+          steps:
+            - sigmoid: { midpoint: 0.35, strength: 0.9 }
+        - name: "Hard"
+          steps:
+            - sigmoid: { midpoint: 0.25, strength: 1.4 }
+
+output:
+  outputName: "{firstInput}_{branchName}"
+```
+
+`{branchName}` is automatically built by joining ancestor and leaf names with `_`, so the two output files above are named `…_HOO_Soft` and `…_HOO_Hard`. Cache directories mirror the nesting: `astro-process/enhanced/HOO/Soft/` and `astro-process/enhanced/HOO/Hard/`.
+
+Nesting can go as deep as needed. A branch with an empty `branches` list is treated as a leaf.
+
+#### `outputName` — Override the `{branchName}` Token
+
+Set `outputName` on any branch to control the `{branchName}` token value instead of using the auto-joined names:
+
+```yaml
+enhance:
+  branches:
+    - name: "HOO"
+      outputName: "Palette"       # overrides the join prefix for all descendants
+      steps:
+        - remapChannels: { … }
+      branches:
+        - name: "Soft"            # {branchName} → "Palette_Soft"
+          steps: [ … ]
+        - name: "Hard"            # {branchName} → "Palette_Hard"
+          steps: [ … ]
+```
+
+Resolution rules (evaluated at each leaf, innermost wins):
+1. Leaf has `outputName` → use it directly.
+2. An ancestor has `outputName` → `"<ancestorOutputName>_<names from that ancestor down to the leaf>"`.
+3. No `outputName` anywhere → join all ancestor and leaf names with `_` (default behaviour).
+
+`outputName` on a non-leaf branch has no direct effect on output (non-leaves never write output), but it sets the prefix for all descendant leaves that do not override it.
+
 ---
 
 ### Per-Frame Mode — Timelapse / Animation
@@ -1142,7 +1196,12 @@ enhance:
   input: null                   # Named source to start from (null = first source or "main")
   branches: null                # If set, takes precedence over steps; each branch is an
                                 # independent step sequence producing its own output file.
-                                # Use {branchName} token to distinguish outputs.
+                                # Use {branchName} token to distinguish outputs. Each branch entry:
+                                #   name: ""          # Branch name (used in cache path and {branchName})
+                                #   outputName: null  # Override the {branchName} token value (literal string)
+                                #   steps: []         # Enhance steps for this branch
+                                #   branches: null    # Nested sub-branches; if non-empty this branch is a
+                                #                     # parent node and writes no output itself
   measure:                      # Area for measuring percentiles (optional)
     enabled: false              # Whether to use specific measurement area
     x: 0                        # X coordinate of measurement rectangle

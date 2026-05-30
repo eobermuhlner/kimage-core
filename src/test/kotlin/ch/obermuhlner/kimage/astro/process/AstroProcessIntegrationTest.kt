@@ -5,6 +5,7 @@ import ch.obermuhlner.kimage.core.image.bayer.BayerPattern
 import ch.obermuhlner.kimage.core.image.bayer.DebayerInterpolation
 import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.stack.*
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
@@ -1871,6 +1872,222 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
         assertTrue(calibratedDir.exists(), "Calibrated directory should exist")
         val previewFiles = calibratedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
         assertTrue(previewFiles.isEmpty(), "No _preview.jpg files should exist in calibrated directory when autoStretchPreview is disabled")
+    }
+
+    @Test
+    fun `processAstro runs nested branches writing output only at leaves`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(
+                inputImageExtension = "png",
+                outputImageExtension = "png",
+                debayer = DebayerConfig(enabled = false)
+            ),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(),
+                branches = mutableListOf(
+                    BranchConfig(
+                        name = "HOO",
+                        steps = mutableListOf(),
+                        branches = mutableListOf(
+                            BranchConfig(name = "Soft", steps = mutableListOf()),
+                            BranchConfig(name = "Hard", steps = mutableListOf()),
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(
+                outputName = "test_{branchName}",
+                outputImageExtensions = mutableListOf("png"),
+            )
+        )
+
+        val process = AstroProcess(config)
+        process.workingDirectory = testDir
+        process.processAstro()
+
+        val outputDir = testDir.resolve("astro-process/output")
+        assertTrue(outputDir.exists(), "Output directory should exist")
+        val outputFiles = outputDir.listFiles()?.sortedBy { it.name } ?: emptyList()
+        val outputNames = outputFiles.map { it.nameWithoutExtension }.toSet()
+
+        assertTrue("test_HOO_Soft" in outputNames, "Leaf HOO/Soft should produce output: $outputNames")
+        assertTrue("test_HOO_Hard" in outputNames, "Leaf HOO/Hard should produce output: $outputNames")
+        assertTrue("test_HOO" !in outputNames, "Parent HOO should not produce output: $outputNames")
+        assertEquals(2, outputFiles.size, "Exactly 2 leaf output files expected, got: $outputNames")
+
+        val enhancedDir = testDir.resolve("astro-process/enhanced")
+        assertTrue(enhancedDir.resolve("HOO/Soft").exists(), "Cache dir for HOO/Soft should exist")
+        assertTrue(enhancedDir.resolve("HOO/Hard").exists(), "Cache dir for HOO/Hard should exist")
+
+        val softImage = ImageReader.read(outputFiles.first { it.nameWithoutExtension == "test_HOO_Soft" })
+        val hardImage = ImageReader.read(outputFiles.first { it.nameWithoutExtension == "test_HOO_Hard" })
+        assertReferenceImage("nested_branch_HOO_Soft", softImage)
+        assertReferenceImage("nested_branch_HOO_Hard", hardImage)
+    }
+
+    @Test
+    fun `processAstro leaf outputName is used as branchName token`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(),
+                branches = mutableListOf(
+                    BranchConfig(name = "HOO", steps = mutableListOf(), outputName = "MyOutput")
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_{branchName}", outputImageExtensions = mutableListOf("png"))
+        )
+
+        val process = AstroProcess(config)
+        process.workingDirectory = testDir
+        process.processAstro()
+
+        val outputDir = testDir.resolve("astro-process/output")
+        val outputNames = outputDir.listFiles()?.map { it.nameWithoutExtension }?.toSet() ?: emptySet()
+
+        assertTrue("test_MyOutput" in outputNames, "Leaf with outputName='MyOutput' should produce 'test_MyOutput': $outputNames")
+        assertTrue("test_HOO" !in outputNames, "Leaf name should not appear when outputName is set: $outputNames")
+        assertEquals(1, outputNames.size, "Exactly 1 output file expected: $outputNames")
+    }
+
+    @Test
+    fun `processAstro parent outputName prefixes leaf branchName`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(),
+                branches = mutableListOf(
+                    BranchConfig(
+                        name = "HOO",
+                        outputName = "Palette",
+                        steps = mutableListOf(),
+                        branches = mutableListOf(
+                            BranchConfig(name = "Soft", steps = mutableListOf()),
+                            BranchConfig(name = "Hard", steps = mutableListOf()),
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_{branchName}", outputImageExtensions = mutableListOf("png"))
+        )
+
+        val process = AstroProcess(config)
+        process.workingDirectory = testDir
+        process.processAstro()
+
+        val outputDir = testDir.resolve("astro-process/output")
+        val outputFiles = outputDir.listFiles()?.sortedBy { it.name } ?: emptyList()
+        val outputNames = outputFiles.map { it.nameWithoutExtension }.toSet()
+
+        assertTrue("test_Palette_Soft" in outputNames, "Leaf Soft under parent outputName='Palette' should produce 'test_Palette_Soft': $outputNames")
+        assertTrue("test_Palette_Hard" in outputNames, "Leaf Hard under parent outputName='Palette' should produce 'test_Palette_Hard': $outputNames")
+        assertEquals(2, outputFiles.size, "Exactly 2 leaf output files expected: $outputNames")
+    }
+
+    @Test
+    fun `processAstro grandparent outputName prefixes parent and leaf branchName`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(),
+                branches = mutableListOf(
+                    BranchConfig(
+                        name = "GP",
+                        outputName = "GrandParentOut",
+                        steps = mutableListOf(),
+                        branches = mutableListOf(
+                            BranchConfig(
+                                name = "Parent",
+                                steps = mutableListOf(),
+                                branches = mutableListOf(
+                                    BranchConfig(name = "Child", steps = mutableListOf())
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_{branchName}", outputImageExtensions = mutableListOf("png"))
+        )
+
+        val process = AstroProcess(config)
+        process.workingDirectory = testDir
+        process.processAstro()
+
+        val outputDir = testDir.resolve("astro-process/output")
+        val outputFiles = outputDir.listFiles()?.sortedBy { it.name } ?: emptyList()
+        val outputNames = outputFiles.map { it.nameWithoutExtension }.toSet()
+
+        assertTrue("test_GrandParentOut_Parent_Child" in outputNames, "Deeply nested leaf should produce 'test_GrandParentOut_Parent_Child': $outputNames")
+        assertEquals(1, outputFiles.size, "Exactly 1 leaf output file expected: $outputNames")
+    }
+
+    @Test
+    fun `processAstro leaf outputName overrides ancestor outputName`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(),
+                branches = mutableListOf(
+                    BranchConfig(
+                        name = "HOO",
+                        outputName = "Palette",
+                        steps = mutableListOf(),
+                        branches = mutableListOf(
+                            BranchConfig(name = "Leaf", steps = mutableListOf(), outputName = "LeafOverride")
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_{branchName}", outputImageExtensions = mutableListOf("png"))
+        )
+
+        val process = AstroProcess(config)
+        process.workingDirectory = testDir
+        process.processAstro()
+
+        val outputDir = testDir.resolve("astro-process/output")
+        val outputFiles = outputDir.listFiles()?.sortedBy { it.name } ?: emptyList()
+        val outputNames = outputFiles.map { it.nameWithoutExtension }.toSet()
+
+        assertTrue("test_LeafOverride" in outputNames, "Leaf's own outputName should take precedence over ancestor's: $outputNames")
+        assertTrue("test_Palette_Leaf" !in outputNames, "Ancestor outputName should not appear when leaf has its own: $outputNames")
+        assertEquals(1, outputFiles.size, "Exactly 1 leaf output file expected: $outputNames")
     }
 
     @Test
