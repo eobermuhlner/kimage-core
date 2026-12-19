@@ -13,6 +13,9 @@ import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionConfig
 import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionMode
 import ch.obermuhlner.kimage.astro.cosmetic.cosmeticCorrect
 import ch.obermuhlner.kimage.astro.platesolve.AstapPlateSolver
+import ch.obermuhlner.kimage.astro.platesolve.PlateSolver
+import ch.obermuhlner.kimage.astro.annotate.PixelTransform
+import ch.obermuhlner.kimage.astro.annotate.transformPixels
 import ch.obermuhlner.kimage.core.image.*
 import ch.obermuhlner.kimage.core.image.awt.graphics
 import ch.obermuhlner.kimage.core.image.bayer.BayerPattern
@@ -833,8 +836,65 @@ fun main(args: Array<String>) {
     }
 }
 
+/**
+ * Returns how the enhance [step] moves pixel positions from the input image to the output image,
+ * so that a plate solve (WCS) can follow the image geometry.
+ *
+ * Returns [PixelTransform.IDENTITY] for steps that do not move pixels and `null` if the step changed the image size
+ * in a way that is not known (the WCS can no longer be used).
+ */
+internal fun enhanceStepPixelTransform(step: EnhanceStepConfig, inputWidth: Int, inputHeight: Int, outputWidth: Int, outputHeight: Int): PixelTransform? {
+    return when (step.type) {
+        EnhanceStepType.Crop -> PixelTransform.translate(-step.crop!!.x.toDouble(), -step.crop!!.y.toDouble())
+        EnhanceStepType.Rotate -> when (step.rotate!!.angle) {
+            90.0, -270.0 -> PixelTransform.rotateRight(inputHeight)
+            180.0, -180.0 -> PixelTransform.rotate180(inputWidth, inputHeight)
+            -90.0, 270.0 -> PixelTransform.rotateLeft(inputWidth)
+            else -> PixelTransform.rotateAroundCenter(step.rotate!!.angle, inputWidth, inputHeight)
+        }
+        EnhanceStepType.Scale -> PixelTransform.scale(
+            outputWidth.toDouble() / inputWidth,
+            outputHeight.toDouble() / inputHeight,
+        )
+        else -> if (inputWidth == outputWidth && inputHeight == outputHeight) PixelTransform.IDENTITY else null
+    }
+}
+
+/** Returns the solved (RA, DEC) in degrees of a plate solve result, or `null` if it contains no position. */
+internal fun solvedCenter(wcs: Map<String, String>): Pair<Double, Double>? {
+    val ra = wcs["RA"]?.toDoubleOrNull()
+    val dec = wcs["DEC"]?.toDoubleOrNull()
+    if (ra != null && dec != null) return Pair(ra, dec)
+    // ASTAP writes only the reference point (at the image center)
+    val crval1 = wcs["CRVAL1"]?.toDoubleOrNull()
+    val crval2 = wcs["CRVAL2"]?.toDoubleOrNull()
+    return if (crval1 != null && crval2 != null) Pair(crval1, crval2) else null
+}
+
+/** Returns how drizzle moves pixel positions from the reference frame to the drizzled image. */
+internal fun drizzlePixelTransform(config: DrizzleConfig): PixelTransform {
+    val cropX = if (config.crop.enabled) config.crop.x.toDouble() else 0.0
+    val cropY = if (config.crop.enabled) config.crop.y.toDouble() else 0.0
+    val offset = (config.scale - 1.0) / 2.0
+    return PixelTransform.translate(-cropX, -cropY)
+        .then(PixelTransform.scale(config.scale, config.scale))
+        .then(PixelTransform.translate(offset, offset))
+}
+
 class AstroProcess(val config: ProcessConfig) {
     var workingDirectory: File = File(".")
+
+    internal var plateSolverFactory: (PlatesolveConfig) -> PlateSolver = { platesolveConfig ->
+        when (platesolveConfig.platesolveType) {
+            PlatesolveType.Astap -> AstapPlateSolver(
+                platesolveConfig.executable ?: "astap_cli",
+                workingDirectory.resolve("astro-process"),
+                config.target.fov,
+            )
+            PlatesolveType.Internal -> ch.obermuhlner.kimage.astro.platesolve.InternalPlateSolver()
+            PlatesolveType.Custom -> throw UnsupportedOperationException("Custom plate solver not yet implemented")
+        }
+    }
 
     fun imageAnalysis() {
         val currentDir = workingDirectory
@@ -1009,16 +1069,18 @@ class AstroProcess(val config: ProcessConfig) {
 
         val correctedTargetConfig = resolvedTarget(config.target)
 
+        // A WCS from a previous run may belong to other input files: only the solution of this run is used
+        val referenceWcsFile = currentDir.resolve("astro-process").resolve("reference.wcs")
+        if (config.platesolve.enabled) {
+            referenceWcsFile.delete()
+        }
+
         val wcsData: Map<String, String>? = inputFiles[0].let { referenceInputFile ->
             if (config.platesolve.enabled) {
                 println()
                 println("### Platesolve reference image ...")
 
-                val plateSolver = when (config.platesolve.platesolveType) {
-                    PlatesolveType.Astap -> AstapPlateSolver(config.platesolve.executable ?: "astap_cli")
-                    PlatesolveType.Internal -> ch.obermuhlner.kimage.astro.platesolve.InternalPlateSolver()
-                    PlatesolveType.Custom -> throw UnsupportedOperationException("Custom plate solver not yet implemented")
-                }
+                val plateSolver = plateSolverFactory(config.platesolve)
 
                 var image = ImageReader.read(referenceInputFile)
                 image = debayerImageIfConfigured(image, config.format.debayer.copy(cleanupBadPixels = false))
@@ -1031,7 +1093,9 @@ class AstroProcess(val config: ProcessConfig) {
             }
         }
 
-        val wcsFile = Paths.get("astro-process", "reference.wcs").toFile()
+        if (wcsData != null && !referenceWcsFile.exists()) {
+            writeWcs(wcsData, referenceWcsFile)
+        }
 
         if (wcsData != null) {
             println()
@@ -1041,11 +1105,9 @@ class AstroProcess(val config: ProcessConfig) {
                 infoTokens["wcs." + it.key] = it.value
             }
 
-            wcsData["RA"]?.toDouble()?.let {
-                correctedTargetConfig.ra = it
-            }
-            wcsData["DEC"]?.toDouble()?.let {
-                correctedTargetConfig.dec = it
+            solvedCenter(wcsData)?.let { (ra, dec) ->
+                correctedTargetConfig.ra = ra
+                correctedTargetConfig.dec = dec
             }
         }
 
@@ -1316,11 +1378,11 @@ class AstroProcess(val config: ProcessConfig) {
 
                 println()
                 println("### Enhancing frame ${frameIndex + 1}/${alignedFiles.size}: $alignedFile ...")
-                val enhancedImage = processEnhanceSteps(
-                    frameImage, dirty, config.enhance.steps, config.format, config.enhance, frameCacheDir, sourceRegistry
-                ).first
+                val (enhancedImage, _, enhancedWcs) = processEnhanceSteps(
+                    frameImage, dirty, config.enhance.steps, config.format, config.enhance, frameCacheDir, sourceRegistry, wcsData
+                )
                 processOutput(enhancedImage, frameInfoTokens, config.output)
-                processAnnotate(enhancedImage, frameInfoTokens, wcsFile, config.annotate, config.output)
+                processAnnotate(enhancedImage, frameInfoTokens, enhancedWcs, config.annotate, config.output)
             }
         } else {
             println()
@@ -1449,26 +1511,35 @@ class AstroProcess(val config: ProcessConfig) {
             val inputSourceName = config.enhance.input ?: "main"
             val enhanceInputImage = sourceRegistry[inputSourceName] ?: stackedImage
 
+            // The platesolve was done on the reference frame, which has the geometry of the (non-drizzled) stacked image
+            val stackedWcs = if (config.stack.algorithm == StackAlgorithm.Drizzle) {
+                wcsData?.transformPixels(drizzlePixelTransform(config.stack.drizzle), stackedImage.width, stackedImage.height)
+            } else {
+                wcsData
+            }
+            val enhanceInputWcs = if (enhanceInputImage === stackedImage) stackedWcs else null
+
             println()
             println("### Enhancing stacked image ...")
             println()
 
             if (!config.enhance.branches.isNullOrEmpty()) {
-                val (commonImage, commonDirty) = if (config.enhance.steps.isNotEmpty()) {
+                val (commonImage, commonDirty, commonWcs) = if (config.enhance.steps.isNotEmpty()) {
                     val commonCacheDir = currentDir.resolve(config.enhance.enhancedOutputDirectory).resolve("common")
                     commonCacheDir.mkdirs()
                     elapsed("enhance common steps") {
                         processEnhanceSteps(
-                            enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry
+                            enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry, enhanceInputWcs
                         )
                     }
                 } else {
-                    Pair(enhanceInputImage, dirty)
+                    EnhanceResult(enhanceInputImage, dirty, enhanceInputWcs)
                 }
 
                 fun processBranch(
                     image: Image,
                     isDirty: Boolean,
+                    wcs: Map<String, String>?,
                     namePath: List<String>,
                     parentCacheDir: File,
                     branch: BranchConfig,
@@ -1479,9 +1550,9 @@ class AstroProcess(val config: ProcessConfig) {
                     val branchCacheDir = parentCacheDir.resolve(segmentName)
                     branchCacheDir.mkdirs()
 
-                    val (branchImage, branchDirty) = elapsed("enhance branch '${branch.name}'") {
+                    val (branchImage, branchDirty, branchWcs) = elapsed("enhance branch '${branch.name}'") {
                         processEnhanceSteps(
-                            image, isDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry
+                            image, isDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry, wcs
                         )
                     }
 
@@ -1499,7 +1570,7 @@ class AstroProcess(val config: ProcessConfig) {
 
                     if (!branch.branches.isNullOrEmpty()) {
                         for (subBranch in branch.branches!!) {
-                            processBranch(branchImage, branchDirty, currentNamePath, branchCacheDir, subBranch, newInheritedOutputName, newNamesSinceInherited)
+                            processBranch(branchImage, branchDirty, branchWcs, currentNamePath, branchCacheDir, subBranch, newInheritedOutputName, newNamesSinceInherited)
                         }
                     } else {
                         val branchName = when {
@@ -1513,17 +1584,18 @@ class AstroProcess(val config: ProcessConfig) {
                         println()
                         println("### Writing output images for branch '${branch.name}' ...")
                         processOutput(branchImage, branchInfoTokens, config.output)
-                        processAnnotate(branchImage, branchInfoTokens, wcsFile, config.annotate, config.output)
+                        processAnnotate(branchImage, branchInfoTokens, branchWcs, config.annotate, config.output)
                     }
                 }
 
                 val enhancedBaseDir = currentDir.resolve(config.enhance.enhancedOutputDirectory)
                 for (branch in config.enhance.branches!!) {
-                    processBranch(commonImage, commonDirty, emptyList(), enhancedBaseDir, branch)
+                    processBranch(commonImage, commonDirty, commonWcs, emptyList(), enhancedBaseDir, branch)
                 }
             } else {
-                val enhancedImage = elapsed("enhance") {
-                    processEnhance(enhanceInputImage, dirty, config.format, config.enhance, sourceRegistry)
+                val (enhancedImage, _, enhancedWcs) = elapsed("enhance") {
+                    val cacheDir = workingDirectory.resolve(config.enhance.enhancedOutputDirectory)
+                    processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs)
                 }
 
                 println()
@@ -1534,7 +1606,7 @@ class AstroProcess(val config: ProcessConfig) {
                 println()
                 println("### Annotating image ...")
                 println()
-                processAnnotate(enhancedImage, infoTokens, wcsFile, config.annotate, config.output)
+                processAnnotate(enhancedImage, infoTokens, enhancedWcs, config.annotate, config.output)
             }
         }
     }
@@ -1548,7 +1620,7 @@ class AstroProcess(val config: ProcessConfig) {
     ): Image {
         val cacheDir = workingDirectory.resolve(enhanceConfig.enhancedOutputDirectory)
         cacheDir.mkdirs()
-        return processEnhanceSteps(inputImage, alreadyDirty, enhanceConfig.steps, formatConfig, enhanceConfig, cacheDir, sourceRegistry).first
+        return processEnhanceSteps(inputImage, alreadyDirty, enhanceConfig.steps, formatConfig, enhanceConfig, cacheDir, sourceRegistry).image
     }
 
     private fun processEnhanceSteps(
@@ -1559,12 +1631,14 @@ class AstroProcess(val config: ProcessConfig) {
         enhanceConfig: EnhanceConfig,
         cacheDir: File,
         sourceRegistry: MutableMap<String, Image>,
-    ): Pair<Image, Boolean> {
+        inputWcs: Map<String, String>? = null,
+    ): EnhanceResult {
         val currentDir = workingDirectory
         cacheDir.mkdirs()
 
         var image = inputImage
         var dirty = alreadyDirty
+        var wcs = inputWcs
         var stepIndex = 1
 
         fun step(name: String, stretchFunc: (Image) -> Image) {
@@ -1616,6 +1690,8 @@ class AstroProcess(val config: ProcessConfig) {
                 continue
             }
             val type = enhanceStepConfig.type
+            val stepInputWidth = image.width
+            val stepInputHeight = image.height
             step(type.name) {
                 val rawResult = when (type) {
                     EnhanceStepType.Debayer -> {
@@ -1640,7 +1716,8 @@ class AstroProcess(val config: ProcessConfig) {
                             if (enhanceStepConfig.crop!!.width < 0) it.width - enhanceStepConfig.crop!!.x + enhanceStepConfig.crop!!.width else enhanceStepConfig.crop!!.width
                         val height =
                             if (enhanceStepConfig.crop!!.height < 0) it.height - enhanceStepConfig.crop!!.y + enhanceStepConfig.crop!!.height else enhanceStepConfig.crop!!.height
-                        it.crop(enhanceStepConfig.crop!!.x, enhanceStepConfig.crop!!.y, width, height)
+                        // copy: a cropped view fails on reads beyond its border, later steps expect them to be clamped
+                        copyImage(it.crop(enhanceStepConfig.crop!!.x, enhanceStepConfig.crop!!.y, width, height))
                     }
 
                     EnhanceStepType.Rotate -> {
@@ -1899,12 +1976,25 @@ class AstroProcess(val config: ProcessConfig) {
                 }
                 stepResultImage
             }
+            if (wcs != null) {
+                val pixelTransform = enhanceStepPixelTransform(enhanceStepConfig, stepInputWidth, stepInputHeight, image.width, image.height)
+                wcs = if (pixelTransform == null) {
+                    println("WARNING: Step $type changed the image size, the platesolve result can no longer be used")
+                    null
+                } else if (pixelTransform == PixelTransform.IDENTITY) {
+                    wcs
+                } else {
+                    wcs.transformPixels(pixelTransform, image.width, image.height)
+                }
+            }
             if (enhanceStepConfig.addToHighDynamicRange) {
                 hdrSourceImages.add(image)
             }
         }
-        return Pair(image, dirty)
+        return EnhanceResult(image, dirty, wcs)
     }
+
+    private data class EnhanceResult(val image: Image, val dirty: Boolean, val wcs: Map<String, String>?)
 
     private fun prepareImageForStarFinding(image: Image): Image = image.stretchAutoSTF()
 
@@ -2017,8 +2107,8 @@ class AstroProcess(val config: ProcessConfig) {
             ImageWriter.write(backgroundImage, backgroundCacheDir.resolve("step_0.${formatConfig.outputImageExtension}"))
         }
 
-        val processedStars = processEnhanceSteps(starImage, dirty, cfg.starsBranch.steps, formatConfig, enhanceConfig, starsCacheDir, sourceRegistry).first
-        val processedBackground = processEnhanceSteps(backgroundImage, dirty, cfg.backgroundBranch.steps, formatConfig, enhanceConfig, backgroundCacheDir, sourceRegistry).first
+        val processedStars = processEnhanceSteps(starImage, dirty, cfg.starsBranch.steps, formatConfig, enhanceConfig, starsCacheDir, sourceRegistry).image
+        val processedBackground = processEnhanceSteps(backgroundImage, dirty, cfg.backgroundBranch.steps, formatConfig, enhanceConfig, backgroundCacheDir, sourceRegistry).image
 
         return when (cfg.mergeAlgorithm) {
             MergeAlgorithm.LinearSoftBlend -> blendWithMask(processedStars, processedBackground, starMaskMatrix)
@@ -2044,7 +2134,7 @@ class AstroProcess(val config: ProcessConfig) {
                 val processedLuminance = if (cfg.luminance != null) {
                     val lCacheDir = subCacheDir.resolve(cfg.luminance!!.name.ifEmpty { "luminance" })
                     lCacheDir.mkdirs()
-                    processEnhanceSteps(luminanceImage, dirty, cfg.luminance!!.steps, formatConfig, enhanceConfig, lCacheDir, sourceRegistry).first
+                    processEnhanceSteps(luminanceImage, dirty, cfg.luminance!!.steps, formatConfig, enhanceConfig, lCacheDir, sourceRegistry).image
                 } else {
                     luminanceImage
                 }
@@ -2052,7 +2142,7 @@ class AstroProcess(val config: ProcessConfig) {
                 val processedColor = if (cfg.color != null) {
                     val cCacheDir = subCacheDir.resolve(cfg.color!!.name.ifEmpty { "color" })
                     cCacheDir.mkdirs()
-                    processEnhanceSteps(image, dirty, cfg.color!!.steps, formatConfig, enhanceConfig, cCacheDir, sourceRegistry).first
+                    processEnhanceSteps(image, dirty, cfg.color!!.steps, formatConfig, enhanceConfig, cCacheDir, sourceRegistry).image
                 } else {
                     image
                 }
@@ -2066,7 +2156,7 @@ class AstroProcess(val config: ProcessConfig) {
                     val branchCacheDir = subCacheDir.resolve(branch.name.ifEmpty { branchName })
                     branchCacheDir.mkdirs()
                     val channelImage = MatrixImage(channelMatrix)
-                    val processed = processEnhanceSteps(channelImage, dirty, branch.steps, formatConfig, enhanceConfig, branchCacheDir, sourceRegistry).first
+                    val processed = processEnhanceSteps(channelImage, dirty, branch.steps, formatConfig, enhanceConfig, branchCacheDir, sourceRegistry).image
                     return processed[Channel.Gray]
                 }
                 val redResult = processBranch(cfg.red, image[Channel.Red], "red")
@@ -2081,7 +2171,7 @@ class AstroProcess(val config: ProcessConfig) {
                     val branchCacheDir = subCacheDir.resolve(branch.name.ifEmpty { branchName })
                     branchCacheDir.mkdirs()
                     val channelImage = MatrixImage(channelMatrix)
-                    val processed = processEnhanceSteps(channelImage, dirty, branch.steps, formatConfig, enhanceConfig, branchCacheDir, sourceRegistry).first
+                    val processed = processEnhanceSteps(channelImage, dirty, branch.steps, formatConfig, enhanceConfig, branchCacheDir, sourceRegistry).image
                     return processed[Channel.Gray]
                 }
                 val hueResult = processBranch(cfg.hue, image[Channel.Hue], "hue")
@@ -2147,8 +2237,8 @@ class AstroProcess(val config: ProcessConfig) {
         insideCacheDir.mkdirs()
         outsideCacheDir.mkdirs()
 
-        val processedInside = processEnhanceSteps(image, dirty, cfg.insideMask.steps, formatConfig, enhanceConfig, insideCacheDir, sourceRegistry).first
-        val processedOutside = processEnhanceSteps(image, dirty, cfg.outsideMask.steps, formatConfig, enhanceConfig, outsideCacheDir, sourceRegistry).first
+        val processedInside = processEnhanceSteps(image, dirty, cfg.insideMask.steps, formatConfig, enhanceConfig, insideCacheDir, sourceRegistry).image
+        val processedOutside = processEnhanceSteps(image, dirty, cfg.outsideMask.steps, formatConfig, enhanceConfig, outsideCacheDir, sourceRegistry).image
 
         return blendWithMask(processedInside, processedOutside, maskMatrix)
     }
@@ -2176,7 +2266,7 @@ class AstroProcess(val config: ProcessConfig) {
     fun processAnnotate(
         inputImage: Image,
         infoTokens: Map<String, String>,
-        wcsFile: File?,
+        wcs: Map<String, String>?,
         annotateConfig: AnnotateConfig,
         outputConfig: OutputFormatConfig
     ): Image {
@@ -2212,10 +2302,7 @@ class AstroProcess(val config: ProcessConfig) {
                     markerConfig.info2
                 ))
             }
-            val wcsConverter = wcsFile?.takeIf { it.exists() }?.let {
-                val wcsData = WCSParser.parse(wcsFile)
-                WCSConverter(wcsData)
-            }
+            val wcsConverter = wcs?.let { WCSConverter(it) }
 
             if (wcsConverter != null && config.annotate.decorate.platesolveMarkers.enabled) {
                 annotateZoom.addPlatesolve(inputImage, wcsConverter)
@@ -2282,6 +2369,11 @@ class AstroProcess(val config: ProcessConfig) {
             println("Writing $annotatedFile")
             ImageWriter.write(annotatedImage, annotatedFile)
         }
+        if (wcs != null) {
+            val annotatedWcsFile = currentDir.resolve(annotateConfig.annotatedOutputDirectory).resolve("$outputName.wcs")
+            println("Writing $annotatedWcsFile")
+            writeWcs(wcs, annotatedWcsFile)
+        }
 
         return annotatedImage
     }
@@ -2338,6 +2430,11 @@ class AstroProcess(val config: ProcessConfig) {
         }
 
         return resolved
+    }
+
+    private fun writeWcs(wcs: Map<String, String>, file: File) {
+        file.parentFile?.mkdirs()
+        file.writeText(wcs.entries.joinToString("") { (key, value) -> "${key.padEnd(8)}= $value\n" })
     }
 
     private fun transformFileFor(imageFile: File): File =
