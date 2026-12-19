@@ -1367,7 +1367,7 @@ class AstroProcess(val config: ProcessConfig) {
                         println("Loading $it")
                         val image = ImageReader.read(it)
                         accumulateMax(image)
-                        image
+                        maskPixelsOutsideAlignedFrame(image, it)
                     }
                 }
                  elapsed("Stacking images") {
@@ -1907,6 +1907,18 @@ class AstroProcess(val config: ProcessConfig) {
     }
 
     private fun prepareImageForStarFinding(image: Image): Image = image.stretchAutoSTF()
+
+    /**
+     * Marks the pixels of an aligned frame that lie outside the transformed source frame as missing (NaN),
+     * so that stacking ignores them instead of treating them as black.
+     * Without a transform file (aligned by an older version) the image is returned unchanged.
+     */
+    private fun maskPixelsOutsideAlignedFrame(alignedImage: Image, alignedFile: File): Image {
+        val transformFile = transformFileFor(alignedFile)
+        if (!transformFile.exists()) return alignedImage
+        val coverage = coverageMask(alignedImage.width, alignedImage.height, loadTransformMatrix(transformFile))
+        return alignedImage.maskUncovered(coverage)
+    }
 
     private fun copyImage(image: Image): Image =
         MatrixImage(image.width, image.height, image.channels) { channel, _, _ -> image[channel].copy() }

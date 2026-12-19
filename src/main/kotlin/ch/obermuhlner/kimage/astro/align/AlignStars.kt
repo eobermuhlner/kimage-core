@@ -819,8 +819,6 @@ private const val BORDER_EPSILON = 1e-9
 fun applyTransformationToImage(inputImage: Image, transformationMatrix: Matrix): Image {
     val width = inputImage.width
     val height = inputImage.height
-    val centerX = width / 2.0
-    val centerY = height / 2.0
     val redChannel = inputImage[Channel.Red]
     val greenChannel = inputImage[Channel.Green]
     val blueChannel = inputImage[Channel.Blue]
@@ -829,19 +827,7 @@ fun applyTransformationToImage(inputImage: Image, transformationMatrix: Matrix):
     val transformedBlue = DoubleMatrix.matrixOf(height, width)
     val inverse = transformationMatrix.invert() ?: return inputImage
 
-    for (yPrime in 0 until height) {
-        for (xPrime in 0 until width) {
-            val outV = DoubleMatrix.matrixOf(3, 1)
-            outV[0, 0] = xPrime - centerX
-            outV[1, 0] = yPrime - centerY
-            outV[2, 0] = 1.0
-            val inV = inverse.times(outV)
-            val rawX = inV[0, 0] + centerX
-            val rawY = inV[1, 0] + centerY
-            // Tolerate floating point noise at the lower border (e.g. -3.5e-15 instead of 0.0)
-            if (rawX > -BORDER_EPSILON && rawX < width && rawY > -BORDER_EPSILON && rawY < height) {
-                val x = rawX.coerceAtLeast(0.0)
-                val y = rawY.coerceAtLeast(0.0)
+    forEachCoveredPixel(width, height, inverse) { xPrime, yPrime, x, y ->
                 val x0 = floor(x).toInt()
                 val y0 = floor(y).toInt()
                 if (x0 < width - 1 && y0 < height - 1) {
@@ -859,11 +845,56 @@ fun applyTransformationToImage(inputImage: Image, transformationMatrix: Matrix):
                     transformedGreen[yPrime, xPrime] = greenChannel[yi, xi]
                     transformedBlue[yPrime, xPrime] = blueChannel[yi, xi]
                 }
-            }
-        }
     }
     return MatrixImage(width, height, listOf(Channel.Red, Channel.Green, Channel.Blue), listOf(transformedRed, transformedGreen, transformedBlue))
 }
+
+/**
+ * Calls [action] for every output pixel ([xPrime], [yPrime]) whose source coordinate ([x], [y]) under the
+ * [inverse] transformation (in image center coordinates) lies inside the source image.
+ * Shared by [applyTransformationToImage] and [coverageMask], so both agree exactly on which pixels have data.
+ */
+private inline fun forEachCoveredPixel(width: Int, height: Int, inverse: Matrix, action: (xPrime: Int, yPrime: Int, x: Double, y: Double) -> Unit) {
+    val centerX = width / 2.0
+    val centerY = height / 2.0
+    val a = inverse[0, 0]; val b = inverse[0, 1]; val c = inverse[0, 2]
+    val d = inverse[1, 0]; val e = inverse[1, 1]; val f = inverse[1, 2]
+    for (yPrime in 0 until height) {
+        for (xPrime in 0 until width) {
+            val u = xPrime - centerX
+            val v = yPrime - centerY
+            val rawX = a * u + b * v + c + centerX
+            val rawY = d * u + e * v + f + centerY
+            // Tolerate floating point noise at the lower border (e.g. -3.5e-15 instead of 0.0)
+            if (rawX > -BORDER_EPSILON && rawX < width && rawY > -BORDER_EPSILON && rawY < height) {
+                action(xPrime, yPrime, rawX.coerceAtLeast(0.0), rawY.coerceAtLeast(0.0))
+            }
+        }
+    }
+}
+
+/**
+ * Returns a matrix (rows = height, cols = width) with 1.0 for every pixel that [applyTransformationToImage]
+ * fills with data from the source image and 0.0 for pixels outside the transformed source.
+ */
+fun coverageMask(width: Int, height: Int, transformationMatrix: Matrix): Matrix {
+    val inverse = transformationMatrix.invert() ?: return DoubleMatrix.matrixOf(height, width) { _, _ -> 1.0 }
+    val mask = DoubleMatrix.matrixOf(height, width)
+    forEachCoveredPixel(width, height, inverse) { xPrime, yPrime, _, _ ->
+        mask[yPrime, xPrime] = 1.0
+    }
+    return mask
+}
+
+/**
+ * Returns a copy of this image with all pixels where [coverage] is 0 set to NaN (missing data, ignored by stacking).
+ */
+fun Image.maskUncovered(coverage: Matrix): Image =
+    MatrixImage(width, height, channels) { channel, _, _ ->
+        val m = this[channel].copy()
+        m.applyEach { row, col, value -> if (coverage[row, col] == 0.0) Double.NaN else value }
+        m
+    }
 
 data class TransformationComponents(val translationX: Double, val translationY: Double, val scaleX: Double, val scaleY: Double, val rotation: Double, val shear: Double)
 

@@ -4,6 +4,9 @@ import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.jupiter.api.Test
 
 class ApplyTransformationTest {
@@ -81,6 +84,59 @@ class ApplyTransformationTest {
         }
         for (x in 0 until width) {
             assertEquals(0.0, result[x, 1, Channel.Red], 1e-5, "Row 1 maps outside the source and stays black")
+        }
+    }
+
+    private fun transforms() = listOf(
+        "identity" to DoubleMatrix.identity(3),
+        "translation" to DoubleMatrix.matrixOf(3, 3, 1.0, 0.0, 2.6, 0.0, 1.0, -3.3, 0.0, 0.0, 1.0),
+        "noisy translation" to DoubleMatrix.matrixOf(3, 3, 0.9999999999999999, 0.0, 1.0, 0.0, 0.9999999999999999, 2.0, 0.0, 0.0, 1.0),
+        "rotation" to DoubleMatrix.matrixOf(3, 3, cos(0.3), -sin(0.3), 1.5, sin(0.3), cos(0.3), -0.7, 0.0, 0.0, 1.0),
+        "scale" to DoubleMatrix.matrixOf(3, 3, 1.1, 0.0, 0.0, 0.0, 1.1, 0.0, 0.0, 0.0, 1.0),
+    )
+
+    @Test
+    fun `coverageMask marks exactly the pixels filled by applyTransformationToImage`() {
+        val width = 30
+        val height = 20
+        val image = uniformImage(width, height, 1.0)
+        for ((name, transform) in transforms()) {
+            val transformed = applyTransformationToImage(image, transform)
+            val coverage = coverageMask(width, height, transform)
+
+            for (y in 0 until height) {
+                for (x in 0 until width) {
+                    val filled = transformed[x, y, Channel.Red] > 0.0
+                    assertEquals(if (filled) 1.0 else 0.0, coverage[y, x], "$name at ($x, $y)")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `coverageMask of a translation leaves the uncovered border`() {
+        val coverage = coverageMask(10, 10, DoubleMatrix.matrixOf(3, 3, 1.0, 0.0, 2.0, 0.0, 1.0, -1.0, 0.0, 0.0, 1.0))
+
+        for (y in 0 until 10) {
+            for (x in 0 until 10) {
+                val expected = x >= 2 && y < 9
+                assertEquals(if (expected) 1.0 else 0.0, coverage[y, x], "($x, $y)")
+            }
+        }
+    }
+
+    @Test
+    fun `maskUncovered sets uncovered pixels to NaN without modifying the input`() {
+        val image = uniformImage(10, 10, 0.5)
+        val coverage = coverageMask(10, 10, DoubleMatrix.matrixOf(3, 3, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+
+        val masked = image.maskUncovered(coverage)
+
+        for (channel in listOf(Channel.Red, Channel.Green, Channel.Blue)) {
+            assertTrue(masked[0, 5, channel].isNaN(), "uncovered $channel")
+            assertTrue(masked[1, 5, channel].isNaN(), "uncovered $channel")
+            assertEquals(0.5, masked[2, 5, channel], 1e-9, "covered $channel")
+            assertEquals(0.5, image[0, 5, channel], 1e-9, "input unchanged $channel")
         }
     }
 }

@@ -200,10 +200,19 @@ fun stack(
             for (channelIndex in channels.indices) {
                 val resultMatrix = resultImage[channels[channelIndex]]
                 for (tileIndex in 0 until tileLength) {
+                    // NaN marks missing data (e.g. pixels outside an aligned frame): only stack the available values
+                    var count = 0
                     for (imageIndex in 0 until numImages) {
-                        values[imageIndex] = buf.load(imageIndex, channelIndex, tileIndex)
+                        val value = buf.load(imageIndex, channelIndex, tileIndex)
+                        if (!value.isNaN()) {
+                            values[count++] = value
+                        }
                     }
-                    resultMatrix[pixelStart + tileIndex] = stackingMethod(values)
+                    resultMatrix[pixelStart + tileIndex] = when (count) {
+                        0 -> 0.0
+                        numImages -> stackingMethod(values)
+                        else -> stackingMethod(values.copyOf(count))
+                    }
                 }
             }
         }
