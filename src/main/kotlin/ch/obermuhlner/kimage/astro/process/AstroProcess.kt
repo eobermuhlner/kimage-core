@@ -8,6 +8,8 @@ import ch.obermuhlner.kimage.astro.annotate.DeepSkyObjects
 import ch.obermuhlner.kimage.astro.annotate.WCSConverter
 import ch.obermuhlner.kimage.astro.annotate.WCSParser
 import ch.obermuhlner.kimage.astro.background.*
+import ch.obermuhlner.kimage.astro.color.adjustSaturation
+import ch.obermuhlner.kimage.astro.color.removeGreenNoise
 import ch.obermuhlner.kimage.astro.color.*
 import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionConfig
 import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionMode
@@ -360,6 +362,8 @@ data class EnhanceStepConfig(
     var quantize: QuantizeConfig? = null,
     var edge: EdgeConfig? = null,
     var remapChannels: RemapChannelsConfig? = null,
+    var removeGreenNoise: RemoveGreenNoiseConfig? = null,
+    var saturation: SaturationConfig? = null,
     var addToHighDynamicRange: Boolean = false,
 ) {
     val type: EnhanceStepType
@@ -393,6 +397,8 @@ data class EnhanceStepConfig(
             quantize != null -> EnhanceStepType.Quantize
             edge != null -> EnhanceStepType.Edge
             remapChannels != null -> EnhanceStepType.RemapChannels
+            removeGreenNoise != null -> EnhanceStepType.RemoveGreenNoise
+            saturation != null -> EnhanceStepType.Saturation
             else -> throw IllegalArgumentException("No enhancement step configuration found")
         }
 }
@@ -427,7 +433,17 @@ enum class EnhanceStepType {
     Quantize,
     Edge,
     RemapChannels,
+    RemoveGreenNoise,
+    Saturation,
 }
+
+data class RemoveGreenNoiseConfig(
+    var amount: Double = 1.0,
+)
+
+data class SaturationConfig(
+    var factor: Double = 1.0,
+)
 
 data class HighDynamicRangeConfig(
     var saturationBlurRadius: Int = 3,
@@ -1990,6 +2006,14 @@ class AstroProcess(val config: ProcessConfig) {
                             )
                         }
                         result
+                    }
+
+                    EnhanceStepType.RemoveGreenNoise -> {
+                        it.removeGreenNoise(enhanceStepConfig.removeGreenNoise!!.amount)
+                    }
+
+                    EnhanceStepType.Saturation -> {
+                        it.adjustSaturation(enhanceStepConfig.saturation!!.factor)
                     }
 
                     EnhanceStepType.Sigmoid -> {

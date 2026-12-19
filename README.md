@@ -1530,6 +1530,14 @@ The enhancement pipeline supports these step types (use exactly one per step):
   ```
 
 - **`whitebalance`** - Apply color correction
+- **`removeGreenNoise`** - Remove the green cast and green noise of color cameras (SCNR, average neutral): green above the average of red and blue is reduced to that average. Parameter: `amount` (0.0–1.0, default 1.0). Apply after white balance, usually after stretching. Requires a color image. It also affects really green-dominated pixels, such as the OIII signal of some narrowband palettes.
+- **`saturation`** - Change the color saturation while keeping luminance and hue. Parameter: `factor` (0.0 = gray, 1.0 = unchanged, default 1.0; try 1.2–1.8). Colors that would clip are only saturated up to the limit. Apply after stretching. Requires a color image.
+
+  ```yaml
+  - removeGreenNoise: { amount: 1.0 }
+  - saturation: { factor: 1.4 }
+  ```
+
 - **`removeBackground`** - Remove background gradients
 
   ![before](docs/images/enhance_removebackground_before.png) → ![after](docs/images/enhance_removebackground_after.png)
