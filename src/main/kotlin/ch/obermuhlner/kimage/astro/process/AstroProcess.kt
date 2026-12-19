@@ -239,7 +239,7 @@ data class DebayerConfig(
 data class CalibrateConfig(
     var enabled: Boolean = true,
     var inputImageExtension: String = "fit",
-    var debayer: DebayerConfig = DebayerConfig(),
+    var debayer: DebayerConfig = DebayerConfig(enabled = false),
     var biasDirectory: String = "bias",
     var flatDirectory: String = "flat",
     var darkflatDirectory: String = "darkflat",
@@ -247,6 +247,7 @@ data class CalibrateConfig(
     var searchParentDirectories: Boolean = true,
     var darkskip: Boolean = false,
     var darkScalingFactor: Double = 1.0,
+    var pedestal: Double = 0.01,
     var calibratedOutputDirectory: String = "astro-process/calibrated",
     var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
 )
@@ -1168,7 +1169,8 @@ class AstroProcess(val config: ProcessConfig) {
                 bias != null -> println("Subtracting bias from flat")
             }
             println("Normalizing flat")
-            flat = prepareMasterFlat(rawFlat, bias, darkflat)
+            val bayerMosaic = config.format.debayer.enabled && !config.calibrate.debayer.enabled
+            flat = prepareMasterFlat(rawFlat, bias, darkflat, bayerMosaic)
         }
 
         var inputFiles = files.filter { it.extension == config.format.inputImageExtension }.filterNotNull().sorted()
@@ -1226,6 +1228,7 @@ class AstroProcess(val config: ProcessConfig) {
                         if (config.calibrate.darkskip) null else dark,
                         flat,
                         config.calibrate.darkScalingFactor,
+                        config.calibrate.pedestal,
                     )
 
                     if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) {

@@ -1083,8 +1083,9 @@ calibrate:
   enabled: true                # Enable/disable frame calibration (bias/dark/flat/darkflat)
   inputImageExtension: "fit"    # File extension for calibration frames
   debayer:                      # When to debayer relative to calibration
-    enabled: true               # true  = debayer lights and masters first, then calibrate in RGB
-                                # false = calibrate on the raw Bayer mosaic, then debayer the lights
+    enabled: false              # false = calibrate on the raw Bayer mosaic, then debayer the lights (recommended);
+                                #         the flat is normalized separately for each of the 4 Bayer positions
+                                # true  = debayer lights and masters first, then calibrate in RGB
                                 # Ignored for mono data (format.debayer.enabled: false): masters are never debayered.
                                 # Masters are debayered with the same settings as the lights (format.debayer:
                                 # bayerPattern, interpolation, bad pixel cleanup).
@@ -1096,6 +1097,8 @@ calibrate:
   darkskip: false               # Skip dark subtraction from light frames (for short exposures)
   darkScalingFactor: 1.0        # Scale the dark current by (lightExp/darkExp) before subtraction.
                                 # With a bias master only (dark - bias) is scaled; without bias the whole dark is scaled.
+  pedestal: 0.01                # Offset added to the lights if a bias or dark is subtracted, so that the noise
+                                # of a faint background is not clipped at 0 (set 0.0 to disable)
   calibratedOutputDirectory: "astro-process/calibrated" # Output directory for calibrated images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each calibrated file
     enabled: true              # Set false to suppress preview generation entirely

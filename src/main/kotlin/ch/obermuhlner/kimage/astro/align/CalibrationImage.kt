@@ -75,9 +75,11 @@ fun processCalibrationImages(
  *
  * The additive offset of the flat is removed first (the darkflat, which already contains the bias,
  * or otherwise the bias), then every channel is normalized to a mean of 1.
+ * With [bayerMosaic] the four positions of the 2x2 Bayer cell are normalized separately,
+ * so that the color of the flat light source does not change the colors of the light frames.
  * The input images are not modified.
  */
-fun prepareMasterFlat(flat: Image, bias: Image?, darkflat: Image?): Image {
+fun prepareMasterFlat(flat: Image, bias: Image?, darkflat: Image?, bayerMosaic: Boolean = false): Image {
     val offset = darkflat ?: bias
     val result = MatrixImage(flat.width, flat.height, flat.channels) { channel, _, _ ->
         val m = flat[channel].copy()
@@ -85,8 +87,24 @@ fun prepareMasterFlat(flat: Image, bias: Image?, darkflat: Image?): Image {
             val o = offset[channel]
             m.applyEach { row, col, v -> v - o[row, col] }
         }
-        val average = m.values().average()
-        m.applyEach { v -> v / average }
+        if (bayerMosaic) {
+            val sums = DoubleArray(4)
+            val counts = IntArray(4)
+            for (row in 0 until m.rows) {
+                for (col in 0 until m.cols) {
+                    val position = row % 2 * 2 + col % 2
+                    sums[position] += m[row, col]
+                    counts[position]++
+                }
+            }
+            m.applyEach { row, col, v ->
+                val position = row % 2 * 2 + col % 2
+                v / (sums[position] / counts[position])
+            }
+        } else {
+            val average = m.values().average()
+            m.applyEach { v -> v / average }
+        }
         m
     }
     return result
@@ -97,6 +115,8 @@ fun prepareMasterFlat(flat: Image, bias: Image?, darkflat: Image?): Image {
  *
  * The master dark is assumed to contain the bias, so only the dark current is scaled.
  * Without a bias the full dark is scaled.
+ * The [pedestal] is added if a bias or dark is subtracted, so that the noise of a faint background
+ * does not become negative (and clipped when the image is saved).
  * The [flat] must already be normalized (see [prepareMasterFlat]); pixels where the flat
  * is zero or negative are left undivided.
  * The input images are not modified.
@@ -107,6 +127,7 @@ fun calibrateLight(
     dark: Image?,
     flat: Image?,
     darkScalingFactor: Double = 1.0,
+    pedestal: Double = 0.0,
 ): Image {
     return MatrixImage(light.width, light.height, light.channels) { channel, _, _ ->
         val m = light[channel].copy()
@@ -127,6 +148,9 @@ fun calibrateLight(
                 if (flatValue > 0.0) {
                     value /= flatValue
                 }
+            }
+            if (b != null || d != null) {
+                value += pedestal
             }
             value
         }
