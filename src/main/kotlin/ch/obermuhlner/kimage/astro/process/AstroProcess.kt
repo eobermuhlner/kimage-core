@@ -31,7 +31,6 @@ import ch.obermuhlner.kimage.core.image.remap.SignalSpec
 import ch.obermuhlner.kimage.core.image.remap.SignalTransform
 import ch.obermuhlner.kimage.core.image.remap.remapChannels
 import ch.obermuhlner.kimage.core.image.stack.*
-import ch.obermuhlner.kimage.core.image.statistics.normalizeImage
 import ch.obermuhlner.kimage.core.image.scaling.scaleBy
 import ch.obermuhlner.kimage.core.image.transform.rotateLeft
 import ch.obermuhlner.kimage.core.image.transform.rotateRight
@@ -724,6 +723,13 @@ data class MaskConfig(
     var objectName: String? = null,
 )
 
+/**
+ * Calibration masters are debayered only if the light frames are debayered before calibration.
+ * Mono data (`format.debayer.enabled: false`) never gets debayered masters.
+ */
+internal fun shouldDebayerCalibrationMasters(config: ProcessConfig): Boolean =
+    config.format.debayer.enabled && config.calibrate.debayer.enabled
+
 internal fun handleInitListCommand(registry: WorkflowRegistry, log: (String) -> Unit = ::println) {
     val workflows = registry.list()
     log("Available workflows:")
@@ -875,10 +881,11 @@ class AstroProcess(val config: ProcessConfig) {
                     dirty,
                     config.calibrate.biasDirectory,
                     config.calibrate.searchParentDirectories,
-                    config.calibrate.debayer.enabled,
-                    config.calibrate.debayer.bayerPattern,
+                    shouldDebayerCalibrationMasters(config),
+                    config.format.debayer.bayerPattern,
                     config.format.inputImageExtension,
                     config.format.outputImageExtension,
+                    debayerImage = { debayerImageIfConfigured(it, config.format.debayer) },
                 )
             }
             bias = biasResult
@@ -895,13 +902,12 @@ class AstroProcess(val config: ProcessConfig) {
                     dirty,
                     config.calibrate.flatDirectory,
                     config.calibrate.searchParentDirectories,
-                    config.calibrate.debayer.enabled,
-                    config.calibrate.debayer.bayerPattern,
+                    shouldDebayerCalibrationMasters(config),
+                    config.format.debayer.bayerPattern,
                     config.format.inputImageExtension,
                     config.format.outputImageExtension,
-                ).let {
-                    Pair(it.first?.normalizeImage(), it.second)
-                }
+                    debayerImage = { debayerImageIfConfigured(it, config.format.debayer) },
+                )
             }
             flat = flatResult
             if (flat != null) {
@@ -917,10 +923,11 @@ class AstroProcess(val config: ProcessConfig) {
                     dirty,
                     config.calibrate.darkflatDirectory,
                     config.calibrate.searchParentDirectories,
-                    config.calibrate.debayer.enabled,
-                    config.calibrate.debayer.bayerPattern,
+                    shouldDebayerCalibrationMasters(config),
+                    config.format.debayer.bayerPattern,
                     config.format.inputImageExtension,
                     config.format.outputImageExtension,
+                    debayerImage = { debayerImageIfConfigured(it, config.format.debayer) },
                 )
             }
             darkflat = darkflatResult
@@ -937,10 +944,11 @@ class AstroProcess(val config: ProcessConfig) {
                     dirty,
                     config.calibrate.darkDirectory,
                     config.calibrate.searchParentDirectories,
-                    config.calibrate.debayer.enabled,
-                    config.calibrate.debayer.bayerPattern,
+                    shouldDebayerCalibrationMasters(config),
+                    config.format.debayer.bayerPattern,
                     config.format.inputImageExtension,
                     config.format.outputImageExtension,
+                    debayerImage = { debayerImageIfConfigured(it, config.format.debayer) },
                 )
             }
             dark = darkResult
@@ -967,20 +975,13 @@ class AstroProcess(val config: ProcessConfig) {
         currentDir.resolve(config.align.alignedOutputDirectory).mkdirs()
         currentDir.resolve(config.stack.stackedOutputDirectory).mkdirs()
 
-        if (flat != null) {
-            if (!config.calibrate.darkskip && dark != null) {
-                println("Subtracting dark from flat")
-                val darkScaling = config.calibrate.darkScalingFactor
-                if (darkScaling != 1.0) {
-                    flat -= dark * darkScaling
-                } else {
-                    flat -= dark
-                }
+        flat?.let { rawFlat ->
+            when {
+                darkflat != null -> println("Subtracting darkflat from flat")
+                bias != null -> println("Subtracting bias from flat")
             }
-            if (darkflat != null) {
-                println("Subtracting darkflat from flat")
-                flat -= darkflat
-            }
+            println("Normalizing flat")
+            flat = prepareMasterFlat(rawFlat, bias, darkflat)
         }
 
         var inputFiles = files.filter { it.extension == config.format.inputImageExtension }.filterNotNull().sorted()
@@ -1081,20 +1082,13 @@ class AstroProcess(val config: ProcessConfig) {
                 }
 
                 elapsed("Calibrating light frame $inputFile") {
-                    if (bias != null) {
-                        light -= bias
-                    }
-                    if (dark != null && !config.calibrate.darkskip) {
-                        val darkScaling = config.calibrate.darkScalingFactor
-                        if (darkScaling != 1.0) {
-                            light -= dark * darkScaling
-                        } else {
-                            light -= dark
-                        }
-                    }
-                    if (flat != null) {
-                        light /= flat
-                    }
+                    light = calibrateLight(
+                        light,
+                        bias,
+                        if (config.calibrate.darkskip) null else dark,
+                        flat,
+                        config.calibrate.darkScalingFactor,
+                    )
 
                     if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) {
                         light = elapsed("Debayering light frame $inputFile") {

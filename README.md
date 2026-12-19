@@ -549,7 +549,7 @@ The quality score combines sharpness (FWHM + Laplacian), star count, and exposur
 ## How It Works
 
 The software automatically handles these steps:
-1. **Calibration** - Subtracts bias, dark frames; divides by flats
+1. **Calibration** - Subtracts bias and dark current; divides by the normalized (darkflat- or bias-subtracted) flat
 2. **Alignment** - Uses star positions to align all images
 3. **Stacking** - Combines aligned images (reduces noise)
 4. **Enhancement** - Applies contrast stretching, noise reduction, color balance
@@ -1047,17 +1047,20 @@ format:
 calibrate:
   enabled: true                # Enable/disable frame calibration (bias/dark/flat/darkflat)
   inputImageExtension: "fit"    # File extension for calibration frames
-  debayer:                      # Debayering for calibration frames
-    enabled: true
-    bayerPattern: "RGGB"
-    interpolation: "RCD"        # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG, RCD
+  debayer:                      # When to debayer relative to calibration
+    enabled: true               # true  = debayer lights and masters first, then calibrate in RGB
+                                # false = calibrate on the raw Bayer mosaic, then debayer the lights
+                                # Ignored for mono data (format.debayer.enabled: false): masters are never debayered.
+                                # Masters are debayered with the same settings as the lights (format.debayer:
+                                # bayerPattern, interpolation, bad pixel cleanup).
   biasDirectory: "bias"         # Directory containing bias frames
   flatDirectory: "flat"         # Directory containing flat frames
   darkflatDirectory: "darkflat" # Directory containing dark flat frames
   darkDirectory: "dark"         # Directory containing dark frames
   searchParentDirectories: true # Search parent directories for calibration frames
   darkskip: false               # Skip dark subtraction from light frames (for short exposures)
-  darkScalingFactor: 1.0        # Scale dark frame by (lightExp/darkExp) before subtraction
+  darkScalingFactor: 1.0        # Scale the dark current by (lightExp/darkExp) before subtraction.
+                                # With a bias master only (dark - bias) is scaled; without bias the whole dark is scaled.
   calibratedOutputDirectory: "astro-process/calibrated" # Output directory for calibrated images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each calibrated file
     enabled: true              # Set false to suppress preview generation entirely
@@ -1067,6 +1070,12 @@ calibrate:
                                # Preview files are named: {stem}_preview.jpg
                                # Skip logic: if the preview already exists it is not overwritten
 ```
+
+Calibration math (all master frames are median stacks):
+
+- **Master flat** = `(flat − darkflat) / mean`, per channel. If there is no darkflat, the bias is subtracted instead (a darkflat already contains the bias, so both are never subtracted).
+- **Calibrated light** = `(light − bias − (dark − bias) × darkScalingFactor) / masterFlat`. The master dark is assumed to contain the bias. Without a bias master this becomes `(light − dark × darkScalingFactor) / masterFlat`. With `darkskip: true` the dark term is omitted.
+- Pixels where the master flat is zero or negative are left undivided. The result is clamped to [0, 1].
 
 ### Background Correction Configuration
 Runs on calibrated frames before alignment. Combines level equalization across frames and per-frame gradient removal.

@@ -112,6 +112,28 @@ class CalibrationImageTest {
         assertEquals(0.2, master!![Channel.Red].values().median(), 0.001)
     }
 
+    @Test
+    fun `processCalibrationImages uses the supplied debayer function`() {
+        val calibrationDir = File(tempDir, "dark")
+        calibrationDir.mkdirs()
+        writeTestImage(File(calibrationDir, "dark1.png"), createTestImage(10, 10, 0.1))
+
+        val (master, _) = processCalibrationImages(
+            calibrationName = "dark",
+            baseDirectory = tempDir,
+            dirty = false,
+            calibrationImageDirectoryPath = "dark",
+            searchParentDirectories = false,
+            debayer = true,
+            inputImageExtension = "png",
+            outputImageExtension = "png",
+            debayerImage = { createTestImage(10, 10, 0.6) },
+        )
+
+        assertNotNull(master)
+        assertEquals(0.6, master!![Channel.Red].values().median(), 0.01)
+    }
+
     private fun createTestImage(width: Int, height: Int, value: Double): MatrixImage {
         val matrix = DoubleMatrix(height, width) { _, _ -> value }
         return MatrixImage(

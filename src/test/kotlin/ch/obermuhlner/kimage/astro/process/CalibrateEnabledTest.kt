@@ -60,4 +60,31 @@ biasDirectory: "bias"
 
         assertEquals(true, config.enabled)
     }
+
+    @Test
+    fun `calibration masters are not debayered for mono data even if calibrate debayer is enabled`() {
+        val config = ProcessConfig()
+        config.format.debayer.enabled = false
+        config.calibrate.debayer.enabled = true
+
+        assertEquals(false, shouldDebayerCalibrationMasters(config))
+    }
+
+    @Test
+    fun `calibration masters are debayered when both format and calibrate debayer are enabled`() {
+        val config = ProcessConfig()
+        config.format.debayer.enabled = true
+        config.calibrate.debayer.enabled = true
+
+        assertEquals(true, shouldDebayerCalibrationMasters(config))
+    }
+
+    @Test
+    fun `calibration masters stay in bayer form when calibration happens before debayering`() {
+        val config = ProcessConfig()
+        config.format.debayer.enabled = true
+        config.calibrate.debayer.enabled = false
+
+        assertEquals(false, shouldDebayerCalibrationMasters(config))
+    }
 }
