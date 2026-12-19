@@ -144,6 +144,8 @@ Currently hot/cold pixel correction is per-frame and threshold-based (cosmetic c
 
 All frames currently receive equal weight in stacking. PixInsight, Siril, and APP weight frames by measured quality metrics: FWHM, star eccentricity, background noise level, SNR. Frames with worse seeing or tracking errors contribute less. kimage already calculates FWHM per-star during alignment — this data could directly drive per-frame weights fed into the stacking algorithms (weighted average / weighted sigma-clip). High impact for unguided or variable-seeing sessions.
 
+Status: DONE (`stack.weighting`, mean based algorithms and drizzle)
+
 ---
 
 ### 6. Stacking Improvements
@@ -282,7 +284,7 @@ PixInsight and APP support multi-panel mosaics: plate solving each panel, comput
 |---|---|---|---|
 | GHS (Generalized Hyperbolic Stretch) | High | High | **P1** |
 | ArcSinh Stretch | High | High | **P1** |
-| Frame Quality Weighting for Stacking | High | Medium | **P1** |
+| Frame Quality Weighting for Stacking (done) | High | Medium | **P1** |
 | TGV Denoising | High | Medium | **P1** |
 | Photometric Color Calibration (PCC) | High | Medium | **P1** |
 | Polynomial Background Extraction (DBE-style) | High | Medium | **P1** |

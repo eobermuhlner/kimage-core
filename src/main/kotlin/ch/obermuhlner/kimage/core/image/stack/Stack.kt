@@ -12,6 +12,7 @@ import ch.obermuhlner.kimage.core.image.crop.crop
 import ch.obermuhlner.kimage.core.math.Histogram
 import ch.obermuhlner.kimage.core.math.StandardDeviation
 import ch.obermuhlner.kimage.core.math.average
+import ch.obermuhlner.kimage.core.math.huberWinsorizeInplace
 import ch.obermuhlner.kimage.core.math.huberWinsorizedSigmaClipInplace
 import ch.obermuhlner.kimage.core.math.median
 import ch.obermuhlner.kimage.core.math.medianInplace
@@ -52,6 +53,14 @@ enum class StackAlgorithm {
     WinsorizedSigmaClipAverage,
     SigmaClipWeightedMedian,
     Drizzle,
+    ;
+
+    /** Whether the images can be weighted individually, which requires a mean (not a median) of the values. */
+    val supportsWeights: Boolean
+        get() = when (this) {
+            Average, SigmaClipAverage, SigmaWinsorizeAverage, WinsorizedSigmaClipAverage, Drizzle -> true
+            else -> false
+        }
 }
 
 enum class StackPrecision {
@@ -75,6 +84,8 @@ enum class StackPrecision {
  *   each image is loaded in full but only the relevant strip of pixels is processed at a time,
  *   using in-memory buffers sized to stay within [maxDiskSpaceBytes].
  *   Set to 0 to always use tile-based (row-by-row).
+ * @param weights           relative weight of every image; null = all images are equal.
+ *   Only for algorithms with [StackAlgorithm.supportsWeights].
  */
 data class StackConfig(
     val algorithm: StackAlgorithm = StackAlgorithm.Median,
@@ -83,6 +94,7 @@ data class StackConfig(
     val precision: StackPrecision = StackPrecision.Float,
     val tempDir: File? = null,
     val maxDiskSpaceBytes: Long = Long.MAX_VALUE,
+    val weights: List<Double>? = null,
 )
 
 // ── Internal pixel buffer abstraction ────────────────────────────────────────
@@ -142,6 +154,10 @@ fun stack(
     val baseImage: Image = imageSuppliers[0]()
     val channels = baseImage.channels
     val numImages = imageSuppliers.size
+    config.weights?.let { weights ->
+        require(config.algorithm.supportsWeights) { "Stack algorithm ${config.algorithm} does not support weights" }
+        require(weights.size == numImages) { "Expected $numImages weights, but got ${weights.size}" }
+    }
     val numChannels = channels.size
     val numPixels = baseImage.width * baseImage.height
     val bytesPerElement = if (config.precision == StackPrecision.Float) 4L else 8L
@@ -167,6 +183,8 @@ fun stack(
     val sigmaClipHistogram = Histogram(numImages + 1)
     val stackingMethod = buildDoubleStackingMethod(config.algorithm, config.kappa, config.iterations, sigmaClipHistogram)
     val values = DoubleArray(numImages)
+    val weightedStackingMethod = config.weights?.let { buildWeightedStackingMethod(config.algorithm, config.kappa, config.iterations) }
+    val valueWeights = DoubleArray(numImages)
 
     val resultImage = MatrixImage(baseImage.width, baseImage.height, channels)
 
@@ -205,13 +223,17 @@ fun stack(
                     for (imageIndex in 0 until numImages) {
                         val value = buf.load(imageIndex, channelIndex, tileIndex)
                         if (!value.isNaN()) {
+                            config.weights?.let { valueWeights[count] = it[imageIndex] }
                             values[count++] = value
                         }
                     }
                     resultMatrix[pixelStart + tileIndex] = when (count) {
                         0 -> 0.0
-                        numImages -> stackingMethod(values)
-                        else -> stackingMethod(values.copyOf(count))
+                        else -> if (weightedStackingMethod != null) {
+                            weightedStackingMethod(values.copyOf(count), valueWeights.copyOf(count))
+                        } else {
+                            stackingMethod(if (count == numImages) values else values.copyOf(count))
+                        }
                     }
                 }
             }
@@ -233,6 +255,61 @@ fun stack(
     iterations: Int = 10,
     multiDimensionalFloatArraySupplier: (Int, Int, Int) -> MultiDimensionalFloatArray = { dim1, dim2, dim3 -> HugeMultiDimensionalFloatArray(dim1, dim2, dim3) }
 ): Image = stack(imageSuppliers, StackConfig(algorithm = algorithm, kappa = kappa, iterations = iterations))
+
+// ── Weighted algorithms ───────────────────────────────────────────────────────
+
+/** Weighted mean of the [values] within [range]; the unweighted mean if all their weights are zero. */
+private fun weightedMean(values: DoubleArray, weights: DoubleArray, range: ClosedFloatingPointRange<Double>): Double {
+    var sum = 0.0
+    var sumWeight = 0.0
+    var unweightedSum = 0.0
+    var count = 0
+    for (i in values.indices) {
+        val value = values[i]
+        if (value in range) {
+            sum += value * weights[i]
+            sumWeight += weights[i]
+            unweightedSum += value
+            count++
+        }
+    }
+    return if (sumWeight > 0.0) sum / sumWeight else unweightedSum / count
+}
+
+/**
+ * The rejection is not weighted, it works the same as without weights.
+ * The rejection methods reorder the values, therefore they work on a copy and only the range of the kept values is used.
+ */
+private fun buildWeightedStackingMethod(
+    algorithm: StackAlgorithm,
+    kappa: Double,
+    iterations: Int,
+): (DoubleArray, DoubleArray) -> Double = when (algorithm) {
+    StackAlgorithm.Average -> { values, weights ->
+        weightedMean(values, weights, Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY)
+    }
+    StackAlgorithm.SigmaClipAverage -> { values, weights ->
+        val clipped = values.copyOf()
+        val n = clipped.sigmaClipInplace(kappa, iterations)
+        clipped.sort(0, n)
+        weightedMean(values, weights, clipped[0]..clipped[n - 1])
+    }
+    StackAlgorithm.SigmaWinsorizeAverage -> { values, weights ->
+        // winsorizing keeps the order of the values
+        values.sigmaWinsorizeInplace(kappa)
+        weightedMean(values, weights, Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY)
+    }
+    StackAlgorithm.WinsorizedSigmaClipAverage -> { values, weights ->
+        val winsorized = values.copyOf().huberWinsorizeInplace()
+        val low = winsorized.min()
+        val high = winsorized.max()
+        val n = winsorized.sigmaClipInplace(kappa, iterations)
+        winsorized.sort(0, n)
+        val clampedValues = DoubleArray(values.size) { values[it].coerceIn(low, high) }
+        weightedMean(clampedValues, weights, winsorized[0]..winsorized[n - 1])
+    }
+    else -> throw IllegalArgumentException("Stack algorithm $algorithm does not support weights")
+}
 
 // ── Algorithm builder ─────────────────────────────────────────────────────────
 

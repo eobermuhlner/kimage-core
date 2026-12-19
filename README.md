@@ -1180,6 +1180,16 @@ stack:
                                 # SigmaWinsorizeMedian, SigmaWinsorizeAverage
                                 # WinsorizedSigmaClipMedian, WinsorizedSigmaClipAverage
                                 # SigmaClipWeightedMedian, SmartMax
+  weighting: None               # How much each frame contributes to the stacked image:
+                                #   None    – all frames are equal
+                                #   Noise   – inverse variance of the background noise
+                                #   Fwhm    – inverse square of the star size (favors sharp frames)
+                                #   Quality – sharpness and roundness divided by noise, squared
+                                # Requires a mean based algorithm: Average, SigmaClipAverage,
+                                # SigmaWinsorizeAverage, WinsorizedSigmaClipAverage or Drizzle.
+                                # Median based algorithms are rejected with an error.
+                                # Differences in exposure time or transparency are not compensated.
+                                # Changing it does not restack: delete astro-process/stacked.
   perFrame: false               # Skip stacking; process each aligned frame individually
                                 # Use with {frameIndex} token for timelapse/animation output
                                 # Drizzle (see below)

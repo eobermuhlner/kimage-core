@@ -16,6 +16,8 @@ import ch.obermuhlner.kimage.astro.platesolve.AstapPlateSolver
 import ch.obermuhlner.kimage.astro.platesolve.PlateSolver
 import ch.obermuhlner.kimage.astro.annotate.PixelTransform
 import ch.obermuhlner.kimage.astro.quality.FrameQuality
+import ch.obermuhlner.kimage.astro.quality.FrameWeighting
+import ch.obermuhlner.kimage.astro.quality.frameWeights
 import ch.obermuhlner.kimage.astro.quality.analyzeFrameQuality
 import ch.obermuhlner.kimage.astro.quality.selectBestFrame
 import ch.obermuhlner.kimage.astro.quality.rejectFrames
@@ -304,6 +306,7 @@ data class AutoStretchPreviewConfig(
 data class StackConfig(
     var stackedOutputDirectory: String = "astro-process/stacked",
     var algorithm: StackAlgorithm = StackAlgorithm.Median,
+    var weighting: FrameWeighting = FrameWeighting.None,
     var perFrame: Boolean = false,
     var kappa: Double = 2.0,
     var iterations: Int = 10,
@@ -1016,7 +1019,7 @@ class AstroProcess(val config: ProcessConfig) {
         return qualities
     }
 
-    private class FrameSelection(val accepted: List<File>, val rejected: Map<File, String>, val best: File?)
+    private class FrameSelection(val accepted: List<File>, val rejected: Map<File, String>, val best: File?, val qualities: Map<String, FrameQuality> = emptyMap())
 
     /** Rejects frames (if enabled) and selects the best of the accepted frames. */
     private fun selectFrames(files: List<File>, qualities: List<FrameQuality>, keep: File? = null): FrameSelection {
@@ -1040,6 +1043,10 @@ class AstroProcess(val config: ProcessConfig) {
         val infoTokens = mutableMapOf<String, String>()
         var dirty = false
         val currentDir = workingDirectory
+
+        require(config.stack.perFrame || config.stack.weighting == FrameWeighting.None || config.stack.algorithm.supportsWeights) {
+            "stack.weighting ${config.stack.weighting} requires one of the algorithms ${StackAlgorithm.entries.filter { it.supportsWeights }.joinToString()}, but stack.algorithm is ${config.stack.algorithm}"
+        }
 
         currentDir.absoluteFile.parentFile?.let {
             infoTokens[InfoTokens.parentDir.name] = it.name
@@ -1353,7 +1360,7 @@ class AstroProcess(val config: ProcessConfig) {
             preAlignFiles.firstOrNull { it.nameWithoutExtension == wanted }
                 ?: throw IllegalArgumentException("Reference file '$name' not found, available frames: ${preAlignFiles.joinToString { it.nameWithoutExtension }}")
         }
-        val needsQuality = config.align.reject.enabled || (requestedReferenceFile == null && config.align.reference == AlignReference.Best)
+        val needsQuality = config.stack.weighting != FrameWeighting.None || config.align.reject.enabled || (requestedReferenceFile == null && config.align.reference == AlignReference.Best)
         val frameSelection = if (needsQuality) {
             // calibrated frames are only debayered if calibrate.debayer is enabled
             val cfaPattern = if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) config.format.debayer.bayerPattern else null
@@ -1367,7 +1374,7 @@ class AstroProcess(val config: ProcessConfig) {
                 }
                 println("${file.name} : ${formatFrameQuality(qualities[index])}$marker")
             }
-            selection
+            FrameSelection(selection.accepted, selection.rejected, selection.best, preAlignFiles.map { it.nameWithoutExtension }.zip(qualities).toMap())
         } else {
             FrameSelection(preAlignFiles, emptyMap(), null)
         }
@@ -1570,6 +1577,14 @@ class AstroProcess(val config: ProcessConfig) {
                 .resolve(config.stack.stackedOutputDirectory)
                 .resolve("${inputFiles[0].nameWithoutExtension}_stacked_${alignedFiles.size}.${config.format.outputImageExtension}")
             val stackedImage = if (!outputStackedFile.exists() || dirty) {
+                val weights = if (config.stack.weighting == FrameWeighting.None) {
+                    null
+                } else {
+                    val qualities = alignedFiles.map { frameSelection.qualities.getValue(it.nameWithoutExtension) }
+                    frameWeights(qualities, config.stack.weighting).also { weights ->
+                        alignedFiles.zip(weights).forEach { (file, weight) -> println("Weight %s : %.3f".format(file.name, weight)) }
+                    }
+                }
                 val outputStackedMaxFile = currentDir
                     .resolve(config.stack.stackedOutputDirectory)
                     .resolve("${inputFiles[0].nameWithoutExtension}_stacked-max_${alignedFiles.size}.${config.format.outputImageExtension}")
@@ -1587,18 +1602,18 @@ class AstroProcess(val config: ProcessConfig) {
 
             val stackedImage = if (config.stack.algorithm == StackAlgorithm.Drizzle) {
                 elapsed("Drizzle stacking images") {
-                    val calibratedByName = calibratedFiles.associateBy { it.nameWithoutExtension }
+                    val preAlignByName = preAlignFiles.associateBy { it.nameWithoutExtension }
                     val frames = alignedFiles.map { alignedFile ->
-                        val calibratedFile = calibratedByName[alignedFile.nameWithoutExtension]
-                            ?: error("No calibrated file found for ${alignedFile.name}")
+                        val preAlignFile = preAlignByName[alignedFile.nameWithoutExtension]
+                            ?: error("No unaligned file found for ${alignedFile.name}")
                         val transform = loadTransformMatrix(transformFileFor(alignedFile))
                         val imageSupplier: () -> Image = {
-                            println("Loading $calibratedFile for drizzle")
-                            ImageReader.read(calibratedFile)
+                            println("Loading $preAlignFile for drizzle")
+                            ImageReader.read(preAlignFile)
                         }
                         imageSupplier to transform
                     }
-                    drizzle(frames, config.stack.drizzle, tempDir = config.stack.tempDir?.let { File(it) }, maxDiskSpaceBytes = parseDiskSpaceBytes(config.stack.maxDiskSpaceBytes)) { image -> accumulateMax(image) }
+                    drizzle(frames, config.stack.drizzle, tempDir = config.stack.tempDir?.let { File(it) }, maxDiskSpaceBytes = parseDiskSpaceBytes(config.stack.maxDiskSpaceBytes), onImageLoaded = { image -> accumulateMax(image) }, weights = weights)
                 }
             } else {val alignedFileSuppliers = alignedFiles.map {
                     {
@@ -1617,6 +1632,7 @@ class AstroProcess(val config: ProcessConfig) {
                             precision = config.stack.precision,
                             tempDir = config.stack.tempDir?.let { File(it) },
                             maxDiskSpaceBytes = parseDiskSpaceBytes(config.stack.maxDiskSpaceBytes),
+                            weights = weights,
                         )
                     )
                     }

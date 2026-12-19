@@ -38,6 +38,39 @@ data class FrameQuality(
         get() = if (measuredStarCount == 0 || !fwhm.isFinite() || fwhm <= 0.0) 0.0 else roundness / fwhm
 }
 
+/** How much every frame contributes to the stacked image, see [frameWeights]. */
+enum class FrameWeighting {
+    /** All frames are equal. */
+    None,
+    /** Inverse variance of the background noise. */
+    Noise,
+    /** Inverse square of the star size. */
+    Fwhm,
+    /** Star sharpness and roundness divided by the background noise, squared. */
+    Quality,
+}
+
+/**
+ * Returns the stacking weight of every frame, with a mean of 1.
+ *
+ * Frames that cannot be measured get the lowest weight of the other frames.
+ */
+fun frameWeights(qualities: List<FrameQuality>, weighting: FrameWeighting): List<Double> {
+    val raw = qualities.map { quality ->
+        val weight = when (weighting) {
+            FrameWeighting.None -> 1.0
+            FrameWeighting.Noise -> 1.0 / (quality.noise * quality.noise)
+            FrameWeighting.Fwhm -> if (quality.measuredStarCount == 0) 0.0 else 1.0 / (quality.fwhm * quality.fwhm)
+            FrameWeighting.Quality -> (quality.score / quality.noise).let { it * it }
+        }
+        if (weight.isFinite() && weight > 0.0) weight else null
+    }
+    val lowest = raw.filterNotNull().minOrNull() ?: return List(qualities.size) { 1.0 }
+    val weights = raw.map { it ?: lowest }
+    val mean = weights.average()
+    return weights.map { it / mean }
+}
+
 /**
  * Returns the index of the best frame to use as alignment reference.
  *

@@ -52,6 +52,7 @@ data class DrizzleConfig(
  * all images to reside in the heap simultaneously. [onImageLoaded] is called with each
  * image immediately after it is loaded, before the reference is released.
  *
+ * @param weights relative weight of every frame; null = all frames are equal.
  * @param maxDiskSpaceBytes maximum bytes to use for temp mmap files in the two-pass path.
  *   When the required storage would exceed this limit, a tile-based approach is used instead,
  *   trading I/O (images are re-loaded per tile) for disk space. Use [Long.MAX_VALUE] to always
@@ -63,13 +64,15 @@ fun drizzle(
     tempDir: File? = null,
     maxDiskSpaceBytes: Long = Long.MAX_VALUE,
     onImageLoaded: ((Image) -> Unit)? = null,
+    weights: List<Double>? = null,
 ): Image {
     require(frames.isNotEmpty()) { "frames must not be empty" }
+    require(weights == null || weights.size == frames.size) { "Expected ${frames.size} weights, but got ${weights?.size}" }
 
     return if (config.rejection == DrizzleRejection.None) {
-        drizzleSinglePass(frames, config, onImageLoaded)
+        drizzleSinglePass(frames, config, weights, onImageLoaded)
     } else {
-        drizzleTwoPass(frames, config, tempDir, maxDiskSpaceBytes, onImageLoaded)
+        drizzleTwoPass(frames, config, weights, tempDir, maxDiskSpaceBytes, onImageLoaded)
     }
 }
 
@@ -83,7 +86,7 @@ fun drizzle(
 
 // ── Single-pass (no rejection) ────────────────────────────────────────────────
 
-private fun drizzleSinglePass(frames: List<Pair<() -> Image, Matrix>>, config: DrizzleConfig, onImageLoaded: ((Image) -> Unit)?): Image {
+private fun drizzleSinglePass(frames: List<Pair<() -> Image, Matrix>>, config: DrizzleConfig, weights: List<Double>?, onImageLoaded: ((Image) -> Unit)?): Image {
     val firstImage = frames[0].first()
     onImageLoaded?.invoke(firstImage)
     val channels = firstImage.channels
@@ -99,8 +102,9 @@ private fun drizzleSinglePass(frames: List<Pair<() -> Image, Matrix>>, config: D
     // Weight is channel-independent: same spatial overlap for all channels
     val weightAccum = FloatMatrix(outH, outW)
 
-    fun accumulate(image: Image, transformationMatrix: Matrix) {
-        forEachOverlap(image, transformationMatrix, config.kernel, centerX, centerY, config.scale, halfSize, cropOffsetX, cropOffsetY, outW, outH) { oy, ox, xIn, yIn, w ->
+    fun accumulate(image: Image, transformationMatrix: Matrix, frameWeight: Double) {
+        forEachOverlap(image, transformationMatrix, config.kernel, centerX, centerY, config.scale, halfSize, cropOffsetX, cropOffsetY, outW, outH) { oy, ox, xIn, yIn, overlap ->
+            val w = overlap * frameWeight
             weightAccum[oy, ox] += w
             for (ci in channels.indices) {
                 fluxAccum[ci][oy, ox] += image.getPixel(xIn, yIn, channels[ci]) * w
@@ -108,11 +112,11 @@ private fun drizzleSinglePass(frames: List<Pair<() -> Image, Matrix>>, config: D
         }
     }
 
-    accumulate(firstImage, frames[0].second)
+    accumulate(firstImage, frames[0].second, weights?.get(0) ?: 1.0)
     for (i in 1 until frames.size) {
         val image = frames[i].first()
         onImageLoaded?.invoke(image)
-        accumulate(image, frames[i].second)
+        accumulate(image, frames[i].second, weights?.get(i) ?: 1.0)
     }
 
     val resultMatrices = channels.mapIndexed { ci, _ ->
@@ -129,6 +133,7 @@ private fun drizzleSinglePass(frames: List<Pair<() -> Image, Matrix>>, config: D
 private fun drizzleTwoPass(
     frames: List<Pair<() -> Image, Matrix>>,
     config: DrizzleConfig,
+    weights: List<Double>?,
     tempDir: File?,
     maxDiskSpaceBytes: Long,
     onImageLoaded: ((Image) -> Unit)?,
@@ -152,7 +157,7 @@ private fun drizzleTwoPass(
     return if (requiredBytes <= maxDiskSpaceBytes) {
         val tempDirLabel = tempDir?.path ?: System.getProperty("java.io.tmpdir")
         println("Drizzle: ${frames.size} frames x ${channels.size + 1} ch x ${outW}x${outH} (float) = ${formatBytes(requiredBytes)} -> single mmap (tempDir=$tempDirLabel)")
-        drizzleTwoPassFull(frames, firstImage, config, tempDir, channels, outW, outH, centerX, centerY, halfSize, cropOffsetX, cropOffsetY, onImageLoaded)
+        drizzleTwoPassFull(frames, firstImage, config, tempDir, channels, outW, outH, centerX, centerY, halfSize, cropOffsetX, cropOffsetY, weights, onImageLoaded)
     } else {
         // Tile height: how many output rows fit within the disk budget
         val tileHeight = if (maxDiskSpaceBytes <= 0L) {
@@ -164,7 +169,7 @@ private fun drizzleTwoPass(
         val tileBytes = frames.size.toLong() * (channels.size + 1) * outW.toLong() * tileHeight * 4L
         val tempDirLabel = tempDir?.path ?: System.getProperty("java.io.tmpdir")
         println("Drizzle: ${frames.size} frames x ${channels.size + 1} ch x ${outW}x${outH} (float) = ${formatBytes(requiredBytes)} -> $numTiles tiles x ${tileHeight} rows x ${formatBytes(tileBytes)}/tile (tempDir=$tempDirLabel)")
-        drizzleTwoPassTiled(frames, firstImage, config, tempDir, channels, outW, outH, centerX, centerY, halfSize, cropOffsetX, cropOffsetY, tileHeight, onImageLoaded)
+        drizzleTwoPassTiled(frames, firstImage, config, tempDir, channels, outW, outH, centerX, centerY, halfSize, cropOffsetX, cropOffsetY, tileHeight, weights, onImageLoaded)
     }
 }
 
@@ -181,6 +186,7 @@ private fun drizzleTwoPassFull(
     halfSize: Double,
     cropOffsetX: Double,
     cropOffsetY: Double,
+    weights: List<Double>?,
     onImageLoaded: ((Image) -> Unit)?,
 ): Image {
     val numPixels = outW * outH
@@ -206,7 +212,7 @@ private fun drizzleTwoPassFull(
             accumulateFrame(fi, image, frames[fi].second)
         }
 
-        return combinePerFrameBuffers(frames.size, channels, outW, outH, config, perFrameFlux, perFrameWeight)
+        return combinePerFrameBuffers(frames.size, channels, outW, outH, config, weights, perFrameFlux, perFrameWeight)
     } finally {
         perFrameFlux.close()
         perFrameWeight.close()
@@ -227,10 +233,12 @@ private fun drizzleTwoPassTiled(
     cropOffsetX: Double,
     cropOffsetY: Double,
     tileHeight: Int,
+    weights: List<Double>?,
     onImageLoaded: ((Image) -> Unit)?,
 ): Image {
     val resultMatrices = channels.map { FloatMatrix(outH, outW) }
     val values = FloatArray(frames.size)
+    val valueWeights = DoubleArray(frames.size)
     val numTiles = (outH + tileHeight - 1) / tileHeight
 
     var yStart = 0
@@ -278,19 +286,11 @@ private fun drizzleTwoPassTiled(
                 for (fi in frames.indices) {
                     val w = perFrameWeight[fi, 0, tilePixelIndex]
                     if (w > 0f) {
+                        valueWeights[count] = weights?.get(fi) ?: 1.0
                         values[count++] = perFrameFlux[fi, ci, tilePixelIndex] / w
                     }
                 }
-                if (count == 0) {
-                    resultMatrix[oy, ox] = 0.0
-                    continue
-                }
-                val kept = when (config.rejection) {
-                    DrizzleRejection.SigmaClip -> values.sigmaClipInplace(config.kappa.toFloat(), config.iterations, 0, count)
-                    DrizzleRejection.Winsorize -> { values.sigmaWinsorizeInplace(config.kappa.toFloat(), 0, count); count }
-                    DrizzleRejection.None      -> count
-                }
-                resultMatrix[oy, ox] = values.average(0, kept).toDouble()
+                resultMatrix[oy, ox] = combineValues(values, if (weights != null) valueWeights else null, count, config)
             }
         }
 
@@ -309,10 +309,12 @@ private fun combinePerFrameBuffers(
     outW: Int,
     outH: Int,
     config: DrizzleConfig,
+    weights: List<Double>?,
     perFrameFlux: MultiDimensionalFloatArray,
     perFrameWeight: MultiDimensionalFloatArray,
 ): Image {
     val values = FloatArray(numFrames)
+    val valueWeights = DoubleArray(numFrames)
     val resultMatrices = channels.map { FloatMatrix(outH, outW) }
     val numPixels = outW * outH
 
@@ -323,23 +325,45 @@ private fun combinePerFrameBuffers(
             for (fi in 0 until numFrames) {
                 val w = perFrameWeight[fi, 0, pixelIndex]
                 if (w > 0f) {
+                    valueWeights[count] = weights?.get(fi) ?: 1.0
                     values[count++] = perFrameFlux[fi, ci, pixelIndex] / w
                 }
             }
-            if (count == 0) {
-                resultMatrix[pixelIndex] = 0.0
-                continue
-            }
-            val kept = when (config.rejection) {
-                DrizzleRejection.SigmaClip -> values.sigmaClipInplace(config.kappa.toFloat(), config.iterations, 0, count)
-                DrizzleRejection.Winsorize -> { values.sigmaWinsorizeInplace(config.kappa.toFloat(), 0, count); count }
-                DrizzleRejection.None      -> count
-            }
-            resultMatrix[pixelIndex] = values.average(0, kept).toDouble()
+            resultMatrix[pixelIndex] = combineValues(values, if (weights != null) valueWeights else null, count, config)
         }
     }
 
     return MatrixImage(outW, outH, channels, resultMatrices)
+}
+
+/** Combines the first [count] per-frame values of an output pixel; reorders [values]. */
+private fun combineValues(values: FloatArray, weights: DoubleArray?, count: Int, config: DrizzleConfig): Double {
+    if (count == 0) return 0.0
+
+    // sigma clipping reorders the values, keep the original order to match the weights
+    val original = if (weights != null) values.copyOf(count) else null
+    val kept = when (config.rejection) {
+        DrizzleRejection.SigmaClip -> values.sigmaClipInplace(config.kappa.toFloat(), config.iterations, 0, count)
+        DrizzleRejection.Winsorize -> { values.sigmaWinsorizeInplace(config.kappa.toFloat(), 0, count); count }
+        DrizzleRejection.None      -> count
+    }
+    if (weights == null || original == null) return values.average(0, kept).toDouble()
+
+    // winsorizing keeps the order, sigma clipping keeps all values within a range
+    val winsorized = config.rejection == DrizzleRejection.Winsorize
+    val weighted = if (winsorized) values else original
+    if (!winsorized) values.sort(0, kept)
+    val low = if (winsorized) Float.NEGATIVE_INFINITY else values[0]
+    val high = if (winsorized) Float.POSITIVE_INFINITY else values[kept - 1]
+    var sum = 0.0
+    var sumWeight = 0.0
+    for (i in 0 until count) {
+        if (weighted[i] in low..high) {
+            sum += weighted[i] * weights[i]
+            sumWeight += weights[i]
+        }
+    }
+    return if (sumWeight > 0.0) sum / sumWeight else values.average(0, kept).toDouble()
 }
 
 // ── Forward-mapping loop: calls onHit for each (output pixel, input pixel) overlap ──
