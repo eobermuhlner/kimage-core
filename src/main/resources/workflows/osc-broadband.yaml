@@ -114,6 +114,308 @@ enhance:
         - 0.01                  # Coarse noise threshold
         - 0.001                 # Fine noise threshold
 
+  # Branches for different palettes
+  branches:
+    - name: "RGB"
+      steps:
+        - remapChannels:
+            red:
+              red: 1.0
+            green:
+              green: 1.0
+            blue:
+              blue: 1.0
+
+    - name: "Luminance Driven"
+      steps:
+        - remapChannels:
+            signals:
+              lum:
+                expression: "(red + green + blue) / 3"
+              # lum + (channel - lum) * sqrt(lum):
+              #   dark pixels (lum→0): channels collapse to lum — fully desaturated toward grey
+              #   bright pixels (lum→1): sqrt(lum)→1 — full colour preserved
+              #   neutral pixels: channel - lum = 0 — no colour shift regardless of brightness
+              rOut:
+                expression: "lum + (red   - lum) * sqrt(lum)"
+              gOut:
+                expression: "lum + (green - lum) * sqrt(lum)"
+              bOut:
+                expression: "lum + (blue  - lum) * sqrt(lum)"
+            red:
+              rOut: 1.0
+            green:
+              gOut: 1.0
+            blue:
+              bOut: 1.0
+
+    - name: "OpponentColor"
+      steps:
+        - remapChannels:
+            signals:
+              lum:
+                expression: "(red + green + blue) / 3"
+              # cr/cb are chroma deviation signals centred at zero:
+              #   neutral pixels: cr=0, cb=0 → all outputs equal lum → dark sky stays dark
+              #   Hα nebula (red excess): cr>0 → red pushed warm, blue pushed cool
+              #   blue star (blue excess): cb>0 → blue pushed bright, red pushed dark
+              cr:
+                expression: "red  - (green + blue) / 2"
+              cb:
+                expression: "blue - (red + green) / 2"
+              rOut:
+                expression: "lum + cr * 1.0"
+              bOut:
+                expression: "lum + cb * 1.0"
+
+            red:
+              rOut: 1.0
+
+            green:
+              lum: 1.0
+
+            blue:
+              bOut: 1.0
+
+
+    - name: "SyntheticHa"
+      steps:
+        - remapChannels:
+            signals:
+              haApprox:
+                expression: "red - (green + blue) / 2"
+              rOut:
+                expression: "red + 0.5 * haApprox"
+              gOut:
+                from:
+                  green: 1.0
+              bOut:
+                from:
+                  blue: 1.0
+
+            red:
+              rOut: 1.0
+
+            green:
+              gOut: 1.0
+
+            blue:
+              bOut: 1.0
+
+
+    - name: "ChrominanceBoost"
+      steps:
+        - remapChannels:
+            signals:
+              chroma:
+                expression: "sqrt(pow(red-green,2) + pow(green-blue,2) + pow(blue-red,2))"
+
+              rOut:
+                expression: "red * (1 + 0.7 * chroma)"
+
+              gOut:
+                # was: green passthrough — asymmetric: red and blue were boosted but not green,
+                # biasing the image toward magenta/purple; boost all three channels equally
+                expression: "green * (1 + 0.7 * chroma)"
+
+              bOut:
+                expression: "blue * (1 + 0.7 * chroma)"
+
+            red:
+              rOut: 1.0
+
+            green:
+              gOut: 1.0
+
+            blue:
+              bOut: 1.0
+
+
+    - name: "PopulationSplit"
+      steps:
+        - remapChannels:
+            signals:
+              # warmth = red - blue: positive for warm stars/nebulae, negative for cool blue stars
+              #   neutral pixels: warmth=0 → no change, no colour cast
+              #   warm/Hα regions: red boosted, blue suppressed → more orange
+              #   cool OB stars: red suppressed, blue boosted → more cyan-blue
+              warmth:
+                expression: "red - blue"
+              rOut:
+                expression: "red  + 0.5 * warmth"
+              bOut:
+                expression: "blue - 0.5 * warmth"
+
+            red:
+              rOut: 1.0
+
+            green:
+              green: 1.0
+
+            blue:
+              bOut: 1.0
+
+
+    - name: "BroadbandSHO"
+      steps:
+        - remapChannels:
+            signals:
+              # ha = Hα proxy: naturally zero for neutral sky, positive only where red emission dominates.
+              # Using this as the SHO emission signal avoids the need for any offset — the dark
+              # background is dark by construction, not by clipping a shifted value.
+              # S (SII proxy) → red:   ha × 4 (amplified; S>H ratio gives classic SHO gold/orange)
+              # H (Hα proxy)  → green: ha × 3 (SHO convention: Hα maps to green)
+              # O (OIII proxy) → blue: pow(blue,1.5) darkens the background blue without removing it
+              ha:
+                expression: "red - (green + blue) / 2"
+              rOut:
+                expression: "ha * 4"
+              gOut:
+                expression: "ha * 3"
+              bOut:
+                expression: "pow(blue, 1.5)"
+
+            red:
+              rOut: 1.0
+
+            green:
+              gOut: 1.0
+
+            blue:
+              bOut: 1.0
+
+
+    - name: "CinematicNebula"
+      steps:
+        - remapChannels:
+            signals:
+              # Teal-orange cinematic grade — luminance ramp on red + shadow blue addition:
+              #   red ramp (0.8→1.2): suppresses red in dark areas, boosts in bright areas
+              #   shadow blue: large additive term adds teal even over warm-toned input
+              #   green suppressed throughout to sharpen the teal/orange complementary split
+              # Dark sky  (R=G=B=0.15, lum=0.15): R'=0.13, G'=0.11, B'=0.36 → strongly teal ✓
+              # Warm sky  (R=0.30, B=0.15,  lum=0.22): R'=0.27, B'=0.34 → teal despite warm input ✓
+              # Hα nebula (R=0.5, B=0.25,   lum=0.37): R'=0.47, B'=0.41 → orange ✓
+              # Bright neb (R=0.6, B=0.25,  lum=0.42): R'=0.58, B'=0.40 → clearly orange ✓
+              lum:
+                expression: "(red + green + blue) / 3"
+              rOut:
+                expression: "red * (0.8 + 0.4 * lum)"
+              gOut:
+                expression: "pow(green, 1.1) * 0.9"
+              bOut:
+                expression: "blue + 0.25 * (1 - lum)"
+
+            red:
+              rOut: 1.0
+
+            green:
+              gOut: 1.0
+
+            blue:
+              bOut: 1.0
+
+
+    - name: "DustEnhancement"
+      steps:
+        - remapChannels:
+            signals:
+              dust:
+                expression: "(red + green) - blue"
+
+              rOut:
+                expression: "red + 0.4 * dust"
+
+              gOut:
+                expression: "green + 0.2 * dust"
+
+              bOut:
+                from:
+                  blue: 1.0
+
+            red:
+              rOut: 1.0
+
+            green:
+              gOut: 1.0
+
+            blue:
+              bOut: 1.0
+
+
+    - name: "SynLRGB_Full"
+      steps:
+        - remapChannels:
+            signals:
+              # Rec.709 luminance of the current colour channels
+              ylum:
+                expression: "0.2126 * red + 0.7152 * green + 0.0722 * blue"
+
+              # Synthetic luminance L: equal-weight average.
+              # Rec.709 weights green 0.7152 for human display perception; using equal weights
+              # instead gives each colour channel the same contribution to apparent brightness —
+              # useful when the perceptual weighting would distort colourful nebulae or stars.
+              lavg:
+                expression: "(red + green + blue) / 3"
+
+              # Method 1: full luminance replacement (equivalent to Method 2 with k=1)
+              # Correct ratio is L/Y — this replaces Rec.709 luma with equal-weight luma
+              # while preserving R:G:B ratios (hue and saturation unchanged)
+              # Note: Y/L would invert the effect; +0.001 guards against division by zero
+              rOut:
+                expression: "red * lavg / (ylum + 0.001)"
+
+              gOut:
+                expression: "green * lavg / (ylum + 0.001)"
+
+              bOut:
+                expression: "blue * lavg / (ylum + 0.001)"
+
+            red:
+              rOut: 1.0
+
+            green:
+              gOut: 1.0
+
+            blue:
+              bOut: 1.0
+
+
+    - name: "SynLRGB_Blend"
+      steps:
+        - remapChannels:
+            signals:
+              ylum:
+                expression: "0.2126 * red + 0.7152 * green + 0.0722 * blue"
+
+              lavg:
+                expression: "(red + green + blue) / 3"
+
+              # Method 2: Ynew = (1-k)*Y + k*L with k=0.5
+              # k=0 → identity (original RGB); k=1 → SynLRGB_Full (full replacement)
+              # Adjust the coefficients (0.5 / 0.5) to change the blend strength
+              ynew:
+                expression: "0.5 * ylum + 0.5 * lavg"
+
+              rOut:
+                expression: "red * ynew / (ylum + 0.001)"
+
+              gOut:
+                expression: "green * ynew / (ylum + 0.001)"
+
+              bOut:
+                expression: "blue * ynew / (ylum + 0.001)"
+
+            red:
+              rOut: 1.0
+
+            green:
+              gOut: 1.0
+
+            blue:
+              bOut: 1.0
+
+
 # Annotation Configuration - Add titles, markers, and graphics to final images
 annotate:
   enabled: false                # Set to true to create annotated versions
