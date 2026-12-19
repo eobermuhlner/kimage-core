@@ -18,6 +18,8 @@ import ch.obermuhlner.kimage.astro.annotate.PixelTransform
 import ch.obermuhlner.kimage.astro.quality.FrameQuality
 import ch.obermuhlner.kimage.astro.quality.analyzeFrameQuality
 import ch.obermuhlner.kimage.astro.quality.selectBestFrame
+import ch.obermuhlner.kimage.astro.quality.rejectFrames
+import ch.obermuhlner.kimage.astro.quality.RejectionCriteria
 import ch.obermuhlner.kimage.astro.annotate.transformPixels
 import ch.obermuhlner.kimage.core.image.*
 import ch.obermuhlner.kimage.core.image.awt.graphics
@@ -269,9 +271,22 @@ enum class AlignReference {
     Best,
 }
 
+/**
+ * Rejects frames with much worse star quality than the median of all frames, see [rejectFrames].
+ */
+data class FrameRejectConfig(
+    var enabled: Boolean = true,
+    var maxFwhmRatio: Double = 1.3,
+    var minRoundnessRatio: Double = 0.8,
+    var minStarCountRatio: Double = 0.5,
+) {
+    fun criteria() = RejectionCriteria(maxFwhmRatio, minRoundnessRatio, minStarCountRatio)
+}
+
 data class AlignConfig(
     var reference: AlignReference = AlignReference.First,
     var referenceFile: String? = null,
+    var reject: FrameRejectConfig = FrameRejectConfig(),
     var starThreshold: Double = 0.2,
     var maxStars: Int = 100,
     var positionTolerance: Double = 2.0,
@@ -906,7 +921,7 @@ class AstroProcess(val config: ProcessConfig) {
         }
     }
 
-    data class ImageAnalysis(val frames: List<Pair<File, FrameQuality>>, val best: File?)
+    data class ImageAnalysis(val frames: List<Pair<File, FrameQuality>>, val best: File?, val rejected: Map<File, String>)
 
     /** Analyzes the star quality of all input frames (the `stars` command). */
     fun imageAnalysis(): ImageAnalysis {
@@ -915,13 +930,19 @@ class AstroProcess(val config: ProcessConfig) {
             .sorted()
         val cfaPattern = if (config.format.debayer.enabled) config.format.debayer.bayerPattern else null
         val qualities = analyzeFrames(files, cfaPattern)
-        val best = if (files.isEmpty()) null else files[selectBestFrame(qualities)]
+        val selection = selectFrames(files, qualities)
 
         for ((file, quality) in files.zip(qualities)) {
-            println("${file.name} : ${formatFrameQuality(quality)}${if (file == best) "  <- best" else ""}")
+            val marker = when (file) {
+                in selection.rejected -> "  <- rejected: ${selection.rejected[file]}"
+                selection.best -> "  <- best"
+                else -> ""
+            }
+            println("${file.name} : ${formatFrameQuality(quality)}$marker")
         }
-        best?.let { println("Best reference frame: ${it.name}") }
-        return ImageAnalysis(files.zip(qualities), best)
+        if (selection.rejected.isNotEmpty()) println("Rejected frames: ${selection.rejected.size} of ${files.size}")
+        selection.best?.let { println("Best reference frame: ${it.name}") }
+        return ImageAnalysis(files.zip(qualities), selection.best, selection.rejected)
     }
 
     private fun formatFrameQuality(quality: FrameQuality): String =
@@ -932,6 +953,7 @@ class AstroProcess(val config: ProcessConfig) {
 
     /** Analyzes the frames with a few threads (each frame needs a lot of memory). */
     private fun analyzeFrames(files: List<File>, cfaPattern: BayerPattern?): List<FrameQuality> {
+        if (files.isEmpty()) return emptyList()
         val threads = min(4, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
         val executor = java.util.concurrent.Executors.newFixedThreadPool(threads)
         try {
@@ -944,37 +966,75 @@ class AstroProcess(val config: ProcessConfig) {
         }
     }
 
-    private fun referenceSelectionMode(): String =
-        if (config.align.referenceFile != null) "File" else config.align.reference.name
+    private val frameQualityColumns = listOf("name", "size", "lastModified", "cfa", "starCount", "measuredStarCount", "fwhm", "roundness", "background", "noise", "snr")
 
-    private fun selectReferenceFile(preAlignFiles: List<File>, dirty: Boolean, referenceMarkerFile: File): File {
-        config.align.referenceFile?.let { name ->
-            val wanted = File(name).nameWithoutExtension
-            return preAlignFiles.firstOrNull { it.nameWithoutExtension == wanted }
-                ?: throw IllegalArgumentException("Reference file '$name' not found, available frames: ${preAlignFiles.joinToString { it.nameWithoutExtension }}")
-        }
-        return when (config.align.reference) {
-            AlignReference.First -> preAlignFiles.first()
-            AlignReference.Best -> {
-                if (!dirty && referenceMarkerFile.exists()) {
-                    val lines = referenceMarkerFile.readLines()
-                    val cached = preAlignFiles.firstOrNull { lines.getOrNull(0) == AlignReference.Best.name && it.nameWithoutExtension == lines.getOrNull(1) }
-                    if (cached != null) {
-                        println("Using previously selected best reference $cached")
-                        return cached
-                    }
+    /**
+     * Analyzes the frames, reusing the results in [cacheFile] for frames that did not change (same size and modification time).
+     */
+    private fun analyzeFramesCached(files: List<File>, cfaPattern: BayerPattern?, cacheFile: File): List<FrameQuality> {
+        val cfa = cfaPattern?.name ?: "none"
+        val cached = mutableMapOf<String, List<String>>()
+        if (cacheFile.exists()) {
+            val lines = cacheFile.readLines().filter { it.isNotBlank() }
+            if (lines.firstOrNull()?.split("\t") == frameQualityColumns) {
+                for (line in lines.drop(1)) {
+                    val columns = line.split("\t")
+                    if (columns.size == frameQualityColumns.size) cached[columns[0]] = columns
                 }
-                // calibrated frames are only debayered if calibrate.debayer is enabled
-                val cfaPattern = if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) config.format.debayer.bayerPattern else null
-                val qualities = elapsed("Analyzing star quality of ${preAlignFiles.size} frames") { analyzeFrames(preAlignFiles, cfaPattern) }
-                val bestIndex = selectBestFrame(qualities)
-                for ((index, file) in preAlignFiles.withIndex()) {
-                    println("${file.name} : ${formatFrameQuality(qualities[index])}${if (index == bestIndex) "  <- best" else ""}")
-                }
-                preAlignFiles[bestIndex]
             }
         }
+
+        fun fromCache(file: File): FrameQuality? {
+            val columns = cached[file.nameWithoutExtension] ?: return null
+            if (columns[1] != file.length().toString() || columns[2] != file.lastModified().toString() || columns[3] != cfa) return null
+            return FrameQuality(
+                starCount = columns[4].toInt(),
+                measuredStarCount = columns[5].toInt(),
+                fwhm = columns[6].toDouble(),
+                roundness = columns[7].toDouble(),
+                background = columns[8].toDouble(),
+                noise = columns[9].toDouble(),
+                snr = columns[10].toDouble(),
+            )
+        }
+
+        val fromCache = files.associateWith { fromCache(it) }
+        val missing = files.filter { fromCache[it] == null }
+        if (missing.isNotEmpty()) println("Analyzing star quality of ${missing.size} frames (${files.size - missing.size} cached)")
+        val analyzed = missing.zip(elapsed("Analyzing star quality of ${missing.size} frames") { analyzeFrames(missing, cfaPattern) }).toMap()
+        val qualities = files.map { fromCache[it] ?: analyzed.getValue(it) }
+
+        for ((file, quality) in files.zip(qualities)) {
+            cached[file.nameWithoutExtension] = listOf(
+                file.nameWithoutExtension, file.length().toString(), file.lastModified().toString(), cfa,
+                quality.starCount.toString(), quality.measuredStarCount.toString(), quality.fwhm.toString(), quality.roundness.toString(),
+                quality.background.toString(), quality.noise.toString(), quality.snr.toString(),
+            )
+        }
+        cacheFile.parentFile?.mkdirs()
+        cacheFile.writeText((listOf(frameQualityColumns) + cached.values.sortedBy { it[0] }).joinToString("") { it.joinToString("\t") + "\n" })
+        return qualities
     }
+
+    private class FrameSelection(val accepted: List<File>, val rejected: Map<File, String>, val best: File?)
+
+    /** Rejects frames (if enabled) and selects the best of the accepted frames. */
+    private fun selectFrames(files: List<File>, qualities: List<FrameQuality>, keep: File? = null): FrameSelection {
+        if (files.isEmpty()) return FrameSelection(emptyList(), emptyMap(), null)
+        var reasons = if (config.align.reject.enabled) rejectFrames(qualities, config.align.reject.criteria()) else List(files.size) { null }
+        reasons = reasons.mapIndexed { index, reason -> if (files[index] == keep) null else reason }
+        if (reasons.all { it != null }) {
+            println("WARNING: All frames would be rejected, using all frames")
+            reasons = List(files.size) { null }
+        }
+        val acceptedIndices = files.indices.filter { reasons[it] == null }
+        val rejected = files.indices.filter { reasons[it] != null }.associate { files[it] to reasons[it]!! }
+        val best = files[acceptedIndices[selectBestFrame(acceptedIndices.map { qualities[it] })]]
+        return FrameSelection(acceptedIndices.map { files[it] }, rejected, best)
+    }
+
+    private fun referenceSelectionMode(): String =
+        if (config.align.referenceFile != null) "File" else config.align.reference.name
 
     fun processAstro() {
         val infoTokens = mutableMapOf<String, String>()
@@ -1285,9 +1345,54 @@ class AstroProcess(val config: ProcessConfig) {
         println()
         println("### Aligning ${preAlignFiles.size} images ...")
 
-        val referenceMarkerFile = currentDir.resolve(config.align.alignedOutputDirectory).resolve("reference.txt")
+        val alignedOutputDir = currentDir.resolve(config.align.alignedOutputDirectory)
+        alignedOutputDir.mkdirs()
+
+        val requestedReferenceFile = config.align.referenceFile?.let { name ->
+            val wanted = File(name).nameWithoutExtension
+            preAlignFiles.firstOrNull { it.nameWithoutExtension == wanted }
+                ?: throw IllegalArgumentException("Reference file '$name' not found, available frames: ${preAlignFiles.joinToString { it.nameWithoutExtension }}")
+        }
+        val needsQuality = config.align.reject.enabled || (requestedReferenceFile == null && config.align.reference == AlignReference.Best)
+        val frameSelection = if (needsQuality) {
+            // calibrated frames are only debayered if calibrate.debayer is enabled
+            val cfaPattern = if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) config.format.debayer.bayerPattern else null
+            val qualities = analyzeFramesCached(preAlignFiles, cfaPattern, alignedOutputDir.resolve("frame-quality.tsv"))
+            val selection = selectFrames(preAlignFiles, qualities, keep = requestedReferenceFile)
+            for ((index, file) in preAlignFiles.withIndex()) {
+                val marker = when (file) {
+                    in selection.rejected -> "  <- rejected: ${selection.rejected[file]}"
+                    selection.best -> "  <- best"
+                    else -> ""
+                }
+                println("${file.name} : ${formatFrameQuality(qualities[index])}$marker")
+            }
+            selection
+        } else {
+            FrameSelection(preAlignFiles, emptyMap(), null)
+        }
+        if (frameSelection.rejected.isNotEmpty()) {
+            println("Rejected ${frameSelection.rejected.size} of ${preAlignFiles.size} frames")
+        }
+        val acceptedFiles = frameSelection.accepted
+        // remove aligned results of rejected frames, the aligned directory contains exactly the frames that are stacked
+        for (rejectedFile in frameSelection.rejected.keys) {
+            val alignedFile = alignedOutputDir.resolve("${rejectedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
+            listOf(alignedFile, transformFileFor(alignedFile), alignedFile.resolveSibling("${alignedFile.nameWithoutExtension}_preview.jpg"))
+                .filter { it.exists() }
+                .forEach { it.delete() }
+        }
+
+        val acceptedMarkerFile = alignedOutputDir.resolve("frames.txt")
+        val previousAccepted = if (acceptedMarkerFile.exists()) acceptedMarkerFile.readLines().filter { it.isNotBlank() } else preAlignFiles.map { it.nameWithoutExtension }
+        val acceptedChanged = previousAccepted != acceptedFiles.map { it.nameWithoutExtension }
+
+        val referenceMarkerFile = alignedOutputDir.resolve("reference.txt")
         val previousReference = if (referenceMarkerFile.exists()) referenceMarkerFile.readLines().getOrNull(1) else preAlignFiles.first().nameWithoutExtension
-        val referenceCalibratedFile = selectReferenceFile(preAlignFiles, dirty, referenceMarkerFile)
+        val referenceCalibratedFile = requestedReferenceFile ?: when (config.align.reference) {
+            AlignReference.First -> acceptedFiles.first()
+            AlignReference.Best -> frameSelection.best!!
+        }
         val referenceChanged = previousReference != referenceCalibratedFile.nameWithoutExtension
         if (referenceChanged) {
             println("Reference changed from $previousReference to ${referenceCalibratedFile.nameWithoutExtension}, aligning all frames")
@@ -1361,7 +1466,7 @@ class AstroProcess(val config: ProcessConfig) {
         }
 
         var dirtyAligned = false
-        val alignedFiles = preAlignFiles
+        val alignedFiles = acceptedFiles
             .mapNotNull { calibratedFile ->
                 val outputFile = currentDir.resolve(config.align.alignedOutputDirectory)
                     .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
@@ -1427,9 +1532,9 @@ class AstroProcess(val config: ProcessConfig) {
                     null
                 }
             }
-        referenceMarkerFile.parentFile.mkdirs()
         referenceMarkerFile.writeText("${referenceSelectionMode()}\n${referenceCalibratedFile.nameWithoutExtension}\n")
-        dirty = dirty || dirtyCalibrated || dirtyAligned || referenceChanged
+        acceptedMarkerFile.writeText(acceptedFiles.joinToString("") { "${it.nameWithoutExtension}\n" })
+        dirty = dirty || dirtyCalibrated || dirtyAligned || referenceChanged || acceptedChanged
 
         val sourceRegistry = mutableMapOf<String, Image>()
 

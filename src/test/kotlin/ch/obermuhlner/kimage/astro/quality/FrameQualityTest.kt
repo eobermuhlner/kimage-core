@@ -215,4 +215,62 @@ class FrameQualityTest {
         assertEquals(1, selectBestFrame(listOf(noStars, quality(3.0))))
         assertEquals(0, selectBestFrame(listOf(noStars, noStars)))
     }
+
+    private val criteria = RejectionCriteria(maxFwhmRatio = 1.3, minRoundnessRatio = 0.8, minStarCountRatio = 0.5)
+
+    @Test
+    fun `frames close to the median are accepted`() {
+        val reasons = rejectFrames(listOf(quality(3.0), quality(3.3), quality(3.6), quality(3.2), quality(3.4)), criteria)
+        assertEquals(listOf<String?>(null, null, null, null, null), reasons)
+    }
+
+    @Test
+    fun `soft frames are rejected`() {
+        // median FWHM 3.0, limit 3.9
+        val reasons = rejectFrames(listOf(quality(3.0), quality(2.9), quality(4.0), quality(3.1), quality(3.0)), criteria)
+        assertEquals(listOf(false, false, true, false, false), reasons.map { it != null })
+        assertTrue(reasons[2]!!.contains("FWHM"), reasons[2])
+    }
+
+    @Test
+    fun `trailed frames are rejected`() {
+        // median roundness 0.9, limit 0.72
+        val reasons = rejectFrames(listOf(quality(3.0, roundness = 0.9), quality(3.0, roundness = 0.7), quality(3.0, roundness = 0.92), quality(3.0, roundness = 0.88)), criteria)
+        assertEquals(listOf(false, true, false, false), reasons.map { it != null })
+        assertTrue(reasons[1]!!.contains("roundness"), reasons[1])
+    }
+
+    @Test
+    fun `frames with few stars are rejected`() {
+        // median star count 200, limit 100
+        val reasons = rejectFrames(listOf(quality(3.0, starCount = 200), quality(3.0, starCount = 210), quality(3.0, starCount = 90), quality(3.0, starCount = 190)), criteria)
+        assertEquals(listOf(false, false, true, false), reasons.map { it != null })
+        assertTrue(reasons[2]!!.contains("stars"), reasons[2])
+    }
+
+    private val noStars = FrameQuality(starCount = 0, measuredStarCount = 0, fwhm = Double.NaN, roundness = Double.NaN, background = 0.1, noise = 0.01, snr = Double.NaN)
+
+    @Test
+    fun `frames without measurable stars are rejected`() {
+        val reasons = rejectFrames(listOf(quality(3.0), noStars, quality(3.1), quality(3.2)), criteria)
+        assertEquals(listOf(false, true, false, false), reasons.map { it != null })
+    }
+
+    @Test
+    fun `nothing is rejected with fewer than 3 frames`() {
+        assertEquals(listOf<String?>(null, null), rejectFrames(listOf(quality(2.0), quality(5.0)), criteria))
+    }
+
+    @Test
+    fun `nothing is rejected if no frame has measurable stars`() {
+        assertEquals(listOf<String?>(null, null, null), rejectFrames(listOf(noStars, noStars, noStars), criteria))
+    }
+
+    @Test
+    fun `nothing is rejected if the frames have too few measured stars to judge`() {
+        // a single measured star per frame gives meaningless FWHM and roundness medians
+        fun fewStars(fwhm: Double, roundness: Double, starCount: Int) = FrameQuality(starCount = starCount, measuredStarCount = 1, fwhm = fwhm, roundness = roundness, background = 0.1, noise = 0.01, snr = 10.0)
+        val reasons = rejectFrames(listOf(fewStars(2.0, 0.9, 20), fewStars(4.0, 0.5, 6), fewStars(2.2, 0.7, 15), noStars, fewStars(2.1, 0.8, 18)), criteria)
+        assertEquals(listOf<String?>(null, null, null, null, null), reasons)
+    }
 }

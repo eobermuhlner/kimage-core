@@ -55,6 +55,54 @@ fun selectBestFrame(qualities: List<FrameQuality>, minRelativeStarCount: Double 
 }
 
 /**
+ * Limits for [rejectFrames], all relative to the median of the frames.
+ *
+ * @property maxFwhmRatio frames with a FWHM above this factor times the median FWHM are rejected (soft focus, bad seeing)
+ * @property minRoundnessRatio frames with a roundness below this factor times the median roundness are rejected (trailed stars)
+ * @property minStarCountRatio frames with fewer stars than this factor times the median star count are rejected (clouds, haze)
+ */
+data class RejectionCriteria(
+    val maxFwhmRatio: Double = 1.3,
+    val minRoundnessRatio: Double = 0.8,
+    val minStarCountRatio: Double = 0.5,
+    val minMeasuredStars: Int = 10,
+)
+
+/**
+ * Returns for every frame the reason why it is rejected, or `null` if it is accepted.
+ *
+ * The limits are relative to the median of the frames with measured stars, so a whole session with slightly soft
+ * or elongated stars is not rejected.
+ * Nothing is rejected with fewer than 3 frames or if the median frame has fewer than
+ * [RejectionCriteria.minMeasuredStars] measured stars, because the statistics would not be meaningful.
+ */
+fun rejectFrames(qualities: List<FrameQuality>, criteria: RejectionCriteria = RejectionCriteria()): List<String?> {
+    val accepted = List<String?>(qualities.size) { null }
+    if (qualities.size < 3) return accepted
+    if (qualities.map { it.measuredStarCount.toDouble() }.medianOrNaN() < criteria.minMeasuredStars) return accepted
+    val measured = qualities.filter { it.measuredStarCount > 0 && it.fwhm.isFinite() && it.roundness.isFinite() }
+    if (measured.isEmpty()) return accepted
+
+    val medianFwhm = measured.map { it.fwhm }.medianOrNaN()
+    val medianRoundness = measured.map { it.roundness }.medianOrNaN()
+    val medianStarCount = qualities.map { it.starCount.toDouble() }.medianOrNaN()
+
+    return qualities.map { quality ->
+        when {
+            quality.measuredStarCount == 0 || !quality.fwhm.isFinite() || !quality.roundness.isFinite() ->
+                "no measurable stars"
+            quality.starCount < criteria.minStarCountRatio * medianStarCount ->
+                String.format("%d stars < %.0f%% of median %.0f stars", quality.starCount, criteria.minStarCountRatio * 100, medianStarCount)
+            quality.fwhm > criteria.maxFwhmRatio * medianFwhm ->
+                String.format("FWHM %.2f > %.2f x median FWHM %.2f", quality.fwhm, criteria.maxFwhmRatio, medianFwhm)
+            quality.roundness < criteria.minRoundnessRatio * medianRoundness ->
+                String.format("roundness %.2f < %.2f x median roundness %.2f", quality.roundness, criteria.minRoundnessRatio, medianRoundness)
+            else -> null
+        }
+    }
+}
+
+/**
  * Analyzes the star quality of a frame.
  *
  * For a color filter array frame ([cfaPattern] not `null`) the two green pixels of every 2x2 cell are averaged

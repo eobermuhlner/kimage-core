@@ -399,4 +399,19 @@ class AstroProcessConfigTest {
         assertEquals(AlignReference.First, AlignConfig().reference)
         assertNull(AlignConfig().referenceFile)
     }
+
+    @Test
+    fun `FrameRejectConfig deserializes from YAML`() {
+        val config = Yaml().loadAs(
+            """
+            reject:
+              enabled: false
+              maxFwhmRatio: 1.5
+              minRoundnessRatio: 0.7
+              minStarCountRatio: 0.3
+            """.trimIndent(),
+            AlignConfig::class.java
+        )
+        assertEquals(FrameRejectConfig(enabled = false, maxFwhmRatio = 1.5, minRoundnessRatio = 0.7, minStarCountRatio = 0.3), config.reject)
+    }
 }

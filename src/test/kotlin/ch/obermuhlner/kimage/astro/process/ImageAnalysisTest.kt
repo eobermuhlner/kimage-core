@@ -46,4 +46,32 @@ class ImageAnalysisTest : AbstractAstroProcessIntegrationTest() {
         assertEquals(3, analysis.frames.size)
         assertEquals("light3", analysis.best!!.nameWithoutExtension)
     }
+
+    @Test
+    fun `reports frames that would be rejected`() {
+        initRealisticTestRun()
+        createRandomAstroImages(testDir, "light", 5, starWidthForFrame = { index -> if (index == 4) 2.5 else 0.5 })
+        val process = AstroProcess(ProcessConfig(format = FormatConfig(inputImageExtension = "png", debayer = DebayerConfig(enabled = false))))
+        process.workingDirectory = testDir
+
+        val analysis = process.imageAnalysis()
+
+        assertEquals(listOf("light4"), analysis.rejected.keys.map { it.nameWithoutExtension })
+        assertTrue(analysis.best!!.nameWithoutExtension != "light4")
+    }
+
+    @Test
+    fun `reports no rejected frames when rejection is disabled`() {
+        initRealisticTestRun()
+        createRandomAstroImages(testDir, "light", 5, starWidthForFrame = { index -> if (index == 4) 2.5 else 0.5 })
+        val process = AstroProcess(ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            align = AlignConfig(reject = FrameRejectConfig(enabled = false)),
+        ))
+        process.workingDirectory = testDir
+
+        val analysis = process.imageAnalysis()
+
+        assertTrue(analysis.rejected.isEmpty())
+    }
 }
