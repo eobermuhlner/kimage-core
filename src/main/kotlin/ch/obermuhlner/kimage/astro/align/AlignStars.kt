@@ -313,13 +313,123 @@ fun calculateTransformationMatrix(
         }
     }.filterNotNull()
 
-    val bestResult = results.maxByOrNull { it.score } ?: return null
+    // Quad matching can miss the correct solution for small or noisy frames.
+    // Pure translation hypotheses (the most common case between frames) compete using the same score.
+    val translationResult = bestTranslationCandidate(referenceStars, otherStars, imageWidth, imageHeight, positionTolerance)?.let { (transformation, score) ->
+        val inliers = countInliers(applyTransformationToStars(otherStars, transformation, imageWidth, imageHeight), referenceStars, positionTolerance)
+        Result(transformation, inliers, score, 0.0)
+    }
+
+    val bestResult = (results + listOfNotNull(translationResult)).maxByOrNull { it.score } ?: return null
 
     if (bestResult.inliers < minInliersThreshold) {
         return null
     }
 
-    return bestResult.transformation
+    return refineTransformation(bestResult.transformation, referenceStars, otherStars, imageWidth, imageHeight, positionTolerance, minScale, maxScale)
+}
+
+private const val TRANSLATION_CANDIDATE_STARS = 30
+
+/**
+ * Evaluates the translations between all pairs of the brightest reference and other stars
+ * and returns the best scoring translation together with its score.
+ */
+private fun bestTranslationCandidate(
+    referenceStars: List<Star>,
+    otherStars: List<Star>,
+    imageWidth: Int,
+    imageHeight: Int,
+    positionTolerance: Double,
+): Pair<Matrix, Double>? {
+    val translations = mutableSetOf<Pair<Double, Double>>()
+    for (reference in referenceStars.take(TRANSLATION_CANDIDATE_STARS)) {
+        for (other in otherStars.take(TRANSLATION_CANDIDATE_STARS)) {
+            // round to 0.01 pixel to merge identical hypotheses
+            translations.add(Pair(Math.round((reference.x - other.x) * 100) / 100.0, Math.round((reference.y - other.y) * 100) / 100.0))
+        }
+    }
+
+    var best: Pair<Matrix, Double>? = null
+    for ((tx, ty) in translations.sortedWith(compareBy({ it.first }, { it.second }))) {
+        val transformation = DoubleMatrix.matrixOf(3, 3,
+            1.0, 0.0, tx,
+            0.0, 1.0, ty,
+            0.0, 0.0, 1.0)
+        val transformedStars = otherStars.map { Star(it.x + tx, it.y + ty, it.brightness, it.fwhmX, it.fwhmY) }
+        val score = calculateScore(transformedStars, referenceStars, positionTolerance)
+        if (best == null || score > best.second) {
+            best = Pair(transformation, score)
+        }
+    }
+    return best
+}
+
+/**
+ * Refines a transformation by a least squares affine fit to all one-to-one matched stars.
+ * The refined transformation is only accepted if its scale is plausible and it does not lower the score.
+ */
+internal fun refineTransformation(
+    transformation: Matrix,
+    referenceStars: List<Star>,
+    otherStars: List<Star>,
+    imageWidth: Int,
+    imageHeight: Int,
+    positionTolerance: Double,
+    minScale: Double = DEFAULT_MIN_SCALE,
+    maxScale: Double = DEFAULT_MAX_SCALE,
+    iterations: Int = 5,
+): Matrix {
+    var best = transformation
+    var bestScore = calculateScore(applyTransformationToStars(otherStars, best, imageWidth, imageHeight), referenceStars, positionTolerance)
+    repeat(iterations) {
+        val transformedStars = applyTransformationToStars(otherStars, best, imageWidth, imageHeight)
+        val matches = matchStarsOneToOne(transformedStars, referenceStars, positionTolerance)
+        if (matches.size < 3) return best
+        val fitted = fitAffineLeastSquares(
+            matches.map { otherStars[it.first] },
+            matches.map { referenceStars[it.second] },
+            imageWidth,
+            imageHeight,
+        ) ?: return best
+        if (!isPlausibleScale(decomposeTransformationMatrix(fitted), minScale, maxScale)) return best
+        val score = calculateScore(applyTransformationToStars(otherStars, fitted, imageWidth, imageHeight), referenceStars, positionTolerance)
+        if (score < bestScore) return best
+        best = fitted
+        bestScore = score
+    }
+    return best
+}
+
+/**
+ * Least squares affine transformation (in image center coordinates) mapping [otherStars] onto [referenceStars].
+ */
+private fun fitAffineLeastSquares(otherStars: List<Star>, referenceStars: List<Star>, imageWidth: Int, imageHeight: Int): Matrix? {
+    val centerX = imageWidth / 2.0
+    val centerY = imageHeight / 2.0
+    // normal equations (A^T A) p = A^T b with rows [x, y, 1]
+    val ata = DoubleMatrix.matrixOf(3, 3)
+    val atbX = DoubleMatrix.matrixOf(3, 1)
+    val atbY = DoubleMatrix.matrixOf(3, 1)
+    for (i in otherStars.indices) {
+        val row = doubleArrayOf(otherStars[i].x - centerX, otherStars[i].y - centerY, 1.0)
+        val xPrime = referenceStars[i].x - centerX
+        val yPrime = referenceStars[i].y - centerY
+        for (r in 0..2) {
+            for (c in 0..2) {
+                ata[r, c] = ata[r, c] + row[r] * row[c]
+            }
+            atbX[r, 0] = atbX[r, 0] + row[r] * xPrime
+            atbY[r, 0] = atbY[r, 0] + row[r] * yPrime
+        }
+    }
+    val inverse = ata.invert() ?: return null
+    val px = inverse.times(atbX)
+    val py = inverse.times(atbY)
+    return DoubleMatrix.matrixOf(3, 3,
+        px[0, 0], px[1, 0], px[2, 0],
+        py[0, 0], py[1, 0], py[2, 0],
+        0.0, 0.0, 1.0)
 }
 
 private fun findPotentialMatches(otherQuad: QuadFeature, sortedReferenceQuads: List<QuadFeature>, tolerance: Double): List<QuadFeature> {
@@ -606,6 +716,8 @@ class StarKDTree(stars: List<Star>) {
     }
 }
 
+private const val BORDER_EPSILON = 1e-9
+
 fun applyTransformationToImage(inputImage: Image, transformationMatrix: Matrix): Image {
     val width = inputImage.width
     val height = inputImage.height
@@ -626,9 +738,12 @@ fun applyTransformationToImage(inputImage: Image, transformationMatrix: Matrix):
             outV[1, 0] = yPrime - centerY
             outV[2, 0] = 1.0
             val inV = inverse.times(outV)
-            val x = inV[0, 0] + centerX
-            val y = inV[1, 0] + centerY
-            if (x >= 0 && x < width && y >= 0 && y < height) {
+            val rawX = inV[0, 0] + centerX
+            val rawY = inV[1, 0] + centerY
+            // Tolerate floating point noise at the lower border (e.g. -3.5e-15 instead of 0.0)
+            if (rawX > -BORDER_EPSILON && rawX < width && rawY > -BORDER_EPSILON && rawY < height) {
+                val x = rawX.coerceAtLeast(0.0)
+                val y = rawY.coerceAtLeast(0.0)
                 val x0 = floor(x).toInt()
                 val y0 = floor(y).toInt()
                 if (x0 < width - 1 && y0 < height - 1) {
