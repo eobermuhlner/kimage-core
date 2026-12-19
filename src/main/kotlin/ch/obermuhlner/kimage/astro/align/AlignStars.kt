@@ -218,6 +218,12 @@ fun copyOnlyStars(image: Image, stars: List<Star>, factor: Double = 3.0): Image 
     return starImage
 }
 
+const val DEFAULT_MIN_SCALE = 0.5
+const val DEFAULT_MAX_SCALE = 2.0
+
+fun isPlausibleScale(components: TransformationComponents, minScale: Double, maxScale: Double): Boolean =
+    components.scaleX in minScale..maxScale && components.scaleY in minScale..maxScale
+
 fun calculateTransformationMatrix(
     referenceStars: List<Star>,
     otherStars: List<Star>,
@@ -228,8 +234,8 @@ fun calculateTransformationMatrix(
     positionTolerance: Double = 5.0,
     maxIterations: Int = 1000,
     minInliersThresholdFactor: Double = 0.1,
-    minScale: Double = 0.0,
-    maxScale: Double = Double.MAX_VALUE
+    minScale: Double = DEFAULT_MIN_SCALE,
+    maxScale: Double = DEFAULT_MAX_SCALE
 ): Matrix? {
     var bestTransformation: Matrix? = null
     var bestInliers = 0
@@ -281,8 +287,7 @@ fun calculateTransformationMatrix(
                 val transformation = computeTransformationMatrix(quadOther.take(3), quadReference.take(3), imageWidth, imageHeight)
                 if (transformation != null) {
                     val components = decomposeTransformationMatrix(transformation)
-                    if (components.scaleX < minScale || components.scaleX > maxScale ||
-                        components.scaleY < minScale || components.scaleY > maxScale) {
+                    if (!isPlausibleScale(components, minScale, maxScale)) {
                         continue
                     }
 
@@ -336,19 +341,43 @@ private fun findPotentialMatches(otherQuad: QuadFeature, sortedReferenceQuads: L
     }
 }
 
-private fun calculateScore(transformedStars: List<Star>, referenceStars: List<Star>, positionTolerance: Double): Double {
-    val kdTree = StarKDTree(referenceStars)
-    var score = 0.0
-    for (tStar in transformedStars) {
-        val nearest = kdTree.findNearest(tStar.x, tStar.y, positionTolerance)
-        if (nearest != null) {
-            val dx = tStar.x - nearest.x
-            val dy = tStar.y - nearest.y
+/**
+ * Greedy one-to-one matching: every reference star can be matched by at most one transformed star.
+ * Returns pairs (transformedIndex, referenceIndex, distance), closest pairs first.
+ */
+internal fun matchStarsOneToOne(transformedStars: List<Star>, referenceStars: List<Star>, tolerance: Double): List<Triple<Int, Int, Double>> {
+    val tol2 = tolerance * tolerance
+    val candidates = mutableListOf<Triple<Int, Int, Double>>()
+    for (i in transformedStars.indices) {
+        val t = transformedStars[i]
+        for (j in referenceStars.indices) {
+            val r = referenceStars[j]
+            val dx = t.x - r.x
+            val dy = t.y - r.y
             val d2 = dx * dx + dy * dy
-            val distanceScore = 1.0 - sqrt(d2) / positionTolerance
-            val brightnessScore = 1.0 - abs(tStar.brightness - nearest.brightness)
-            score += distanceScore * brightnessScore
+            if (d2 < tol2) candidates.add(Triple(i, j, sqrt(d2)))
         }
+    }
+    candidates.sortBy { it.third }
+    val usedT = BooleanArray(transformedStars.size)
+    val usedR = BooleanArray(referenceStars.size)
+    val result = mutableListOf<Triple<Int, Int, Double>>()
+    for (c in candidates) {
+        if (!usedT[c.first] && !usedR[c.second]) {
+            usedT[c.first] = true
+            usedR[c.second] = true
+            result.add(c)
+        }
+    }
+    return result
+}
+
+internal fun calculateScore(transformedStars: List<Star>, referenceStars: List<Star>, positionTolerance: Double): Double {
+    var score = 0.0
+    for ((i, j, d) in matchStarsOneToOne(transformedStars, referenceStars, positionTolerance)) {
+        val distanceScore = 1.0 - d / positionTolerance
+        val brightnessScore = 1.0 - abs(transformedStars[i].brightness - referenceStars[j].brightness)
+        score += distanceScore * brightnessScore
     }
     return score
 }
@@ -539,12 +568,7 @@ fun applyTransformationToStars(stars: List<Star>, transformationMatrix: Matrix, 
 }
 
 fun countInliers(transformedStars: List<Star>, referenceStars: List<Star>, tolerance: Double): Int {
-    val kdTree = StarKDTree(referenceStars)
-    var inliers = 0
-    for (tStar in transformedStars) {
-        if (kdTree.findNearest(tStar.x, tStar.y, tolerance) != null) inliers++
-    }
-    return inliers
+    return matchStarsOneToOne(transformedStars, referenceStars, tolerance).size
 }
 
 class StarKDTree(stars: List<Star>) {
