@@ -1699,22 +1699,25 @@ class AstroProcess(val config: ProcessConfig) {
                     }
 
                     EnhanceStepType.Whitebalance -> {
+                        // The applyWhitebalance* functions work in place: never modify the step input,
+                        // it may be shared with other branches, the source registry or highDynamicRange.
+                        val result = copyImage(it)
                         when (enhanceStepConfig.whitebalance!!.type) {
-                            WhitebalanceType.Global -> it.applyWhitebalanceGlobal(
+                            WhitebalanceType.Global -> result.applyWhitebalanceGlobal(
                                 enhanceStepConfig.whitebalance!!.valueRangeMin,
                                 enhanceStepConfig.whitebalance!!.valueRangeMax
                             )
-                            WhitebalanceType.Local -> it.applyWhitebalanceLocal(
-                                getFixPoints(it, enhanceStepConfig.whitebalance!!.fixPoints),
+                            WhitebalanceType.Local -> result.applyWhitebalanceLocal(
+                                getFixPoints(result, enhanceStepConfig.whitebalance!!.fixPoints),
                                 enhanceStepConfig.whitebalance!!.localMedianRadius
                             )
-                            WhitebalanceType.Custom -> it.applyWhitebalanceCustom(
+                            WhitebalanceType.Custom -> result.applyWhitebalanceCustom(
                                 enhanceStepConfig.whitebalance!!.customRed,
                                 enhanceStepConfig.whitebalance!!.customGreen,
                                 enhanceStepConfig.whitebalance!!.customBlue
                             )
                         }
-                        it
+                        result
                     }
 
                     EnhanceStepType.Sigmoid -> {
@@ -1904,6 +1907,9 @@ class AstroProcess(val config: ProcessConfig) {
     }
 
     private fun prepareImageForStarFinding(image: Image): Image = image.stretchAutoSTF()
+
+    private fun copyImage(image: Image): Image =
+        MatrixImage(image.width, image.height, image.channels) { channel, _, _ -> image[channel].copy() }
 
     private fun extractSingleChannelMatrix(image: Image): ch.obermuhlner.kimage.core.matrix.Matrix {
         return if (image.channels.contains(Channel.Gray)) {
