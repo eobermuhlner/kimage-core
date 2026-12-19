@@ -78,4 +78,85 @@ class FindStarsTest {
         assertTrue(elapsed < 5000, "findStars should complete in < 5 s on a flat image, took ${elapsed} ms")
         assertEquals(2, stars.size, "only real peaks should be returned")
     }
+
+    private fun gaussianStarImage(width: Int, height: Int, stars: List<Triple<Double, Double, Double>>, sigma: Double = 1.2, background: Double = 0.1): MatrixImage {
+        val matrix = DoubleMatrix.matrixOf(height, width) { row, col ->
+            var v = background
+            for ((sx, sy, amplitude) in stars) {
+                val dx = col - sx
+                val dy = row - sy
+                v += amplitude * kotlin.math.exp(-(dx * dx + dy * dy) / (2 * sigma * sigma))
+            }
+            v
+        }
+        return MatrixImage(width, height, listOf(Channel.Gray), listOf(matrix))
+    }
+
+    @Test
+    fun `findStars returns sub-pixel star positions`() {
+        for (fx in listOf(0.0, 0.25, 0.5, 0.75)) {
+            for (fy in listOf(0.0, 0.3, 0.6)) {
+                val starX = 20.0 + fx
+                val starY = 15.0 + fy
+                val image = gaussianStarImage(40, 30, listOf(Triple(starX, starY, 0.8)))
+
+                val stars = findStars(image, threshold = 0.2)
+
+                assertEquals(1, stars.size, "star at ($starX, $starY)")
+                assertEquals(starX, stars[0].x, 0.05, "x of star at ($starX, $starY)")
+                assertEquals(starY, stars[0].y, 0.05, "y of star at ($starX, $starY)")
+            }
+        }
+    }
+
+    @Test
+    fun `findStars sub-pixel position is not pulled by background level`() {
+        val image = gaussianStarImage(40, 30, listOf(Triple(20.4, 15.6, 0.5)), background = 0.4)
+
+        val stars = findStars(image, threshold = 0.5)
+
+        assertEquals(1, stars.size)
+        assertEquals(20.4, stars[0].x, 0.05)
+        assertEquals(15.6, stars[0].y, 0.05)
+    }
+
+    @Test
+    fun `findStars sub-pixel position of separated stars is not disturbed by the neighbor`() {
+        val image = gaussianStarImage(40, 30, listOf(Triple(15.3, 15.0, 0.8), Triple(23.7, 15.0, 0.6)))
+
+        val stars = findStars(image, threshold = 0.2).sortedBy { it.x }
+
+        assertEquals(2, stars.size)
+        assertEquals(15.3, stars[0].x, 0.05)
+        assertEquals(23.7, stars[1].x, 0.05)
+    }
+
+    @Test
+    fun `findStars handles star close to the image border`() {
+        val image = gaussianStarImage(20, 20, listOf(Triple(1.3, 10.0, 0.8)))
+
+        val stars = findStars(image, threshold = 0.2)
+
+        assertEquals(1, stars.size)
+        assertEquals(1.3, stars[0].x, 0.3)
+        assertEquals(10.0, stars[0].y, 0.05)
+    }
+
+    @Test
+    fun `findStars sub-pixel position is accurate with noise`() {
+        val random = java.util.Random(7)
+        for (trial in 0 until 10) {
+            val starX = 20.0 + random.nextDouble()
+            val starY = 15.0 + random.nextDouble()
+            val clean = gaussianStarImage(40, 30, listOf(Triple(starX, starY, 0.6)), sigma = 1.5)
+            val noisy = DoubleMatrix.matrixOf(30, 40) { row, col -> clean[Channel.Gray][row, col] + 0.02 * random.nextGaussian() }
+            val image = MatrixImage(40, 30, listOf(Channel.Gray), listOf(noisy))
+
+            val stars = findStars(image, threshold = 0.4)
+
+            assertEquals(1, stars.size, "trial $trial")
+            assertEquals(starX, stars[0].x, 0.15, "trial $trial x")
+            assertEquals(starY, stars[0].y, 0.15, "trial $trial y")
+        }
+    }
 }

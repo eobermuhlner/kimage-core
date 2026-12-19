@@ -181,10 +181,108 @@ fun findStars(image: Image, threshold: Double = 0.2, channel: Channel = Channel.
             fwhmY++
         }
 
-        Star(centroidX, centroidY, averageBrightness, fwhmX, fwhmY)
+        val (subPixelX, subPixelY) = subPixelCentroid(matrixXY, width, height, centroidX.roundToInt(), centroidY.roundToInt())
+        Star(subPixelX, subPixelY, averageBrightness, fwhmX, fwhmY)
     }
 
     return stars.sortedByDescending { it.brightness }
+}
+
+private const val CENTROID_MIN_RADIUS = 2
+private const val CENTROID_MAX_RADIUS = 10
+private const val CENTROID_MAX_ITERATIONS = 30
+private const val CENTROID_CONVERGENCE = 1e-5
+
+/**
+ * Background subtracted, Gaussian windowed centroid around the peak pixel ([peakX], [peakY]).
+ *
+ * The Gaussian window width matches the measured half maximum width of the star, and the centroid is
+ * iterated until it converges (the true center is a fixed point for symmetric star profiles).
+ * The window weighting suppresses the noise of the outer pixels.
+ * The background is the median of the ring just outside the window.
+ */
+private fun subPixelCentroid(matrixXY: MatrixXY, width: Int, height: Int, peakX: Int, peakY: Int): Pair<Double, Double> {
+    val peakResult = Pair(peakX.toDouble(), peakY.toDouble())
+    val initialBackground = ringMedian(matrixXY, width, height, peakX, peakY, CENTROID_MIN_RADIUS + 1) ?: return peakResult
+    val peak = matrixXY[peakX, peakY]
+    if (peak <= initialBackground) return peakResult
+
+    val halfMax = initialBackground + (peak - initialBackground) / 2.0
+    val halfWidth = max(
+        halfMaxWidth(peakX, width) { x -> matrixXY[x, peakY] > halfMax },
+        halfMaxWidth(peakY, height) { y -> matrixXY[peakX, y] > halfMax },
+    )
+    val radius = ceil(1.5 * halfWidth).toInt().coerceIn(CENTROID_MIN_RADIUS, CENTROID_MAX_RADIUS)
+    val windowSigma = max(0.5, halfWidth / 2.355)
+    val windowFactor = -1.0 / (2.0 * windowSigma * windowSigma)
+
+    var centerX = peakX.toDouble()
+    var centerY = peakY.toDouble()
+    var backgroundX = Int.MIN_VALUE
+    var backgroundY = Int.MIN_VALUE
+    var background = initialBackground
+    for (iteration in 0 until CENTROID_MAX_ITERATIONS) {
+        val windowX = centerX.roundToInt()
+        val windowY = centerY.roundToInt()
+        if (windowX != backgroundX || windowY != backgroundY) {
+            background = ringMedian(matrixXY, width, height, windowX, windowY, radius + 1) ?: return peakResult
+            backgroundX = windowX
+            backgroundY = windowY
+        }
+        var sumWeight = 0.0
+        var sumX = 0.0
+        var sumY = 0.0
+        for (y in max(0, windowY - radius)..min(height - 1, windowY + radius)) {
+            for (x in max(0, windowX - radius)..min(width - 1, windowX + radius)) {
+                val value = matrixXY[x, y] - background
+                if (value > 0.0) {
+                    val dx = x - centerX
+                    val dy = y - centerY
+                    val weight = value * exp((dx * dx + dy * dy) * windowFactor)
+                    sumWeight += weight
+                    sumX += weight * x
+                    sumY += weight * y
+                }
+            }
+        }
+        if (sumWeight <= 0.0) return peakResult
+        val newX = sumX / sumWeight
+        val newY = sumY / sumWeight
+        if (abs(newX - peakX) > radius || abs(newY - peakY) > radius) return peakResult
+        val converged = abs(newX - centerX) + abs(newY - centerY) < CENTROID_CONVERGENCE
+        centerX = newX
+        centerY = newY
+        if (converged) break
+    }
+    return Pair(centerX, centerY)
+}
+
+/** Number of consecutive pixels from [center] (inclusive) in both directions that satisfy [above]. */
+private fun halfMaxWidth(center: Int, size: Int, above: (Int) -> Boolean): Int {
+    var count = 1
+    var i = center + 1
+    while (i < size && above(i)) { count++; i++ }
+    i = center - 1
+    while (i >= 0 && above(i)) { count++; i-- }
+    return count
+}
+
+/** Median of the pixels on the square ring at Chebyshev distance [ringRadius] that lie inside the image. */
+private fun ringMedian(matrixXY: MatrixXY, width: Int, height: Int, centerX: Int, centerY: Int, ringRadius: Int): Double? {
+    val values = mutableListOf<Double>()
+    for (y in centerY - ringRadius..centerY + ringRadius) {
+        if (y < 0 || y >= height) continue
+        for (x in centerX - ringRadius..centerX + ringRadius) {
+            if (x < 0 || x >= width) continue
+            if (max(abs(x - centerX), abs(y - centerY)) == ringRadius) {
+                values.add(matrixXY[x, y])
+            }
+        }
+    }
+    if (values.isEmpty()) return null
+    values.sort()
+    val n = values.size
+    return if (n % 2 == 1) values[n / 2] else (values[n / 2 - 1] + values[n / 2]) / 2.0
 }
 
 fun copyOnlyStars(image: Image, stars: List<Star>, factor: Double = 3.0): Image {
