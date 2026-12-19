@@ -175,10 +175,13 @@ abstract class AbstractAstroProcessIntegrationTest : AbstractImageProcessingTest
         addBiasNoise: Boolean = true,
         addReadNoise: Boolean = true,
         addSignal: Boolean = true,
+        starWidthForFrame: ((Int) -> Double)? = null,
     ) {
         directory.mkdirs()
         val sensorArtifacts = generateSensorArtifacts()
+        val defaultStarWidth = starWidth
         for (index in 1..count) {
+            starWidth = starWidthForFrame?.invoke(index) ?: defaultStarWidth
             val effectiveJitter = if (index == 1) 0.0 else jitter
             val jitterX = if (effectiveJitter == 0.0) 0.0 else random.nextDouble(-effectiveJitter, effectiveJitter)
             val jitterY = if (effectiveJitter == 0.0) 0.0 else random.nextDouble(-effectiveJitter, effectiveJitter)
@@ -191,6 +194,7 @@ abstract class AbstractAstroProcessIntegrationTest : AbstractImageProcessingTest
             val file = File(directory, "${prefix}${index}.png")
             writeTestImage(file, image)
         }
+        starWidth = defaultStarWidth
     }
 
     fun createRandomBayerImages(

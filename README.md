@@ -533,11 +533,17 @@ The software automatically skips steps where output files already exist, so dele
 ```sh
 kimage-astro-process stars
 ```
-Each line shows the overall quality score (0–1, higher is better), star count, median FWHM in pixels (lower = sharper focus), and median pixel values per channel. Example:
+Each line shows the star quality of a frame, measured on the linear data (the green pixels if `format.debayer` is enabled). Example:
 ```
-light001.fit : 0.72 score, 143 stars, median FWHM 4.2 (x 4.0, y 4.4), median value 0.11 (R 0.10, G 0.12, B 0.09)
+light001.fit : FWHM 3.28 px, roundness 0.91, 5148 stars (100 measured), SNR 454.0, background 0.0957, noise 0.00181, score 0.2761  <- best
 ```
-The quality score combines sharpness (FWHM + Laplacian), star count, and exposure level. Use it to rank and reject frames before processing.
+- **FWHM**: median full width at half maximum of the 100 brightest isolated, unsaturated stars, in pixels (lower = sharper)
+- **roundness**: median ratio of minor to major star axis (1.0 = round, lower = elongated by tracking errors or wind)
+- **stars**: number of stars at least 5 sigma above the background (drops with clouds, haze or bright sky)
+- **SNR**, **background**, **noise**: median star signal to noise ratio, background level and background noise
+- **score**: roundness / FWHM (higher is better)
+
+The best frame is marked; `align.reference: Best` uses the same selection for the alignment reference.
 
 **Best Practices:**
 - **Use Good Calibration Frames** - Quality bias, dark, and flat frames make a huge difference
@@ -1106,6 +1112,8 @@ normalizeBackground:
 ### Alignment Configuration
 ```yaml
 align:
+  reference: First              # Alignment reference frame: First (first input frame) or Best (sharpest stars)
+  referenceFile: null           # Name of the reference frame (e.g. "light_0005", extension optional), overrides reference
   starThreshold: 0.2            # Star detection threshold (0.1-0.5, lower = more stars)
                                 # Images are automatically pre-stretched before star detection,
                                 # so narrowband images do not need a lower starThreshold
@@ -1123,6 +1131,12 @@ align:
                                #   autoStretchPreview:
                                #     enabled: false
 ```
+
+All frames are aligned to the reference frame, so it defines the geometry of the stacked image, and it is the frame
+that is plate solved. With `reference: Best` the star quality of all frames is analyzed (see `stars` command) and the
+frame with the best score (round and sharp stars) is used, considering only frames with at least half the star count of
+the frame with the most stars (fewer stars usually means clouds or haze).
+The selected reference is remembered in `astro-process/aligned/reference.txt`; if the reference changes, all frames are aligned again.
 
 ### Stacking Configuration
 ```yaml

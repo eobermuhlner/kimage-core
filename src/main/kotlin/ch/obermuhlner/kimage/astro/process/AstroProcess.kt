@@ -15,6 +15,9 @@ import ch.obermuhlner.kimage.astro.cosmetic.cosmeticCorrect
 import ch.obermuhlner.kimage.astro.platesolve.AstapPlateSolver
 import ch.obermuhlner.kimage.astro.platesolve.PlateSolver
 import ch.obermuhlner.kimage.astro.annotate.PixelTransform
+import ch.obermuhlner.kimage.astro.quality.FrameQuality
+import ch.obermuhlner.kimage.astro.quality.analyzeFrameQuality
+import ch.obermuhlner.kimage.astro.quality.selectBestFrame
 import ch.obermuhlner.kimage.astro.annotate.transformPixels
 import ch.obermuhlner.kimage.core.image.*
 import ch.obermuhlner.kimage.core.image.awt.graphics
@@ -261,7 +264,14 @@ data class BackgroundNeutralizeConfig(
     var offset: Double = 0.01,
 )
 
+enum class AlignReference {
+    First,
+    Best,
+}
+
 data class AlignConfig(
+    var reference: AlignReference = AlignReference.First,
+    var referenceFile: String? = null,
     var starThreshold: Double = 0.2,
     var maxStars: Int = 100,
     var positionTolerance: Double = 2.0,
@@ -896,23 +906,73 @@ class AstroProcess(val config: ProcessConfig) {
         }
     }
 
-    fun imageAnalysis() {
-        val currentDir = workingDirectory
-        val files = currentDir.listFiles() ?: return
-        val inputImageExtension: String = config.format.inputImageExtension
+    data class ImageAnalysis(val frames: List<Pair<File, FrameQuality>>, val best: File?)
 
-        val inputFiles = files.filter { it.extension == inputImageExtension }.filterNotNull().sorted()
+    /** Analyzes the star quality of all input frames (the `stars` command). */
+    fun imageAnalysis(): ImageAnalysis {
+        val files = (workingDirectory.listFiles() ?: emptyArray())
+            .filter { it.isFile && it.extension == config.format.inputImageExtension }
+            .sorted()
+        val cfaPattern = if (config.format.debayer.enabled) config.format.debayer.bayerPattern else null
+        val qualities = analyzeFrames(files, cfaPattern)
+        val best = if (files.isEmpty()) null else files[selectBestFrame(qualities)]
 
-        val results = inputFiles.parallelStream()
-            .map { inputFile ->
-                val image = ImageReader.read(inputFile)
-                val result = analyzeImageQuality(image, config.format.debayer)
-                inputFile to result
+        for ((file, quality) in files.zip(qualities)) {
+            println("${file.name} : ${formatFrameQuality(quality)}${if (file == best) "  <- best" else ""}")
+        }
+        best?.let { println("Best reference frame: ${it.name}") }
+        return ImageAnalysis(files.zip(qualities), best)
+    }
+
+    private fun formatFrameQuality(quality: FrameQuality): String =
+        String.format(
+            "FWHM %.2f px, roundness %.2f, %d stars (%d measured), SNR %.1f, background %.4f, noise %.5f, score %.4f",
+            quality.fwhm, quality.roundness, quality.starCount, quality.measuredStarCount, quality.snr, quality.background, quality.noise, quality.score
+        )
+
+    /** Analyzes the frames with a few threads (each frame needs a lot of memory). */
+    private fun analyzeFrames(files: List<File>, cfaPattern: BayerPattern?): List<FrameQuality> {
+        val threads = min(4, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(threads)
+        try {
+            val futures = files.map { file ->
+                executor.submit<FrameQuality> { analyzeFrameQuality(ImageReader.read(file), cfaPattern) }
             }
-            .collect(java.util.stream.Collectors.toList())
+            return futures.map { it.get() }
+        } finally {
+            executor.shutdown()
+        }
+    }
 
-        results.sortedBy { it.first }.forEach { (inputFile, result) ->
-            println("$inputFile : ${result.qualityScore} score, ${result.starCount} stars, median FWHM ${result.medianFwhm} (x ${result.medianFwhmX}, y ${result.medianFwhmY}), median value ${result.medianValue} (R ${result.medianRed}, G ${result.medianGreen}, B ${result.medianBlue})")
+    private fun referenceSelectionMode(): String =
+        if (config.align.referenceFile != null) "File" else config.align.reference.name
+
+    private fun selectReferenceFile(preAlignFiles: List<File>, dirty: Boolean, referenceMarkerFile: File): File {
+        config.align.referenceFile?.let { name ->
+            val wanted = File(name).nameWithoutExtension
+            return preAlignFiles.firstOrNull { it.nameWithoutExtension == wanted }
+                ?: throw IllegalArgumentException("Reference file '$name' not found, available frames: ${preAlignFiles.joinToString { it.nameWithoutExtension }}")
+        }
+        return when (config.align.reference) {
+            AlignReference.First -> preAlignFiles.first()
+            AlignReference.Best -> {
+                if (!dirty && referenceMarkerFile.exists()) {
+                    val lines = referenceMarkerFile.readLines()
+                    val cached = preAlignFiles.firstOrNull { lines.getOrNull(0) == AlignReference.Best.name && it.nameWithoutExtension == lines.getOrNull(1) }
+                    if (cached != null) {
+                        println("Using previously selected best reference $cached")
+                        return cached
+                    }
+                }
+                // calibrated frames are only debayered if calibrate.debayer is enabled
+                val cfaPattern = if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) config.format.debayer.bayerPattern else null
+                val qualities = elapsed("Analyzing star quality of ${preAlignFiles.size} frames") { analyzeFrames(preAlignFiles, cfaPattern) }
+                val bestIndex = selectBestFrame(qualities)
+                for ((index, file) in preAlignFiles.withIndex()) {
+                    println("${file.name} : ${formatFrameQuality(qualities[index])}${if (index == bestIndex) "  <- best" else ""}")
+                }
+                preAlignFiles[bestIndex]
+            }
         }
     }
 
@@ -1065,57 +1125,6 @@ class AstroProcess(val config: ProcessConfig) {
                     infoTokens[config.format.filenameTokens.names[i]] = tokens[i]
                 }
             }
-        }
-
-        val correctedTargetConfig = resolvedTarget(config.target)
-
-        // A WCS from a previous run may belong to other input files: only the solution of this run is used
-        val referenceWcsFile = currentDir.resolve("astro-process").resolve("reference.wcs")
-        if (config.platesolve.enabled) {
-            referenceWcsFile.delete()
-        }
-
-        val wcsData: Map<String, String>? = inputFiles[0].let { referenceInputFile ->
-            if (config.platesolve.enabled) {
-                println()
-                println("### Platesolve reference image ...")
-
-                val plateSolver = plateSolverFactory(config.platesolve)
-
-                var image = ImageReader.read(referenceInputFile)
-                image = debayerImageIfConfigured(image, config.format.debayer.copy(cleanupBadPixels = false))
-
-                elapsed("Platesolving reference image") {
-                    plateSolver.solve(image, referenceInputFile, correctedTargetConfig.ra, correctedTargetConfig.dec)
-                }
-            } else {
-                null
-            }
-        }
-
-        if (wcsData != null && !referenceWcsFile.exists()) {
-            writeWcs(wcsData, referenceWcsFile)
-        }
-
-        if (wcsData != null) {
-            println()
-            println("Platesolved:")
-            wcsData.forEach {
-                println("  wcs.${it.key} = ${it.value}")
-                infoTokens["wcs." + it.key] = it.value
-            }
-
-            solvedCenter(wcsData)?.let { (ra, dec) ->
-                correctedTargetConfig.ra = ra
-                correctedTargetConfig.dec = dec
-            }
-        }
-
-        correctedTargetConfig.ra?.let {
-            infoTokens["ra"] = raToString(it)
-        }
-        correctedTargetConfig.dec?.let {
-            infoTokens["dec"] = decToString(it)
         }
 
         println()
@@ -1276,7 +1285,67 @@ class AstroProcess(val config: ProcessConfig) {
         println()
         println("### Aligning ${preAlignFiles.size} images ...")
 
-        val referenceCalibratedFile = preAlignFiles.first()
+        val referenceMarkerFile = currentDir.resolve(config.align.alignedOutputDirectory).resolve("reference.txt")
+        val previousReference = if (referenceMarkerFile.exists()) referenceMarkerFile.readLines().getOrNull(1) else preAlignFiles.first().nameWithoutExtension
+        val referenceCalibratedFile = selectReferenceFile(preAlignFiles, dirty, referenceMarkerFile)
+        val referenceChanged = previousReference != referenceCalibratedFile.nameWithoutExtension
+        if (referenceChanged) {
+            println("Reference changed from $previousReference to ${referenceCalibratedFile.nameWithoutExtension}, aligning all frames")
+        }
+        println("Alignment reference: $referenceCalibratedFile")
+
+        val correctedTargetConfig = resolvedTarget(config.target)
+
+        // A WCS from a previous run may belong to other input files: only the solution of this run is used
+        val referenceWcsFile = currentDir.resolve("astro-process").resolve("reference.wcs")
+        if (config.platesolve.enabled) {
+            referenceWcsFile.delete()
+        }
+
+        val referenceInputFile = inputFiles.firstOrNull { it.nameWithoutExtension == referenceCalibratedFile.nameWithoutExtension } ?: inputFiles[0]
+        val wcsData: Map<String, String>? = referenceInputFile.let { referenceInputFile ->
+            if (config.platesolve.enabled) {
+                println()
+                println("### Platesolve reference image ...")
+
+                val plateSolver = plateSolverFactory(config.platesolve)
+
+                var image = ImageReader.read(referenceInputFile)
+                image = debayerImageIfConfigured(image, config.format.debayer.copy(cleanupBadPixels = false))
+
+                elapsed("Platesolving reference image") {
+                    plateSolver.solve(image, referenceInputFile, correctedTargetConfig.ra, correctedTargetConfig.dec)
+                }
+            } else {
+                null
+            }
+        }
+
+        if (wcsData != null && !referenceWcsFile.exists()) {
+            writeWcs(wcsData, referenceWcsFile)
+        }
+
+        if (wcsData != null) {
+            println()
+            println("Platesolved:")
+            wcsData.forEach {
+                println("  wcs.${it.key} = ${it.value}")
+                infoTokens["wcs." + it.key] = it.value
+            }
+
+            solvedCenter(wcsData)?.let { (ra, dec) ->
+                correctedTargetConfig.ra = ra
+                correctedTargetConfig.dec = dec
+            }
+        }
+
+        correctedTargetConfig.ra?.let {
+            infoTokens["ra"] = raToString(it)
+        }
+        correctedTargetConfig.dec?.let {
+            infoTokens["dec"] = decToString(it)
+        }
+
         var referenceStars: List<Star> = emptyList<Star>()
         var referenceImageWidth = 0
         var referenceImageHeight = 0
@@ -1296,7 +1365,7 @@ class AstroProcess(val config: ProcessConfig) {
             .mapNotNull { calibratedFile ->
                 val outputFile = currentDir.resolve(config.align.alignedOutputDirectory)
                     .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
-                if (outputFile.exists() && !dirty && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
+                if (outputFile.exists() && !dirty && !referenceChanged && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
                     return@mapNotNull outputFile
                 }
 
@@ -1358,7 +1427,9 @@ class AstroProcess(val config: ProcessConfig) {
                     null
                 }
             }
-        dirty = dirty || dirtyCalibrated || dirtyAligned
+        referenceMarkerFile.parentFile.mkdirs()
+        referenceMarkerFile.writeText("${referenceSelectionMode()}\n${referenceCalibratedFile.nameWithoutExtension}\n")
+        dirty = dirty || dirtyCalibrated || dirtyAligned || referenceChanged
 
         val sourceRegistry = mutableMapOf<String, Image>()
 
@@ -2489,83 +2560,3 @@ fun decToString(decDegrees: Double): String {
     return String.format("%s%02d° %02d' %05.2f\"", sign, degrees, minutes, seconds)
 }
 
-/**
- * Calculates a composite quality score in [0, 1] for an astrophoto frame.
- *
- * All four components are normalized to [0, 1] before weighting so that no
- * single raw-valued metric can dominate the result:
- *
- *   fwhm        — smaller is sharper; normalized as 1/fwhm (already ≤ 1 for fwhm ≥ 1 px)
- *   starCount   — more stars is better; asymptotic: count / (count + 200)
- *   laplacian   — higher stddev is sharper; asymptotic: v / (v + 0.02)
- *   medianValue — penalizes under- and over-exposure symmetrically around 0.5
- */
-fun calculateQualityScore(fwhm: Double, starCount: Int, laplacianStddev: Double, medianValue: Double): Double {
-    val fwhmScore = 1.0 / fwhm.coerceAtLeast(1.0)
-    val starCountScore = starCount.toDouble() / (starCount + 200.0)
-    val sharpnessScore = laplacianStddev / (laplacianStddev + 0.02)
-    val brightnessScore = 1.0 - kotlin.math.abs(medianValue - 0.5)
-    return fwhmScore * 0.4 + starCountScore * 0.2 + sharpnessScore * 0.3 + brightnessScore * 0.1
-}
-
-data class ImageQualityResult(
-    val starCount: Int,
-    val medianFwhmX: Double,
-    val medianFwhmY: Double,
-    val medianFwhm: Double,
-    val medianValue: Double,
-    val medianRed: Double,
-    val medianGreen: Double,
-    val medianBlue: Double,
-    val laplacianStddev: Double,
-    val qualityScore: Double,
-)
-
-/**
- * Analyzes image quality for the `stars` command.
- *
- * When debayer is enabled, uses SuperPixelHalf (half-resolution, trivial algorithm) instead of
- * the configured high-quality interpolation. This makes debayer, star finding, Laplacian, and
- * statistics ~4x faster. FWHM values are scaled back to full-pixel units by multiplying by 2.
- */
-fun analyzeImageQuality(image: Image, debayerConfig: DebayerConfig): ImageQualityResult {
-    val processedImage: Image
-    val fwhmScale: Double
-    if (debayerConfig.enabled) {
-        processedImage = image.debayer(
-            debayerConfig.bayerPattern,
-            interpolation = DebayerInterpolation.SuperPixelHalf,
-        )
-        fwhmScale = 2.0
-    } else {
-        processedImage = image
-        fwhmScale = 1.0
-    }
-
-    val stars = findStars(processedImage.stretchAutoSTF())
-
-    val medianFwhmX = stars.map { it.fwhmX * fwhmScale }.median()
-    val medianFwhmY = stars.map { it.fwhmY * fwhmScale }.median()
-    val medianFwhm = stars.map { (it.fwhmX + it.fwhmY) / 2.0 * fwhmScale }.median()
-
-    val medianValue = processedImage.values().median()
-    val medianRed = processedImage[Channel.Red].values().median()
-    val medianGreen = processedImage[Channel.Green].values().median()
-    val medianBlue = processedImage[Channel.Blue].values().median()
-
-    val laplacianStddev = processedImage.laplacianFilter().values().stddev()
-    val qualityScore = calculateQualityScore(medianFwhm, stars.size, laplacianStddev, medianValue)
-
-    return ImageQualityResult(
-        starCount = stars.size,
-        medianFwhmX = medianFwhmX,
-        medianFwhmY = medianFwhmY,
-        medianFwhm = medianFwhm,
-        medianValue = medianValue,
-        medianRed = medianRed,
-        medianGreen = medianGreen,
-        medianBlue = medianBlue,
-        laplacianStddev = laplacianStddev,
-        qualityScore = qualityScore,
-    )
-}

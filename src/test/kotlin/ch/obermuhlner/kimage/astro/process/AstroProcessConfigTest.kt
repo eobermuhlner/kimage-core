@@ -384,4 +384,19 @@ class AstroProcessConfigTest {
         assertNull(config.description)
         assertEquals(1, config.version)
     }
+
+    @Test
+    fun `AlignConfig reference options deserialize from YAML`() {
+        val config = Yaml().loadAs(
+            """
+            reference: Best
+            referenceFile: light_0005
+            """.trimIndent(),
+            AlignConfig::class.java
+        )
+        assertEquals(AlignReference.Best, config.reference)
+        assertEquals("light_0005", config.referenceFile)
+        assertEquals(AlignReference.First, AlignConfig().reference)
+        assertNull(AlignConfig().referenceFile)
+    }
 }
