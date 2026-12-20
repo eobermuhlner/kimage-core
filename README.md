@@ -1226,6 +1226,16 @@ stack:
                                # To disable preview generation entirely:
                                #   autoStretchPreview:
                                #     enabled: false
+  autoCrop:                     # Remove the ragged borders left by alignment
+    enabled: false              # Set true to activate
+    minCoverage: 1.0            # Fraction of frames that must cover each pixel (0.0-1.0]:
+                                #   1.0 = only pixels present in all frames
+                                #   lower values keep more of the image, with more noise at the borders
+                                # Crops to the largest rectangle that satisfies this. Only the input of the
+                                # enhance steps is cropped, the stacked files keep the full frame.
+                                # Coordinates in enhance (measure, regionOfInterest, crop, custom points)
+                                # then refer to the cropped image. The platesolve result follows the crop.
+                                # Not used in perFrame mode.
   drizzle:                      # Used only when algorithm: Drizzle
     scale: 2.0                  # Output grid scale factor (1.0 = native, 2.0 = double resolution)
     pixfrac: 0.7                # Drop size as fraction of input pixel side (0.0–1.0]

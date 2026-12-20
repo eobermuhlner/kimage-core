@@ -318,7 +318,13 @@ data class StackConfig(
     var tempDir: String? = null,
     var maxDiskSpaceBytes: String = "max",
     var drizzle: DrizzleConfig = DrizzleConfig(),
+    var autoCrop: AutoCropConfig = AutoCropConfig(),
     var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
+)
+
+data class AutoCropConfig(
+    var enabled: Boolean = false,
+    var minCoverage: Double = 1.0,
 )
 
 data class EnhanceConfig(
@@ -1072,6 +1078,10 @@ class AstroProcess(val config: ProcessConfig) {
             "stack.weighting ${config.stack.weighting} requires one of the algorithms ${StackAlgorithm.entries.filter { it.supportsWeights }.joinToString()}, but stack.algorithm is ${config.stack.algorithm}"
         }
 
+        require(config.stack.autoCrop.minCoverage > 0.0 && config.stack.autoCrop.minCoverage <= 1.0) {
+            "stack.autoCrop.minCoverage must be greater than 0 and at most 1, but is ${config.stack.autoCrop.minCoverage}"
+        }
+
         currentDir.absoluteFile.parentFile?.let {
             infoTokens[InfoTokens.parentDir.name] = it.name
         }
@@ -1712,7 +1722,21 @@ class AstroProcess(val config: ProcessConfig) {
                 ImageReader.read(outputStackedFile)
             }
             dirty = dirty || dirtyStacked
-            sourceRegistry["main"] = stackedImage
+
+            // The stacked file keeps the full frame, only the input of the enhance steps is cropped
+            val crop = if (config.stack.autoCrop.enabled) {
+                autoCropRectangle(alignedFiles, referenceImageWidth, referenceImageHeight, stackedImage)
+            } else {
+                null
+            }
+            fun autoCropped(image: Image): Image =
+                if (crop != null && image.width == stackedImage.width && image.height == stackedImage.height) {
+                    copyImage(image.crop(crop.x, crop.y, crop.width, crop.height))
+                } else {
+                    image
+                }
+            val mainImage = autoCropped(stackedImage)
+            sourceRegistry["main"] = mainImage
 
             // Multi-source enhancement: load stacked images for named sources
             for (source in config.sources ?: emptyList()) {
@@ -1722,12 +1746,12 @@ class AstroProcess(val config: ProcessConfig) {
                     it.extension == config.format.outputImageExtension
                 } ?: emptyList()
                 if (sourceStackFiles.isNotEmpty()) {
-                    sourceRegistry[source.name] = ImageReader.read(sourceStackFiles.first())
+                    sourceRegistry[source.name] = autoCropped(ImageReader.read(sourceStackFiles.first()))
                 }
             }
 
             val inputSourceName = config.enhance.input ?: "main"
-            val enhanceInputImage = sourceRegistry[inputSourceName] ?: stackedImage
+            val enhanceInputImage = sourceRegistry[inputSourceName] ?: mainImage
 
             // The platesolve was done on the reference frame, which has the geometry of the (non-drizzled) stacked image
             val stackedWcs = if (config.stack.algorithm == StackAlgorithm.Drizzle) {
@@ -1735,7 +1759,12 @@ class AstroProcess(val config: ProcessConfig) {
             } else {
                 wcsData
             }
-            val enhanceInputWcs = if (enhanceInputImage === stackedImage) stackedWcs else null
+            val mainWcs = if (crop == null) {
+                stackedWcs
+            } else {
+                stackedWcs?.transformPixels(PixelTransform.translate(-crop.x.toDouble(), -crop.y.toDouble()), crop.width, crop.height)
+            }
+            val enhanceInputWcs = if (enhanceInputImage === mainImage) mainWcs else null
 
             println()
             println("### Enhancing stacked image ...")
@@ -1827,6 +1856,38 @@ class AstroProcess(val config: ProcessConfig) {
                 processAnnotate(enhancedImage, infoTokens, enhancedWcs, config.annotate, config.output)
             }
         }
+    }
+
+    /** Returns the part of the [stackedImage] that is covered by enough aligned frames, or `null` to keep all of it. */
+    private fun autoCropRectangle(alignedFiles: List<File>, referenceWidth: Int, referenceHeight: Int, stackedImage: Image): CropRectangle? {
+        val transforms = alignedFiles.map { transformFileFor(it) }.filter { it.exists() }.map { loadTransformMatrix(it) }
+        val covered = coveredRectangle(referenceWidth, referenceHeight, transforms, config.stack.autoCrop.minCoverage)
+        if (covered == null) {
+            println("WARNING: No pixel is covered by enough frames, auto crop skipped")
+            return null
+        }
+
+        val rectangle = if (config.stack.algorithm == StackAlgorithm.Drizzle) {
+            // map the reference frame rectangle to the drizzled image, only keeping complete pixels
+            val drizzle = config.stack.drizzle
+            val scale = drizzle.scale.toDouble()
+            val cropX = if (drizzle.crop.enabled) drizzle.crop.x else 0
+            val cropY = if (drizzle.crop.enabled) drizzle.crop.y else 0
+            val left = ceil((covered.x - cropX) * scale).toInt().coerceAtLeast(0)
+            val top = ceil((covered.y - cropY) * scale).toInt().coerceAtLeast(0)
+            val right = floor((covered.x + covered.width - cropX) * scale).toInt().coerceAtMost(stackedImage.width)
+            val bottom = floor((covered.y + covered.height - cropY) * scale).toInt().coerceAtMost(stackedImage.height)
+            if (right <= left || bottom <= top) {
+                println("WARNING: The drizzle crop does not overlap the covered area, auto crop skipped")
+                return null
+            }
+            CropRectangle(left, top, right - left, bottom - top)
+        } else {
+            covered
+        }
+
+        println("Auto crop: ${rectangle.width}x${rectangle.height} at (${rectangle.x}, ${rectangle.y}) of ${stackedImage.width}x${stackedImage.height}")
+        return rectangle
     }
 
     fun processEnhance(
