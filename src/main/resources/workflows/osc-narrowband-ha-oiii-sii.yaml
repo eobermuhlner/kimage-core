@@ -84,50 +84,13 @@ enhance:
       valueRangeMin: 0.2        # Minimum value range for white balance
       valueRangeMax: 0.9        # Maximum value range for white balance
 
-  # Step 5: Initial Histogram Stretch - Bring out initial detail
-  - linearPercentile:
-      minPercentile: 0.0001     # Black point (lower = more aggressive)
-      maxPercentile: 0.9999     # White point (higher = more aggressive)
-    addToHighDynamicRange: true # Include this result in HDR processing
+  # Step 5: Stretch - one curve calculated from the image
+  - targetStretch:
+      look: Natural             # Natural (dark sky) or FaintDetail (brighter sky, more faint detail and noise)
+      # targetBackground: 0.12  # Overrides the sky level of the look
+      # targetHighlight: 0.85   # Overrides the highlight limit of the look
 
-  # Step 6: Adaptive Base Stretch - Image-adaptive non-linear stretch
-  # Narrowband data has sparse, low-background signal; autoStretch adapts correctly.
-  - autoStretch:
-      shadowClipping: 2.8       # Shadow clipping in sigma units (2.8 = standard)
-      targetBackground: 0.1     # Darker target for narrowband, leaving more room for sigmoid development
-      perChannel: false         # Apply same stretch to all channels (preserves colour)
-    addToHighDynamicRange: true # Include this result in HDR processing
-
-  # Steps 7-10: Multiple Sigmoid Applications - Build up contrast gradually
-  - sigmoid:
-      midpoint: 0.4             # Mid-tone targeting
-      strength: 1.1             # Gentle contrast increase
-    addToHighDynamicRange: true # Include in HDR
-  - sigmoid:
-      midpoint: 0.4             # Consistent mid-tone work
-      strength: 1.1
-    addToHighDynamicRange: true
-  - sigmoid:
-      midpoint: 0.4             # Continue building contrast
-      strength: 1.1
-    addToHighDynamicRange: true
-  - sigmoid:
-      midpoint: 0.4             # Further contrast refinement
-      strength: 1.1
-    addToHighDynamicRange: true
-
-  # Step 11: HDR Combination - Merge multiple enhancement results
-  - highDynamicRange:
-      contrastWeight: 0.2       # Weight for contrast enhancement (0.0-1.0)
-      saturationWeight: 0.1     # Weight for color saturation (0.0-1.0)
-      exposureWeight: 1.0       # Weight for exposure blending (0.0-2.0)
-
-  # Step 12: Final Sigmoid - Last contrast adjustment
-  - sigmoid:
-      midpoint: 0.3             # Final midpoint adjustment
-      strength: 1.1             # Final contrast polish
-
-  # Step 13: Noise Reduction - Clean up the final image
+  # Step 6: Noise Reduction - Clean up the final image
   - reduceNoise:
       thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
       thresholds:               # Multiple scales for different noise types
