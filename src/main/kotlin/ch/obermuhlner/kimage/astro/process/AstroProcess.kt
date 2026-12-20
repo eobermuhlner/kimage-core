@@ -11,6 +11,9 @@ import ch.obermuhlner.kimage.astro.background.*
 import ch.obermuhlner.kimage.astro.background.removePolynomialBackground
 import ch.obermuhlner.kimage.astro.color.adjustSaturation
 import ch.obermuhlner.kimage.astro.color.removeGreenNoise
+import ch.obermuhlner.kimage.astro.color.StretchLook
+import ch.obermuhlner.kimage.astro.color.levels
+import ch.obermuhlner.kimage.astro.color.stretchToTarget
 import ch.obermuhlner.kimage.astro.color.*
 import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionConfig
 import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionMode
@@ -372,6 +375,7 @@ data class EnhanceStepConfig(
     var remapChannels: RemapChannelsConfig? = null,
     var removeGreenNoise: RemoveGreenNoiseConfig? = null,
     var saturation: SaturationConfig? = null,
+    var targetStretch: TargetStretchConfig? = null,
     var addToHighDynamicRange: Boolean = false,
 ) {
     val type: EnhanceStepType
@@ -407,6 +411,7 @@ data class EnhanceStepConfig(
             remapChannels != null -> EnhanceStepType.RemapChannels
             removeGreenNoise != null -> EnhanceStepType.RemoveGreenNoise
             saturation != null -> EnhanceStepType.Saturation
+            targetStretch != null -> EnhanceStepType.TargetStretch
             else -> throw IllegalArgumentException("No enhancement step configuration found")
         }
 }
@@ -443,6 +448,7 @@ enum class EnhanceStepType {
     RemapChannels,
     RemoveGreenNoise,
     Saturation,
+    TargetStretch,
 }
 
 data class RemoveGreenNoiseConfig(
@@ -451,6 +457,15 @@ data class RemoveGreenNoiseConfig(
 
 data class SaturationConfig(
     var factor: Double = 1.0,
+)
+
+/** Stretches to a target background and highlight level, see [stretchToTarget]. Unset values come from [look]. */
+data class TargetStretchConfig(
+    var look: StretchLook = StretchLook.Natural,
+    var targetBackground: Double? = null,
+    var targetHighlight: Double? = null,
+    var shadowClipping: Double = 2.8,
+    var highlightPercentile: Double = 0.999,
 )
 
 data class HighDynamicRangeConfig(
@@ -1958,6 +1973,8 @@ class AstroProcess(val config: ProcessConfig) {
                         }
                     }
                 }
+                val levels = image.levels()
+                println("  Levels after $name: background %.3f, highlights %.3f".format(Locale.ROOT, levels.background, levels.highlight))
                 stepIndex++
             }
         }
@@ -2092,6 +2109,18 @@ class AstroProcess(val config: ProcessConfig) {
 
                     EnhanceStepType.Saturation -> {
                         it.adjustSaturation(enhanceStepConfig.saturation!!.factor)
+                    }
+
+                    EnhanceStepType.TargetStretch -> {
+                        val cfg = enhanceStepConfig.targetStretch!!
+                        val result = it.stretchToTarget(
+                            cfg.targetBackground ?: cfg.look.targetBackground,
+                            cfg.targetHighlight ?: cfg.look.targetHighlight,
+                            cfg.shadowClipping,
+                            cfg.highlightPercentile,
+                        )
+                        println("  Stretch: asinh strength %.1f, midtones %.4f".format(Locale.ROOT, result.asinhStrength, result.midtones))
+                        result.image
                     }
 
                     EnhanceStepType.Sigmoid -> {

@@ -1523,6 +1523,23 @@ output:
 
 ### Available Enhancement Step Types
 
+After every step the log shows the background level (median) and the highlights (99.9th percentile), both between 0 and 1.
+
+#### `targetStretch` — Stretch to a Target Background and Highlight Level
+Stretches a linear image in one step. The curve is calculated from the image, so the same settings give a similar
+brightness for different targets. Use it instead of a chain of stretch and `sigmoid` steps.
+```yaml
+- targetStretch:
+    look: Natural              # Natural     = dark sky (0.12), bright cores keep their detail (0.85)
+                               # FaintDetail = brighter sky (0.22) and highlights (0.95): shows more faint
+                               #               detail, but also more noise, and flattens the cores
+    # targetBackground: 0.12   # Overrides the background of the look
+    # targetHighlight: 0.85    # Overrides the highlight limit of the look
+    shadowClipping: 2.8        # Values below median - shadowClipping x sigma become black
+    highlightPercentile: 0.999 # Which percentile counts as highlight
+```
+The background reaches its target exactly. The highlights are only compressed if they would end up above their target.
+
 The enhancement pipeline supports these step types (use exactly one per step):
 
 - **`debayer`** - Convert Bayer pattern to RGB (uses RCD by default)
