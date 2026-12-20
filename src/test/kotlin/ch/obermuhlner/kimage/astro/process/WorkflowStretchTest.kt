@@ -19,6 +19,8 @@ class WorkflowStretchTest {
             assertEquals(expected, steps.map { it.type }, name)
             assertEquals(List(6) { true } + false, steps.map { it.addToHighDynamicRange }, name)
             assertEquals(0.1, steps[1].autoStretch!!.targetBackground, name)
+            assertEquals(0.1, steps.last().highDynamicRange!!.skyTarget, name)
+            assertEquals(0.75, steps.last().highDynamicRange!!.objectTarget, name)
         }
     }
 }

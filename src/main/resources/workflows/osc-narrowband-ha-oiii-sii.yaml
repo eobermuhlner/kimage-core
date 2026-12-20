@@ -121,6 +121,8 @@ enhance:
       contrastWeight: 0.2       # Weight for contrast enhancement (0.0-1.0)
       saturationWeight: 0.1     # Weight for color saturation (0.0-1.0)
       exposureWeight: 1.0       # Weight for exposure blending (0.0-2.0)
+      skyTarget: 0.1            # Calculate the autoStretch so that the sky ends up here
+      objectTarget: 0.75        # Weaken the sigmoids if needed, so the object does not get brighter than this
 
   # Step 13: Noise Reduction - Clean up the final image
   - reduceNoise:

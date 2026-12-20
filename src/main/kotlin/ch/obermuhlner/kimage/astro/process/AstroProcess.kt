@@ -473,6 +473,10 @@ data class HighDynamicRangeConfig(
     var contrastWeight: Double = 0.2,
     var saturationWeight: Double = 0.1,
     var exposureWeight: Double = 1.0,
+    /** If set, the autoStretch of the exposures is calculated so that the sky ends up at this brightness. */
+    var skyTarget: Double? = null,
+    /** If set together with [skyTarget], the sigmoids are weakened so that the object does not get brighter than this. */
+    var objectTarget: Double? = null,
 )
 
 data class SharpenConfig(
@@ -1980,8 +1984,10 @@ class AstroProcess(val config: ProcessConfig) {
         }
 
         val hdrSourceImages = mutableListOf<Image>()
+        val effectiveSteps = steps.toMutableList()
         for (enhanceStepIndex in steps.indices) {
-            val enhanceStepConfig = steps[enhanceStepIndex]
+            solveHdrTargets(image, effectiveSteps, enhanceStepIndex)
+            val enhanceStepConfig = effectiveSteps[enhanceStepIndex]
             if (!enhanceStepConfig.enabled) {
                 stepIndex++
                 continue
@@ -2318,6 +2324,21 @@ class AstroProcess(val config: ProcessConfig) {
             }
         }
         return EnhanceResult(image, dirty, wcs)
+    }
+
+    /** Calculates the settings of an HDR chain with targets, when its first exposure is the next step. */
+    private fun solveHdrTargets(image: Image, steps: MutableList<EnhanceStepConfig>, index: Int) {
+        fun isExposure(step: EnhanceStepConfig) = step.enabled && step.addToHighDynamicRange
+        if (!isExposure(steps[index]) || steps.subList(0, index).any { isExposure(it) }) return
+        val end = (index until steps.size).firstOrNull { steps[it].enabled && steps[it].highDynamicRange != null } ?: return
+        if (steps[end].highDynamicRange!!.skyTarget == null) return
+
+        val solved = solveHdrChain(image, steps.subList(index, end + 1).toList())
+        solved.forEachIndexed { offset, step -> steps[index + offset] = step }
+        val autoStretch = solved.firstNotNullOf { it.autoStretch }
+        val sigmoid = solved.firstNotNullOfOrNull { it.sigmoid }
+        println("HDR settings: autoStretch targetBackground %.3f".format(Locale.ROOT, autoStretch.targetBackground) +
+                (sigmoid?.let { ", sigmoid strength %.2f".format(Locale.ROOT, it.strength) } ?: ""))
     }
 
     private data class EnhanceResult(val image: Image, val dirty: Boolean, val wcs: Map<String, String>?)

@@ -211,6 +211,8 @@ enhance:
       contrastWeight: 0.2       # how much to favour the high-contrast snapshot
       saturationWeight: 0.1     # how much to boost colour saturation
       exposureWeight: 1.0       # how much to favour the best-exposed snapshot
+      skyTarget: 0.1            # calculate the autoStretch so that the sky ends up here
+      objectTarget: 0.75        # weaken the sigmoids if needed, so the object does not get brighter than this
 
   # Step 11 — Noise reduction: wavelet-based multi-scale denoise
   - reduceNoise:
@@ -492,7 +494,7 @@ enhance:
         targetBackground: 0.07   # Lower to darken (default 0.1)
 ```
 
-Typical range is 0.05 (dark/subtle) to 0.3 (bright). The subsequent `sigmoid` steps in the default pipeline fine-tune contrast and `highDynamicRange` then combines all of them; the sigmoids brighten the sky further, so the final sky is brighter than `targetBackground`.
+Typical range is 0.05 (dark/subtle) to 0.3 (bright). The subsequent `sigmoid` steps in the default pipeline fine-tune contrast and `highDynamicRange` then combines all of them; the sigmoids brighten the sky further, so the final sky is brighter than `targetBackground`. With `skyTarget` in `highDynamicRange` the `targetBackground` of the exposures is calculated instead, to land the final sky on `skyTarget`.
 
 ### Performance Issues
 
@@ -1626,6 +1628,20 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`deconvolve`** - Richardson-Lucy deconvolution to restore resolution
 - **`cosmeticCorrection`** - Remove hot/cold pixels
 - **`highDynamicRange`** - Combine multiple enhancement results
+
+  The steps marked with `addToHighDynamicRange: true` are the exposures; use at least 3-4 of them. The brightness of
+  the result depends on the brightness of the image and of the object, so the settings of the exposures can be calculated:
+  ```yaml
+  - highDynamicRange:
+      skyTarget: 0.1        # Sky brightness of the result (0-1, measured in the darkest 5% of areas without stars)
+      objectTarget: 0.75    # Optional: the brightness of the object (0.2% brightest areas without stars) is limited to this
+  ```
+  With `skyTarget`, the `targetBackground` of the `autoStretch` among the exposures is calculated (the configured value is
+  ignored). With `objectTarget` the `strength` of the sigmoids is lowered, if needed, until the object stays within the
+  limit; faint objects keep the configured strength. The chain is simulated on a reduced copy of the image
+  and checked on the full image. The log shows the result, for example
+  `HDR settings: autoStretch targetBackground 0.090, sigmoid strength 1.10`.
+  Only `linearPercentile`, `autoStretch` and `sigmoid` steps are allowed between the exposures.
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_highdynamicrange_after.png)
 
