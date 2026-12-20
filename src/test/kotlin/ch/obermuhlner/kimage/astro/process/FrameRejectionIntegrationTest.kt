@@ -60,7 +60,8 @@ class FrameRejectionIntegrationTest : AbstractAstroProcessIntegrationTest() {
     fun `rejection is enabled by default`() {
         val defaults = FrameRejectConfig()
         assertTrue(defaults.enabled)
-        assertEquals(1.3, defaults.maxFwhmRatio)
+        assertEquals(1.8, defaults.maxFwhmRatio)
+        assertEquals(0.5, defaults.minSnrRatio)
         assertEquals(0.8, defaults.minRoundnessRatio)
         assertEquals(0.5, defaults.minStarCountRatio)
         assertEquals(defaults, AlignConfig().reject)

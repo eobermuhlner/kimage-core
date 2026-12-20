@@ -282,11 +282,12 @@ enum class AlignReference {
  */
 data class FrameRejectConfig(
     var enabled: Boolean = true,
-    var maxFwhmRatio: Double = 1.3,
+    var maxFwhmRatio: Double = 1.8,
     var minRoundnessRatio: Double = 0.8,
     var minStarCountRatio: Double = 0.5,
+    var minSnrRatio: Double = 0.5,
 ) {
-    fun criteria() = RejectionCriteria(maxFwhmRatio, minRoundnessRatio, minStarCountRatio)
+    fun criteria() = RejectionCriteria(maxFwhmRatio, minRoundnessRatio, minStarCountRatio, minSnrRatio = minSnrRatio)
 }
 
 data class AlignConfig(

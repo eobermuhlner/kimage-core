@@ -310,9 +310,10 @@ The limits are relative to the median of the session, so they adapt to the optic
 align:
   reject:
     enabled: true
-    maxFwhmRatio: 1.3           # Reject frames with FWHM > 1.3 x median FWHM (soft stars)
+    maxFwhmRatio: 1.8           # Reject frames with FWHM > 1.8 x median FWHM (soft stars)
     minRoundnessRatio: 0.8      # Reject frames with roundness < 0.8 x median roundness (trailed stars)
     minStarCountRatio: 0.5      # Reject frames with fewer than 50% of the median star count (clouds, haze)
+    minSnrRatio: 0.5            # Reject frames with a star SNR below 50% of the median SNR (clouds, haze, bright sky)
 ```
 Run `kimage-astro-process stars` to see which frames would be rejected and why.
 Only put frames of the same target, filter and exposure time into one session, otherwise a whole group may be rejected
@@ -561,7 +562,7 @@ light001.fit : FWHM 3.28 px, roundness 0.91, 5148 stars (100 measured), SNR 454.
 The best frame is marked; `align.reference: Best` uses the same selection for the alignment reference.
 Frames that `align.reject` would reject are marked with the reason, for example:
 ```
-light042.fit : FWHM 5.09 px, roundness 0.80, 6012 stars (100 measured), ...  <- rejected: FWHM 5.09 > 1.30 x median FWHM 3.46
+light042.fit : FWHM 6.50 px, roundness 0.80, 6012 stars (100 measured), ...  <- rejected: FWHM 6.50 > 1.80 x median FWHM 3.46
 ```
 
 **Best Practices:**
@@ -1138,9 +1139,10 @@ align:
   referenceFile: null           # Name of the reference frame (e.g. "light_0005", extension optional), overrides reference
   reject:                       # Reject bad frames before alignment, limits relative to the session median
     enabled: true
-    maxFwhmRatio: 1.3           # Reject if FWHM > ratio x median FWHM (soft: seeing, focus, dew)
+    maxFwhmRatio: 1.8           # Reject if FWHM > ratio x median FWHM (soft: seeing, focus, dew)
     minRoundnessRatio: 0.8      # Reject if roundness < ratio x median roundness (trailed: wind, tracking)
     minStarCountRatio: 0.5      # Reject if star count < ratio x median star count (clouds, haze, twilight)
+    minSnrRatio: 0.5            # Reject if star SNR < ratio x median SNR (dimmed by clouds, bright sky); 0 = off
   starThreshold: 0.2            # Star detection threshold (0.1-0.5, lower = more stars)
                                 # Images are automatically pre-stretched before star detection,
                                 # so narrowband images do not need a lower starThreshold

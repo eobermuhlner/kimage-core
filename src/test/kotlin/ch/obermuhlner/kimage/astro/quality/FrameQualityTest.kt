@@ -194,8 +194,8 @@ class FrameQualityTest {
         assertTrue(sharp.score > elongated.score, "sharp ${sharp.score} > elongated ${elongated.score}")
     }
 
-    private fun quality(fwhm: Double, roundness: Double = 1.0, starCount: Int = 100) =
-        FrameQuality(starCount = starCount, measuredStarCount = minOf(starCount, 50), fwhm = fwhm, roundness = roundness, background = 0.1, noise = 0.01, snr = 50.0)
+    private fun quality(fwhm: Double, roundness: Double = 1.0, starCount: Int = 100, snr: Double = 50.0) =
+        FrameQuality(starCount = starCount, measuredStarCount = minOf(starCount, 50), fwhm = fwhm, roundness = roundness, background = 0.1, noise = 0.01, snr = snr)
 
     @Test
     fun `best frame has the best score`() {
@@ -246,6 +246,27 @@ class FrameQualityTest {
         val reasons = rejectFrames(listOf(quality(3.0, starCount = 200), quality(3.0, starCount = 210), quality(3.0, starCount = 90), quality(3.0, starCount = 190)), criteria)
         assertEquals(listOf(false, false, true, false), reasons.map { it != null })
         assertTrue(reasons[2]!!.contains("stars"), reasons[2])
+    }
+
+    @Test
+    fun `frames with little signal are rejected even if they are sharp and have enough stars`() {
+        // clouds dim the stars: median SNR 40, limit 20
+        val reasons = rejectFrames(listOf(quality(3.0, snr = 40.0), quality(2.8, snr = 6.0), quality(3.0, snr = 45.0), quality(3.0, snr = 21.0), quality(3.0, snr = 42.0)))
+        assertEquals(listOf(false, true, false, false, false), reasons.map { it != null })
+        assertTrue(reasons[1]!!.contains("SNR"), reasons[1])
+    }
+
+    @Test
+    fun `slightly soft frames with good signal are accepted by default`() {
+        // median FWHM 3.0, default limit 5.4
+        val reasons = rejectFrames(listOf(quality(3.0), quality(2.9), quality(5.3), quality(3.1), quality(3.0), quality(5.6)))
+        assertEquals(listOf(false, false, false, false, false, true), reasons.map { it != null })
+    }
+
+    @Test
+    fun `the SNR limit can be disabled`() {
+        val qualities = listOf(quality(3.0, snr = 40.0), quality(3.0, snr = 6.0), quality(3.0, snr = 45.0))
+        assertEquals(listOf<String?>(null, null, null), rejectFrames(qualities, RejectionCriteria(minSnrRatio = 0.0)))
     }
 
     private val noStars = FrameQuality(starCount = 0, measuredStarCount = 0, fwhm = Double.NaN, roundness = Double.NaN, background = 0.1, noise = 0.01, snr = Double.NaN)

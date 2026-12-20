@@ -93,12 +93,14 @@ fun selectBestFrame(qualities: List<FrameQuality>, minRelativeStarCount: Double 
  * @property maxFwhmRatio frames with a FWHM above this factor times the median FWHM are rejected (soft focus, bad seeing)
  * @property minRoundnessRatio frames with a roundness below this factor times the median roundness are rejected (trailed stars)
  * @property minStarCountRatio frames with fewer stars than this factor times the median star count are rejected (clouds, haze)
+ * @property minSnrRatio frames with a star SNR below this factor times the median SNR are rejected (clouds, haze, bright sky)
  */
 data class RejectionCriteria(
-    val maxFwhmRatio: Double = 1.3,
+    val maxFwhmRatio: Double = 1.8,
     val minRoundnessRatio: Double = 0.8,
     val minStarCountRatio: Double = 0.5,
     val minMeasuredStars: Int = 10,
+    val minSnrRatio: Double = 0.5,
 )
 
 /**
@@ -119,11 +121,14 @@ fun rejectFrames(qualities: List<FrameQuality>, criteria: RejectionCriteria = Re
     val medianFwhm = measured.map { it.fwhm }.medianOrNaN()
     val medianRoundness = measured.map { it.roundness }.medianOrNaN()
     val medianStarCount = qualities.map { it.starCount.toDouble() }.medianOrNaN()
+    val medianSnr = measured.map { it.snr }.medianOrNaN()
 
     return qualities.map { quality ->
         when {
             quality.measuredStarCount == 0 || !quality.fwhm.isFinite() || !quality.roundness.isFinite() ->
                 "no measurable stars"
+            quality.snr < criteria.minSnrRatio * medianSnr ->
+                String.format("SNR %.1f < %.0f%% of median SNR %.1f", quality.snr, criteria.minSnrRatio * 100, medianSnr)
             quality.starCount < criteria.minStarCountRatio * medianStarCount ->
                 String.format("%d stars < %.0f%% of median %.0f stars", quality.starCount, criteria.minStarCountRatio * 100, medianStarCount)
             quality.fwhm > criteria.maxFwhmRatio * medianFwhm ->

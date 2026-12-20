@@ -409,9 +409,10 @@ class AstroProcessConfigTest {
               maxFwhmRatio: 1.5
               minRoundnessRatio: 0.7
               minStarCountRatio: 0.3
+              minSnrRatio: 0.2
             """.trimIndent(),
             AlignConfig::class.java
         )
-        assertEquals(FrameRejectConfig(enabled = false, maxFwhmRatio = 1.5, minRoundnessRatio = 0.7, minStarCountRatio = 0.3), config.reject)
+        assertEquals(FrameRejectConfig(enabled = false, maxFwhmRatio = 1.5, minRoundnessRatio = 0.7, minStarCountRatio = 0.3, minSnrRatio = 0.2), config.reject)
     }
 }
