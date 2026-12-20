@@ -2175,7 +2175,7 @@ class AstroProcess(val config: ProcessConfig) {
                     }
 
                     EnhanceStepType.HighDynamicRange -> {
-                        highDynamicRange(hdrSourceImages.map { img -> { img } })
+                        combineHighDynamicRange(hdrSourceImages, enhanceStepConfig.highDynamicRange!!)
                     }
 
                     EnhanceStepType.CosmeticCorrection -> {

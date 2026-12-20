@@ -3,6 +3,8 @@ package ch.obermuhlner.kimage.astro.process
 import ch.obermuhlner.kimage.astro.color.stretchAutoSTF
 import ch.obermuhlner.kimage.astro.color.stretchLinearPercentile
 import ch.obermuhlner.kimage.astro.color.stretchSigmoidLike
+import ch.obermuhlner.kimage.core.huge.HugeMultiDimensionalFloatArray
+import ch.obermuhlner.kimage.core.huge.MultiDimensionalFloatArray
 import ch.obermuhlner.kimage.core.huge.SimpleMultiDimensionalFloatArray
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
@@ -52,6 +54,21 @@ fun hdrChainLevels(image: Image): ChainLevels {
     return ChainLevels(percentile(SKY_PERCENTILE), percentile(OBJECT_PERCENTILE))
 }
 
+/** Combines the exposures with the weights of the configuration. */
+fun combineHighDynamicRange(
+    exposures: List<Image>,
+    config: HighDynamicRangeConfig,
+    multiDimensionalFloatArraySupplier: ((Int, Int, Int) -> MultiDimensionalFloatArray)? = null,
+): Image = highDynamicRange(
+    exposures.map { exposure -> { exposure } },
+    saturationBlurRadius = config.saturationBlurRadius,
+    contrastWeight = config.contrastWeight,
+    saturationWeight = config.saturationWeight,
+    exposureWeight = config.exposureWeight,
+    multiDimensionalFloatArraySupplier = multiDimensionalFloatArraySupplier
+        ?: { d1, d2, d3 -> HugeMultiDimensionalFloatArray(d1, d2, d3) },
+)
+
 /** Runs the stretches of an HDR chain like the enhancement pipeline does. */
 fun applyHdrChain(image: Image, steps: List<EnhanceStepConfig>): Image {
     var current = image
@@ -63,10 +80,10 @@ fun applyHdrChain(image: Image, steps: List<EnhanceStepConfig>): Image {
             EnhanceStepType.AutoStretch ->
                 current.stretchAutoSTF(step.autoStretch!!.shadowClipping, step.autoStretch!!.targetBackground, step.autoStretch!!.perChannel)
             EnhanceStepType.Sigmoid -> current.stretchSigmoidLike(step.sigmoid!!.midpoint, step.sigmoid!!.strength)
-            EnhanceStepType.HighDynamicRange -> highDynamicRange(
-                exposures.map { exposure -> { exposure } },
-                multiDimensionalFloatArraySupplier = { d1, d2, d3 -> SimpleMultiDimensionalFloatArray(d1, d2, d3) },
-            )
+            EnhanceStepType.HighDynamicRange -> combineHighDynamicRange(
+                exposures,
+                step.highDynamicRange!!,
+            ) { d1, d2, d3 -> SimpleMultiDimensionalFloatArray(d1, d2, d3) }
             else -> throw IllegalArgumentException("highDynamicRange with skyTarget does not support the step ${step.type} between its exposures")
         }
         if (step.addToHighDynamicRange) exposures.add(current)
