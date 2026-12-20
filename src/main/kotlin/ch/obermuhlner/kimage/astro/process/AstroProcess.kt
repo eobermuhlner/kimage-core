@@ -8,6 +8,7 @@ import ch.obermuhlner.kimage.astro.annotate.DeepSkyObjects
 import ch.obermuhlner.kimage.astro.annotate.WCSConverter
 import ch.obermuhlner.kimage.astro.annotate.WCSParser
 import ch.obermuhlner.kimage.astro.background.*
+import ch.obermuhlner.kimage.astro.background.removePolynomialBackground
 import ch.obermuhlner.kimage.astro.color.adjustSaturation
 import ch.obermuhlner.kimage.astro.color.removeGreenNoise
 import ch.obermuhlner.kimage.astro.color.*
@@ -519,7 +520,13 @@ enum class DeconvolutionAlgorithm {
     Wiener
 }
 
+enum class BackgroundMethod { Interpolate, Polynomial }
+
 data class RemoveBackgroundConfig(
+    var method: BackgroundMethod = BackgroundMethod.Interpolate,
+    var degree: Int = 2,
+    var sampleGrid: Int = 16,
+    var kappa: Double = 2.0,
     var fixPoints: FixPointsConfig = FixPointsConfig(),
     var medianRadius: Int = 50,
     var power: Double = 1.5,
@@ -1972,10 +1979,19 @@ class AstroProcess(val config: ProcessConfig) {
                     }
 
                     EnhanceStepType.RemoveBackground -> {
-                        val fixPoints = getFixPoints(it, enhanceStepConfig.removeBackground!!.fixPoints)
-                        val fixPointValues = it.getFixPointValues(fixPoints, enhanceStepConfig.removeBackground!!.medianRadius)
-                        val background = it.interpolate(fixPointValues, power = enhanceStepConfig.removeBackground!!.power)
-                        it - background + enhanceStepConfig.removeBackground!!.offset
+                        val config = enhanceStepConfig.removeBackground!!
+                        when (config.method) {
+                            BackgroundMethod.Interpolate -> {
+                                val fixPoints = getFixPoints(it, config.fixPoints)
+                                val fixPointValues = it.getFixPointValues(fixPoints, config.medianRadius)
+                                val background = it.interpolate(fixPointValues, power = config.power)
+                                it - background + config.offset
+                            }
+                            BackgroundMethod.Polynomial -> {
+                                val customPoints = if (config.fixPoints.type == FixPointType.Custom) getFixPoints(it, config.fixPoints) else null
+                                it.removePolynomialBackground(config.degree, config.sampleGrid, config.medianRadius, config.kappa, config.offset, customPoints)
+                            }
+                        }
                     }
 
                     EnhanceStepType.AutoStretch -> {

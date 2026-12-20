@@ -1540,6 +1540,26 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
 - **`removeBackground`** - Remove background gradients
 
+  Two methods, selected with `method`:
+  - `Interpolate` (default): interpolates between the `fixPoints`, controlled by `power`.
+  - `Polynomial`: fits a smooth surface to a grid of sky samples, separately per channel. Samples that hit large stars or nebulae are excluded from the fit. Usually the better choice for light pollution gradients. Apply it to the linear image, before stretching.
+
+    ```yaml
+    - removeBackground:
+        method: Polynomial
+        degree: 2          # 1 = tilted plane, 2 = curved (default), up to 6; higher degrees can remove faint nebulosity
+        sampleGrid: 16     # sample points horizontally and vertically
+        medianRadius: 50   # radius of each sample box in pixels
+        kappa: 2.0         # samples further than this many standard deviations from the surface are excluded
+        offset: 0.01       # background brightness of the result
+        # fixPoints:       # optional: place the samples yourself instead of the grid
+        #   type: Custom
+        #   customPoints: [ { x: 100, y: 100 }, ... ]
+    ```
+
+    An object that fills most of the frame cannot be told apart from the background: use custom sample points or a low degree.
+
+
   ![before](docs/images/enhance_removebackground_before.png) → ![after](docs/images/enhance_removebackground_after.png)
 
 - **`autoStretch`** - Automatic STF (Screen Transfer Function) stretch; estimates background and noise from the image, then applies a Midtone Transfer Function to bring the background to a target brightness

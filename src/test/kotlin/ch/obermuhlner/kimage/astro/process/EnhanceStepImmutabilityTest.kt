@@ -74,6 +74,7 @@ class EnhanceStepImmutabilityTest {
     private fun stepCases(): List<Pair<String, EnhanceStepConfig>> = listOf(
         "debayer" to EnhanceStepConfig(debayer = DebayerConfig()),
         "removeGreenNoise" to EnhanceStepConfig(removeGreenNoise = RemoveGreenNoiseConfig()),
+        "removeBackground polynomial" to EnhanceStepConfig(removeBackground = RemoveBackgroundConfig(method = BackgroundMethod.Polynomial, degree = 1, sampleGrid = 4, medianRadius = 3)),
         "saturation" to EnhanceStepConfig(saturation = SaturationConfig(factor = 1.5)),
         "crop" to EnhanceStepConfig(crop = RectangleConfig(x = 2, y = 2, width = -2, height = -2)),
         "rotate 90" to EnhanceStepConfig(rotate = RotateConfig(90.0)),
