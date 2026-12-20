@@ -15,6 +15,7 @@ data class SmartInitDetection(
     val darkflatDirectory: String,
     val targetName: String?,
     val lightFileCount: Int,
+    val lightFileNames: List<String> = emptyList(),
 )
 
 private val KNOWN_IMAGE_EXTENSIONS = setOf("fit", "fits", "tif", "tiff", "jpg", "jpeg", "png", "cr2", "nef", "arw", "orf")
@@ -117,6 +118,7 @@ fun detectSmartInitConfig(workingDir: File = File(".")): SmartInitDetection {
         darkflatDirectory = darkflatDirectory,
         targetName = targetName,
         lightFileCount = lightFiles.size,
+        lightFileNames = lightFiles.map { it.nameWithoutExtension },
     )
 }
 
@@ -169,7 +171,37 @@ fun generateSmartConfigText(detection: SmartInitDetection, templateText: String)
         text = text.replace("    title: \"Object Name\"", "    title: \"${detection.targetName}\"")
     }
 
-    return text
+    return applyFilenameTokens(detection.lightFileNames, text)
+}
+
+/** ASIAIR names like `Light_M 42_180.0s_Bin1_533MC_gain100_20261217-002810_144deg_-10.0C_0001`. */
+private val ASIAIR_FILE_NAME = Regex(
+    """[^_]+_[^_]+_[\d.]+m?s_Bin\d+_[^_]+_gain\d+_\d{8}-\d{6}(_\d+deg)?_-?[\d.]+C_\d+"""
+)
+
+private val TOKENS_DISABLED = Regex("""(filenameTokens:[^\n]*\n\s*enabled:[ \t]*)false""")
+
+private fun applyFilenameTokens(fileNames: List<String>, templateText: String): String {
+    // templates that already enable tokens are left as they are
+    if (!TOKENS_DISABLED.containsMatchIn(templateText)) return templateText
+
+    val matches = fileNames.map { ASIAIR_FILE_NAME.matchEntire(it) }
+    val rotations = matches.map { it?.groups?.get(1) != null }.distinct()
+    if (fileNames.isNotEmpty() && matches.all { it != null } && rotations.size == 1) {
+        var text = TOKENS_DISABLED.replace(templateText) { "${it.groupValues[1]}true" }
+        if (rotations.single()) {
+            text = text.replace(Regex("""\n([ \t]*)- dateTime[^\r\n]*""")) {
+                "${it.value}${if ('\r' in text) "\r" else ""}\n${it.groupValues[1]}- rotation"
+            }
+        }
+        return text
+    }
+
+    // without tokens the output name must only use values that are always known
+    return templateText.replace(Regex("""outputName: "(\{targetName}[^"]*)"""")) {
+        val branch = if ("{branchName}" in it.groupValues[1]) "_{branchName}" else ""
+        "outputName: \"{firstInput}_{stackedCount}x_{calibration}$branch\""
+    }
 }
 
 fun printDetectionSummary(detection: SmartInitDetection) {

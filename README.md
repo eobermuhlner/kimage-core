@@ -116,6 +116,8 @@ Workflow templates are plain YAML files stored in a per-user directory. Running 
 | Windows | `%APPDATA%\kimage-astro-process\workflows\` |
 | Linux / macOS | `~/.config/kimage-astro-process/workflows/` |
 
+Bundled templates are installed there on first use. After an upgrade, `init` updates the copies you have not edited and keeps the ones you changed (delete a file to get the current version).
+
 To create your own workflow:
 1. Copy a bundled template as a starting point (e.g. `cp osc-broadband.yaml my-workflow.yaml`)
 2. Edit the YAML — any valid `kimage-astro-process.yaml` is a valid workflow file
@@ -213,6 +215,9 @@ output:
 | **Bayer pattern** | Reads `BAYERPAT` FITS header from the first light frame | `format.debayer.bayerPattern` |
 | **Debayer on/off** | Disabled for TIFF/PNG/JPEG (already RGB); disabled for 3-channel FITS | `format.debayer.enabled` |
 | **Target name** | Reads `OBJECT` FITS header from the first light frame | `annotate.decorate.title` |
+| **File name tokens** | All light frames have ASIAIR names (`Light_M 42_180.0s_Bin1_533MC_gain100_20261217-002810_144deg_-10.0C_0001`, rotation optional) | `format.filenameTokens.enabled`, `names` |
+
+With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{stackedCount}x_{calibration}`.
 
 Calibration is never explicitly disabled — the pipeline skips any calibration stage whose directory does not exist. If `init` writes a non-default directory name (e.g. `darkDirectory: darks`), it found that directory on disk; otherwise it writes the default name and the stage is silently skipped when that directory is absent.
 
