@@ -181,13 +181,38 @@ enhance:
         borderDistance: 100     # how far from the edge to sample
       localMedianRadius: 50
 
-  # Step 4 — Stretch: one curve calculated from the image, see "targetStretch"
-  - targetStretch:
-      look: Natural             # Natural = dark sky; FaintDetail = brighter sky, more faint detail and noise
-      # targetBackground: 0.12  # where the sky lands (0-1)
-      # targetHighlight: 0.85   # limit for the highlights (99.9th percentile)
+  # Step 4 — Linear percentile stretch: lift the black point gently
+  - linearPercentile:
+      minPercentile: 0.0001     # very conservative — preserves faint detail
+      maxPercentile: 0.9999
+    addToHighDynamicRange: true # snapshot this result for HDR combination later
 
-  # Step 5 — Noise reduction: wavelet-based multi-scale denoise
+  # Step 5 — autoStretch: adaptive non-linear stretch (PixInsight-compatible STF)
+  - autoStretch:
+      shadowClipping: 2.8       # black point = median − (2.8 × noise); raise for dark skies
+      targetBackground: 0.1     # where to land the sky background (0.05 dark … 0.3 bright)
+      perChannel: false         # false = luminance-based (preserves colour); true = per-channel
+    addToHighDynamicRange: true
+
+  # Steps 6–9 — Sigmoid ×4: build contrast gradually in the mid-tones
+  # midpoint 0.4 = work on the upper-mid range; strength 1.1 = gentle push each pass
+  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+    addToHighDynamicRange: true
+  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+    addToHighDynamicRange: true
+  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+    addToHighDynamicRange: true
+  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+    addToHighDynamicRange: true
+
+  # Step 10 — HDR combination: merge all addToHighDynamicRange snapshots
+  # Recovers highlight/shadow detail lost during stretching
+  - highDynamicRange:
+      contrastWeight: 0.2       # how much to favour the high-contrast snapshot
+      saturationWeight: 0.1     # how much to boost colour saturation
+      exposureWeight: 1.0       # how much to favour the best-exposed snapshot
+
+  # Step 11 — Noise reduction: wavelet-based multi-scale denoise
   - reduceNoise:
       thresholding: Soft        # Soft preserves detail better than Hard
       thresholds: [0.01, 0.001] # coarse noise, then fine noise
@@ -449,22 +474,25 @@ align:
 
 ### Final Image Brightness
 
-The default workflows stretch with `targetStretch`. The log shows the sky (background) and highlight levels after every step.
+Default workflows use `autoStretch` for the initial stretch. Brightness is controlled by `targetBackground` — where the sky background lands on a 0–1 scale after stretching:
 
-**Show more faint detail** (brighter sky, more visible noise, flatter cores):
+**Problem: Final image too dark**
 ```yaml
-- targetStretch:
-    look: FaintDetail
+enhance:
+  steps:
+    - autoStretch:
+        targetBackground: 0.15   # Raise to brighten (default 0.1)
 ```
 
-**Fine-tune the brightness:**
+**Problem: Final image too bright/blown out**
 ```yaml
-- targetStretch:
-    targetBackground: 0.08     # Sky level: lower is darker (Natural: 0.12, FaintDetail: 0.22)
-    targetHighlight: 0.8       # Highlight limit: lower keeps more detail in bright cores
+enhance:
+  steps:
+    - autoStretch:
+        targetBackground: 0.07   # Lower to darken (default 0.1)
 ```
 
-The `starless` workflow still stretches with `autoStretch`, where `targetBackground` sets the sky level.
+Typical range is 0.05 (dark/subtle) to 0.3 (bright). The subsequent `sigmoid` steps in the default pipeline fine-tune contrast and `highDynamicRange` then combines all of them; the sigmoids brighten the sky further, so the final sky is brighter than `targetBackground`.
 
 ### Performance Issues
 
