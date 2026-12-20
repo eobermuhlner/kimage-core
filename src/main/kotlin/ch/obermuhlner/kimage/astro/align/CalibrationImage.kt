@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.astro.align
 
+import ch.obermuhlner.kimage.util.Log
 import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
@@ -25,7 +26,7 @@ fun processCalibrationImages(
     outputImageExtension: String = "tif",
     debayerImage: (Image) -> Image = { img ->
         val badPixels = img[Channel.Red].findBayerBadPixels()
-        println("Found ${badPixels.size} bad pixels")
+        Log.info("Found ${badPixels.size} bad pixels")
         img.debayer(bayerPattern, badpixelCoords = badPixels)
     },
 ): Pair<Image?, Boolean> {
@@ -42,7 +43,7 @@ fun processCalibrationImages(
     val masterFileName = "master_${calibrationName}_${debayerName}.$outputImageExtension"
     val masterImageFile = imageDirectory.resolve(masterFileName)
     if (masterImageFile.isFile) {
-        println("Loading calibration $calibrationName image: $masterImageFile")
+        Log.info("Loading calibration $calibrationName image: $masterImageFile")
         return Pair(ImageReader.read(masterImageFile), dirty)
     }
 

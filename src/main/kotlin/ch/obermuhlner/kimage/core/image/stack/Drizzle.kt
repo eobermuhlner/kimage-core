@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.core.image.stack
 
+import ch.obermuhlner.kimage.util.Log
 import ch.obermuhlner.kimage.core.huge.HugeMultiDimensionalFloatArray
 import ch.obermuhlner.kimage.core.huge.MultiDimensionalFloatArray
 import java.io.File
@@ -156,7 +157,7 @@ private fun drizzleTwoPass(
 
     return if (requiredBytes <= maxDiskSpaceBytes) {
         val tempDirLabel = tempDir?.path ?: System.getProperty("java.io.tmpdir")
-        println("Drizzle: ${frames.size} frames x ${channels.size + 1} ch x ${outW}x${outH} (float) = ${formatBytes(requiredBytes)} -> single mmap (tempDir=$tempDirLabel)")
+        Log.info("Drizzle: ${frames.size} frames x ${channels.size + 1} ch x ${outW}x${outH} (float) = ${formatBytes(requiredBytes)} -> single mmap (tempDir=$tempDirLabel)")
         drizzleTwoPassFull(frames, firstImage, config, tempDir, channels, outW, outH, centerX, centerY, halfSize, cropOffsetX, cropOffsetY, weights, onImageLoaded)
     } else {
         // Tile height: how many output rows fit within the disk budget
@@ -168,7 +169,7 @@ private fun drizzleTwoPass(
         val numTiles = (outH + tileHeight - 1) / tileHeight
         val tileBytes = frames.size.toLong() * (channels.size + 1) * outW.toLong() * tileHeight * 4L
         val tempDirLabel = tempDir?.path ?: System.getProperty("java.io.tmpdir")
-        println("Drizzle: ${frames.size} frames x ${channels.size + 1} ch x ${outW}x${outH} (float) = ${formatBytes(requiredBytes)} -> $numTiles tiles x ${tileHeight} rows x ${formatBytes(tileBytes)}/tile (tempDir=$tempDirLabel)")
+        Log.info("Drizzle: ${frames.size} frames x ${channels.size + 1} ch x ${outW}x${outH} (float) = ${formatBytes(requiredBytes)} -> $numTiles tiles x ${tileHeight} rows x ${formatBytes(tileBytes)}/tile (tempDir=$tempDirLabel)")
         drizzleTwoPassTiled(frames, firstImage, config, tempDir, channels, outW, outH, centerX, centerY, halfSize, cropOffsetX, cropOffsetY, tileHeight, weights, onImageLoaded)
     }
 }
@@ -247,7 +248,7 @@ private fun drizzleTwoPassTiled(
         val yEnd = min(yStart + tileHeight, outH)
         val tilePixels = outW * (yEnd - yStart)
         tileIndex++
-        println("  Tile $tileIndex/$numTiles: output rows $yStart-${yEnd - 1} of $outH")
+        Log.info("  Tile $tileIndex/$numTiles: output rows $yStart-${yEnd - 1} of $outH")
 
         HugeMultiDimensionalFloatArray(frames.size, channels.size, tilePixels, tempDir = tempDir).use { perFrameFlux ->
         HugeMultiDimensionalFloatArray(frames.size, 1, tilePixels, tempDir = tempDir).use { perFrameWeight ->

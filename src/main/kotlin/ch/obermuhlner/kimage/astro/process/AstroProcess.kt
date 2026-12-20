@@ -60,6 +60,7 @@ import ch.obermuhlner.kimage.core.math.*
 import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
 import ch.obermuhlner.kimage.core.matrix.FloatMatrix
 import ch.obermuhlner.kimage.core.matrix.values.values
+import ch.obermuhlner.kimage.util.Log
 import ch.obermuhlner.kimage.util.elapsed
 import org.yaml.snakeyaml.Yaml
 import java.io.File
@@ -884,7 +885,6 @@ fun main(args: Array<String>) {
 
     when(command) {
         "process" -> {
-            println(yaml.dumpAsMap(config))
             AstroProcess(config).processAstro()
         }
         "config" -> {
@@ -991,10 +991,10 @@ class AstroProcess(val config: ProcessConfig) {
                 selection.best -> "  <- best"
                 else -> ""
             }
-            println("${file.name} : ${formatFrameQuality(quality)}$marker")
+            Log.info("${file.name} : ${formatFrameQuality(quality)}$marker")
         }
-        if (selection.rejected.isNotEmpty()) println("Rejected frames: ${selection.rejected.size} of ${files.size}")
-        selection.best?.let { println("Best reference frame: ${it.name}") }
+        if (selection.rejected.isNotEmpty()) Log.info("Rejected frames: ${selection.rejected.size} of ${files.size}")
+        selection.best?.let { Log.info("Best reference frame: ${it.name}") }
         return ImageAnalysis(files.zip(qualities), selection.best, selection.rejected)
     }
 
@@ -1053,7 +1053,7 @@ class AstroProcess(val config: ProcessConfig) {
 
         val fromCache = files.associateWith { fromCache(it) }
         val missing = files.filter { fromCache[it] == null }
-        if (missing.isNotEmpty()) println("Analyzing star quality of ${missing.size} frames (${files.size - missing.size} cached)")
+        if (missing.isNotEmpty()) Log.info("Analyzing star quality of ${missing.size} frames (${files.size - missing.size} cached)")
         val analyzed = missing.zip(elapsed("Analyzing star quality of ${missing.size} frames") { analyzeFrames(missing, cfaPattern) }).toMap()
         val qualities = files.map { fromCache[it] ?: analyzed.getValue(it) }
 
@@ -1077,7 +1077,7 @@ class AstroProcess(val config: ProcessConfig) {
         var reasons = if (config.align.reject.enabled) rejectFrames(qualities, config.align.reject.criteria()) else List(files.size) { null }
         reasons = reasons.mapIndexed { index, reason -> if (files[index] == keep) null else reason }
         if (reasons.all { it != null }) {
-            println("WARNING: All frames would be rejected, using all frames")
+            Log.info("WARNING: All frames would be rejected, using all frames")
             reasons = List(files.size) { null }
         }
         val acceptedIndices = files.indices.filter { reasons[it] == null }
@@ -1089,7 +1089,15 @@ class AstroProcess(val config: ProcessConfig) {
     private fun referenceSelectionMode(): String =
         if (config.align.referenceFile != null) "File" else config.align.reference.name
 
+    /** Runs the pipeline and logs to the console and to a timestamped file in `astro-process/logs`. */
     fun processAstro() {
+        Log.withFile(workingDirectory.resolve("astro-process/logs")) {
+            Log.info(Yaml().dumpAsMap(config))
+            processAstroSteps()
+        }
+    }
+
+    private fun processAstroSteps() {
         val infoTokens = mutableMapOf<String, String>()
         var dirty = false
         val currentDir = workingDirectory
@@ -1112,9 +1120,9 @@ class AstroProcess(val config: ProcessConfig) {
         var dark: Image? = null
 
         if (config.calibrate.enabled) {
-            println("### Processing calibration images ...")
+            Log.info("### Processing calibration images ...")
 
-            println()
+            Log.info()
             val (biasResult, dirtyBias) = elapsed("Processing bias frames") {
                 processCalibrationImages(
                     "bias",
@@ -1135,7 +1143,7 @@ class AstroProcess(val config: ProcessConfig) {
             }
             dirty = dirty || dirtyBias
 
-            println()
+            Log.info()
             val (flatResult, dirtyFlat) = elapsed("Processing flat frames") {
                 processCalibrationImages(
                     "flat",
@@ -1156,7 +1164,7 @@ class AstroProcess(val config: ProcessConfig) {
             }
             dirty = dirty || dirtyFlat
 
-            println()
+            Log.info()
             val (darkflatResult, dirtyDarkFlat) = elapsed("Processing darkflat frames") {
                 processCalibrationImages(
                     "darkflat",
@@ -1177,7 +1185,7 @@ class AstroProcess(val config: ProcessConfig) {
             }
             dirty = dirty || dirtyDarkFlat
 
-            println()
+            Log.info()
             val (darkResult, dirtyDark) = elapsed("Processing dark frames") {
                 processCalibrationImages(
                     "dark",
@@ -1198,16 +1206,16 @@ class AstroProcess(val config: ProcessConfig) {
             }
             dirty = dirty || dirtyDark
 
-            println()
-            println("Images used for calibration:")
-            if (bias != null) println("- bias frame")
-            if (dark != null) println("- dark frame")
-            if (darkflat != null) println("- darkflat frame")
-            if (flat != null) println("- flat frame")
-            if (bias == null && dark == null && darkflat == null && flat == null) println("- no calibration frames used ")
+            Log.info()
+            Log.info("Images used for calibration:")
+            if (bias != null) Log.info("- bias frame")
+            if (dark != null) Log.info("- dark frame")
+            if (darkflat != null) Log.info("- darkflat frame")
+            if (flat != null) Log.info("- flat frame")
+            if (bias == null && dark == null && darkflat == null && flat == null) Log.info("- no calibration frames used ")
         } else {
-            println("### Calibration disabled - skipping bias/dark/flat/darkflat frames")
-            println("- no calibration frames used ")
+            Log.info("### Calibration disabled - skipping bias/dark/flat/darkflat frames")
+            Log.info("- no calibration frames used ")
         }
 
         val files = currentDir.listFiles() ?: return
@@ -1218,24 +1226,24 @@ class AstroProcess(val config: ProcessConfig) {
 
         flat?.let { rawFlat ->
             when {
-                darkflat != null -> println("Subtracting darkflat from flat")
-                bias != null -> println("Subtracting bias from flat")
+                darkflat != null -> Log.info("Subtracting darkflat from flat")
+                bias != null -> Log.info("Subtracting bias from flat")
             }
-            println("Normalizing flat")
+            Log.info("Normalizing flat")
             val bayerMosaic = config.format.debayer.enabled && !config.calibrate.debayer.enabled
             flat = prepareMasterFlat(rawFlat, bias, darkflat, bayerMosaic)
         }
 
         var inputFiles = files.filter { it.extension == config.format.inputImageExtension }.filterNotNull().sorted()
         if (config.quick) {
-            println()
-            println("Quick mode: only processing ${config.quickCount} input file")
+            Log.info()
+            Log.info("Quick mode: only processing ${config.quickCount} input file")
             inputFiles = inputFiles.take(config.quickCount)
         }
 
         infoTokens[InfoTokens.inputCount.name] = inputFiles.size.toString()
         if (inputFiles.isEmpty()) {
-            println("No input files found with extension '${config.format.inputImageExtension}' in $currentDir")
+            Log.info("No input files found with extension '${config.format.inputImageExtension}' in $currentDir")
             return
         }
         inputFiles[0].let {
@@ -1249,8 +1257,8 @@ class AstroProcess(val config: ProcessConfig) {
             }
         }
 
-        println()
-        println("### Calibrating ${inputFiles.size} images ...")
+        Log.info()
+        Log.info("### Calibrating ${inputFiles.size} images ...")
 
         var dirtyCalibrated = false
         val dirtyCalibratedFiles = mutableSetOf<File>()
@@ -1264,8 +1272,8 @@ class AstroProcess(val config: ProcessConfig) {
                 dirtyCalibrated = true
                 dirtyCalibratedFiles.add(outputFile)
 
-                println()
-                println("Loading $inputFile")
+                Log.info()
+                Log.info("Loading $inputFile")
                 var light = elapsed("Reading light frame $inputFile") { ImageReader.read(inputFile) }
 
                 if (config.format.debayer.enabled && config.calibrate.debayer.enabled) {
@@ -1293,15 +1301,15 @@ class AstroProcess(val config: ProcessConfig) {
                     light.applyEach { v -> clamp(v, 0.0, 1.0) }
                 }
 
-                println("Saving $outputFile")
+                Log.info("Saving $outputFile")
                 elapsed("Writing calibrated light frame") { ImageWriter.write(light, outputFile) }
 
                 if (config.calibrate.autoStretchPreview.enabled) {
                     val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
                     if (previewFile.exists()) {
-                        println("Calibrated preview already exists: $previewFile")
+                        Log.info("Calibrated preview already exists: $previewFile")
                     } else {
-                        println("Saving calibrated preview $previewFile")
+                        Log.info("Saving calibrated preview $previewFile")
                         val previewImage = light.stretchAutoSTF(
                             config.calibrate.autoStretchPreview.shadowClipping,
                             config.calibrate.autoStretchPreview.targetBackground,
@@ -1310,15 +1318,15 @@ class AstroProcess(val config: ProcessConfig) {
                         ImageWriter.write(previewImage, previewFile)
                     }
                 } else {
-                    println("Skipping calibrated preview (autoStretchPreview disabled)")
+                    Log.info("Skipping calibrated preview (autoStretchPreview disabled)")
                 }
 
                 outputFile
             }
         }
 
-        println()
-        println("### Normalizing backgrounds for ${calibratedFiles.size} images ...")
+        Log.info()
+        Log.info("### Normalizing backgrounds for ${calibratedFiles.size} images ...")
 
         var dirtyNormalized = false
         val dirtyNormalizedFiles = mutableSetOf<File>()
@@ -1344,7 +1352,7 @@ class AstroProcess(val config: ProcessConfig) {
                                 }
                                 for (channel in light.channels) {
                                     val median = light[channel].values().median()
-                                    println("Background $channel: $median")
+                                    Log.info("Background $channel: $median")
                                     minBg[channel] = minBg[channel]?.let { min(it, median) } ?: median
                                 }
                             }
@@ -1367,8 +1375,8 @@ class AstroProcess(val config: ProcessConfig) {
                 dirtyNormalized = true
                 dirtyNormalizedFiles.add(outputFile)
 
-                println()
-                println("Loading calibrated $calibratedFile")
+                Log.info()
+                Log.info("Loading calibrated $calibratedFile")
                 var light = elapsed("Reading calibrated frame") { ImageReader.read(calibratedFile) }
 
                 if (config.normalizeBackground.neutralize.enabled) {
@@ -1396,7 +1404,7 @@ class AstroProcess(val config: ProcessConfig) {
 
                 light.applyEach { v -> clamp(v, 0.0, 1.0) }
 
-                println("Saving $outputFile")
+                Log.info("Saving $outputFile")
                 elapsed("Writing normalized frame") { ImageWriter.write(light, outputFile) }
                 outputFile
             }
@@ -1405,8 +1413,8 @@ class AstroProcess(val config: ProcessConfig) {
         }
         dirty = dirty || dirtyNormalized
 
-        println()
-        println("### Aligning ${preAlignFiles.size} images ...")
+        Log.info()
+        Log.info("### Aligning ${preAlignFiles.size} images ...")
 
         val alignedOutputDir = currentDir.resolve(config.align.alignedOutputDirectory)
         alignedOutputDir.mkdirs()
@@ -1428,14 +1436,14 @@ class AstroProcess(val config: ProcessConfig) {
                     selection.best -> "  <- best"
                     else -> ""
                 }
-                println("${file.name} : ${formatFrameQuality(qualities[index])}$marker")
+                Log.info("${file.name} : ${formatFrameQuality(qualities[index])}$marker")
             }
             FrameSelection(selection.accepted, selection.rejected, selection.best, preAlignFiles.map { it.nameWithoutExtension }.zip(qualities).toMap())
         } else {
             FrameSelection(preAlignFiles, emptyMap(), null)
         }
         if (frameSelection.rejected.isNotEmpty()) {
-            println("Rejected ${frameSelection.rejected.size} of ${preAlignFiles.size} frames")
+            Log.info("Rejected ${frameSelection.rejected.size} of ${preAlignFiles.size} frames")
         }
         val acceptedFiles = frameSelection.accepted
         // remove aligned results of rejected frames, the aligned directory contains exactly the frames that are stacked
@@ -1458,9 +1466,9 @@ class AstroProcess(val config: ProcessConfig) {
         }
         val referenceChanged = previousReference != referenceCalibratedFile.nameWithoutExtension
         if (referenceChanged) {
-            println("Reference changed from $previousReference to ${referenceCalibratedFile.nameWithoutExtension}, aligning all frames")
+            Log.info("Reference changed from $previousReference to ${referenceCalibratedFile.nameWithoutExtension}, aligning all frames")
         }
-        println("Alignment reference: $referenceCalibratedFile")
+        Log.info("Alignment reference: $referenceCalibratedFile")
 
         val correctedTargetConfig = resolvedTarget(config.target)
 
@@ -1473,8 +1481,8 @@ class AstroProcess(val config: ProcessConfig) {
         val referenceInputFile = inputFiles.firstOrNull { it.nameWithoutExtension == referenceCalibratedFile.nameWithoutExtension } ?: inputFiles[0]
         val wcsData: Map<String, String>? = referenceInputFile.let { referenceInputFile ->
             if (config.platesolve.enabled) {
-                println()
-                println("### Platesolve reference image ...")
+                Log.info()
+                Log.info("### Platesolve reference image ...")
 
                 val plateSolver = plateSolverFactory(config.platesolve)
 
@@ -1494,10 +1502,10 @@ class AstroProcess(val config: ProcessConfig) {
         }
 
         if (wcsData != null) {
-            println()
-            println("Platesolved:")
+            Log.info()
+            Log.info("Platesolved:")
             wcsData.forEach {
-                println("  wcs.${it.key} = ${it.value}")
+                Log.info("  wcs.${it.key} = ${it.value}")
                 infoTokens["wcs." + it.key] = it.value
             }
 
@@ -1518,8 +1526,8 @@ class AstroProcess(val config: ProcessConfig) {
         var referenceImageWidth = 0
         var referenceImageHeight = 0
 
-        println()
-        println("Loading reference $referenceCalibratedFile")
+        Log.info()
+        Log.info("Loading reference $referenceCalibratedFile")
         val referenceLight = ImageReader.read(referenceCalibratedFile)
 
         elapsed("Finding reference stars") {
@@ -1537,8 +1545,8 @@ class AstroProcess(val config: ProcessConfig) {
                     return@mapNotNull outputFile
                 }
 
-                println()
-                println("Loading $calibratedFile")
+                Log.info()
+                Log.info("Loading $calibratedFile")
                 val light = ImageReader.read(calibratedFile)
 
                 val alignedImage = if (calibratedFile == referenceCalibratedFile) {
@@ -1556,7 +1564,7 @@ class AstroProcess(val config: ProcessConfig) {
                         )
                     }
                     if (transform != null) {
-                        println(message = formatTransformation(decomposeTransformationMatrix(transform)))
+                        Log.info(message = formatTransformation(decomposeTransformationMatrix(transform)))
                         saveTransformMatrix(transform, transformFileFor(outputFile))
 
                         elapsed("Applying transformation to image") {
@@ -1569,15 +1577,15 @@ class AstroProcess(val config: ProcessConfig) {
 
                 if (alignedImage != null) {
                     dirtyAligned = true
-                    println("Saving $outputFile")
+                    Log.info("Saving $outputFile")
                     ImageWriter.write(alignedImage, outputFile)
 
                     if (config.align.autoStretchPreview.enabled) {
                         val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
                         if (previewFile.exists()) {
-                            println("Aligned preview already exists: $previewFile")
+                            Log.info("Aligned preview already exists: $previewFile")
                         } else {
-                            println("Saving aligned preview $previewFile")
+                            Log.info("Saving aligned preview $previewFile")
                             val previewImage = alignedImage.stretchAutoSTF(
                                 config.align.autoStretchPreview.shadowClipping,
                                 config.align.autoStretchPreview.targetBackground,
@@ -1586,12 +1594,12 @@ class AstroProcess(val config: ProcessConfig) {
                             ImageWriter.write(previewImage, previewFile)
                         }
                     } else {
-                        println("Skipping aligned preview (autoStretchPreview disabled)")
+                        Log.info("Skipping aligned preview (autoStretchPreview disabled)")
                     }
 
                     outputFile
                 } else {
-                    println("Failed to align $calibratedFile")
+                    Log.info("Failed to align $calibratedFile")
                     null
                 }
             }
@@ -1602,8 +1610,8 @@ class AstroProcess(val config: ProcessConfig) {
         val sourceRegistry = mutableMapOf<String, Image>()
 
         if (config.stack.perFrame) {
-            println()
-            println("### Per-frame mode: processing ${alignedFiles.size} aligned images individually ...")
+            Log.info()
+            Log.info("### Per-frame mode: processing ${alignedFiles.size} aligned images individually ...")
             infoTokens[InfoTokens.stackedCount.name] = alignedFiles.size.toString()
 
             for ((frameIndex, alignedFile) in alignedFiles.withIndex()) {
@@ -1615,8 +1623,8 @@ class AstroProcess(val config: ProcessConfig) {
                     .resolve(alignedFile.nameWithoutExtension)
                 frameCacheDir.mkdirs()
 
-                println()
-                println("### Enhancing frame ${frameIndex + 1}/${alignedFiles.size}: $alignedFile ...")
+                Log.info()
+                Log.info("### Enhancing frame ${frameIndex + 1}/${alignedFiles.size}: $alignedFile ...")
                 val (enhancedImage, _, enhancedWcs) = processEnhanceSteps(
                     frameImage, dirty, config.enhance.steps, config.format, config.enhance, frameCacheDir, sourceRegistry, wcsData
                 )
@@ -1624,8 +1632,8 @@ class AstroProcess(val config: ProcessConfig) {
                 processAnnotate(enhancedImage, frameInfoTokens, enhancedWcs, config.annotate, config.output)
             }
         } else {
-            println()
-            println("### Stacking ${alignedFiles.size} aligned images ...")
+            Log.info()
+            Log.info("### Stacking ${alignedFiles.size} aligned images ...")
             infoTokens[InfoTokens.stackedCount.name] = alignedFiles.size.toString()
 
             var dirtyStacked = false
@@ -1638,7 +1646,7 @@ class AstroProcess(val config: ProcessConfig) {
                 } else {
                     val qualities = alignedFiles.map { frameSelection.qualities.getValue(it.nameWithoutExtension) }
                     frameWeights(qualities, config.stack.weighting).also { weights ->
-                        alignedFiles.zip(weights).forEach { (file, weight) -> println("Weight %s : %.3f".format(file.name, weight)) }
+                        alignedFiles.zip(weights).forEach { (file, weight) -> Log.info("Weight %s : %.3f".format(file.name, weight)) }
                     }
                 }
                 val outputStackedMaxFile = currentDir
@@ -1664,7 +1672,7 @@ class AstroProcess(val config: ProcessConfig) {
                             ?: error("No unaligned file found for ${alignedFile.name}")
                         val transform = loadTransformMatrix(transformFileFor(alignedFile))
                         val imageSupplier: () -> Image = {
-                            println("Loading $preAlignFile for drizzle")
+                            Log.info("Loading $preAlignFile for drizzle")
                             ImageReader.read(preAlignFile)
                         }
                         imageSupplier to transform
@@ -1673,7 +1681,7 @@ class AstroProcess(val config: ProcessConfig) {
                 }
             } else {val alignedFileSuppliers = alignedFiles.map {
                     {
-                        println("Loading $it")
+                        Log.info("Loading $it")
                         val image = ImageReader.read(it)
                         accumulateMax(image)
                         maskPixelsOutsideAlignedFrame(image, it)
@@ -1694,15 +1702,15 @@ class AstroProcess(val config: ProcessConfig) {
                     }
                 }
 
-                println("Saving $outputStackedFile")
+                Log.info("Saving $outputStackedFile")
                 ImageWriter.write(stackedImage, outputStackedFile)
 
                 if (config.stack.autoStretchPreview.enabled) {
                     val previewFile = outputStackedFile.parentFile.resolve("${outputStackedFile.nameWithoutExtension}_preview.jpg")
                     if (previewFile.exists()) {
-                        println("Stacked preview already exists: $previewFile")
+                        Log.info("Stacked preview already exists: $previewFile")
                     } else {
-                        println("Saving stacked preview $previewFile")
+                        Log.info("Saving stacked preview $previewFile")
                         val previewImage = stackedImage.stretchAutoSTF(
                             config.stack.autoStretchPreview.shadowClipping,
                             config.stack.autoStretchPreview.targetBackground,
@@ -1711,19 +1719,19 @@ class AstroProcess(val config: ProcessConfig) {
                         ImageWriter.write(previewImage, previewFile)
                     }
                 } else {
-                    println("Skipping stacked preview (autoStretchPreview disabled)")
+                    Log.info("Skipping stacked preview (autoStretchPreview disabled)")
                 }
 
                 stackedMaxImage?.let {
-                    println("Saving $outputStackedMaxFile")
+                    Log.info("Saving $outputStackedMaxFile")
                     ImageWriter.write(it, outputStackedMaxFile)
 
                     if (config.stack.autoStretchPreview.enabled) {
                         val maxPreviewFile = outputStackedMaxFile.parentFile.resolve("${outputStackedMaxFile.nameWithoutExtension}_preview.jpg")
                         if (maxPreviewFile.exists()) {
-                            println("Max-stacked preview already exists: $maxPreviewFile")
+                            Log.info("Max-stacked preview already exists: $maxPreviewFile")
                         } else {
-                            println("Saving max-stacked preview $maxPreviewFile")
+                            Log.info("Saving max-stacked preview $maxPreviewFile")
                             val maxPreviewImage = it.stretchAutoSTF(
                                 config.stack.autoStretchPreview.shadowClipping,
                                 config.stack.autoStretchPreview.targetBackground,
@@ -1732,13 +1740,13 @@ class AstroProcess(val config: ProcessConfig) {
                             ImageWriter.write(maxPreviewImage, maxPreviewFile)
                         }
                     } else {
-                        println("Skipping max-stacked preview (autoStretchPreview disabled)")
+                        Log.info("Skipping max-stacked preview (autoStretchPreview disabled)")
                     }
                 }
 
                 stackedImage
             } else {
-                println("Stacked image already exists: $outputStackedFile")
+                Log.info("Stacked image already exists: $outputStackedFile")
                 ImageReader.read(outputStackedFile)
             }
             dirty = dirty || dirtyStacked
@@ -1786,9 +1794,9 @@ class AstroProcess(val config: ProcessConfig) {
             }
             val enhanceInputWcs = if (enhanceInputImage === mainImage) mainWcs else null
 
-            println()
-            println("### Enhancing stacked image ...")
-            println()
+            Log.info()
+            Log.info("### Enhancing stacked image ...")
+            Log.info()
 
             if (!config.enhance.branches.isNullOrEmpty()) {
                 val (commonImage, commonDirty, commonWcs) = if (config.enhance.steps.isNotEmpty()) {
@@ -1848,8 +1856,8 @@ class AstroProcess(val config: ProcessConfig) {
                         val branchInfoTokens = infoTokens.toMutableMap()
                         branchInfoTokens[InfoTokens.branchName.name] = branchName
 
-                        println()
-                        println("### Writing output images for branch '${branch.name}' ...")
+                        Log.info()
+                        Log.info("### Writing output images for branch '${branch.name}' ...")
                         processOutput(branchImage, branchInfoTokens, config.output)
                         processAnnotate(branchImage, branchInfoTokens, branchWcs, config.annotate, config.output)
                     }
@@ -1865,14 +1873,14 @@ class AstroProcess(val config: ProcessConfig) {
                     processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs)
                 }
 
-                println()
-                println("### Writing output images ...")
-                println()
+                Log.info()
+                Log.info("### Writing output images ...")
+                Log.info()
                 processOutput(enhancedImage, infoTokens, config.output)
 
-                println()
-                println("### Annotating image ...")
-                println()
+                Log.info()
+                Log.info("### Annotating image ...")
+                Log.info()
                 processAnnotate(enhancedImage, infoTokens, enhancedWcs, config.annotate, config.output)
             }
         }
@@ -1883,7 +1891,7 @@ class AstroProcess(val config: ProcessConfig) {
         val transforms = alignedFiles.map { transformFileFor(it) }.filter { it.exists() }.map { loadTransformMatrix(it) }
         val covered = coveredRectangle(referenceWidth, referenceHeight, transforms, config.stack.autoCrop.minCoverage)
         if (covered == null) {
-            println("WARNING: No pixel is covered by enough frames, auto crop skipped")
+            Log.info("WARNING: No pixel is covered by enough frames, auto crop skipped")
             return null
         }
 
@@ -1898,7 +1906,7 @@ class AstroProcess(val config: ProcessConfig) {
             val right = floor((covered.x + covered.width - cropX) * scale).toInt().coerceAtMost(stackedImage.width)
             val bottom = floor((covered.y + covered.height - cropY) * scale).toInt().coerceAtMost(stackedImage.height)
             if (right <= left || bottom <= top) {
-                println("WARNING: The drizzle crop does not overlap the covered area, auto crop skipped")
+                Log.info("WARNING: The drizzle crop does not overlap the covered area, auto crop skipped")
                 return null
             }
             CropRectangle(left, top, right - left, bottom - top)
@@ -1906,7 +1914,7 @@ class AstroProcess(val config: ProcessConfig) {
             covered
         }
 
-        println("Auto crop: ${rectangle.width}x${rectangle.height} at (${rectangle.x}, ${rectangle.y}) of ${stackedImage.width}x${stackedImage.height}")
+        Log.info("Auto crop: ${rectangle.width}x${rectangle.height} at (${rectangle.x}, ${rectangle.y}) of ${stackedImage.width}x${stackedImage.height}")
         return rectangle
     }
 
@@ -1971,14 +1979,14 @@ class AstroProcess(val config: ProcessConfig) {
                                 histogram.add(image[Channel.Gray])
                                 for (percentile in listOf(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99)) {
                                     val percentileInt = (percentile * 100 + 0.5).toInt()
-                                    println("    percentile ${percentileInt}% : ${histogram.estimatePercentile(percentile)}")
+                                    Log.info("    percentile ${percentileInt}% : ${histogram.estimatePercentile(percentile)}")
                                 }
                             }
                         }
                     }
                 }
                 val levels = image.levels()
-                println("  Levels after $name: background %.3f, highlights %.3f".format(Locale.ROOT, levels.background, levels.highlight))
+                Log.info("  Levels after $name: background %.3f, highlights %.3f".format(Locale.ROOT, levels.background, levels.highlight))
                 stepIndex++
             }
         }
@@ -2006,7 +2014,7 @@ class AstroProcess(val config: ProcessConfig) {
                                 gradientThresholdFactor = debayerConfig.badPixelGradientThresholdFactor,
                                 steepCountThresholdFactor = debayerConfig.badPixelSteepCountThresholdFactor,
                             )
-                            println("Found ${badPixels.size} bad pixels")
+                            Log.info("Found ${badPixels.size} bad pixels")
                             badPixels
                         } else {
                             emptySet()
@@ -2125,7 +2133,7 @@ class AstroProcess(val config: ProcessConfig) {
                             cfg.shadowClipping,
                             cfg.highlightPercentile,
                         )
-                        println("  Stretch: asinh strength %.1f, midtones %.4f".format(Locale.ROOT, result.asinhStrength, result.midtones))
+                        Log.info("  Stretch: asinh strength %.1f, midtones %.4f".format(Locale.ROOT, result.asinhStrength, result.midtones))
                         result.image
                     }
 
@@ -2311,7 +2319,7 @@ class AstroProcess(val config: ProcessConfig) {
             if (wcs != null) {
                 val pixelTransform = enhanceStepPixelTransform(enhanceStepConfig, stepInputWidth, stepInputHeight, image.width, image.height)
                 wcs = if (pixelTransform == null) {
-                    println("WARNING: Step $type changed the image size, the platesolve result can no longer be used")
+                    Log.info("WARNING: Step $type changed the image size, the platesolve result can no longer be used")
                     null
                 } else if (pixelTransform == PixelTransform.IDENTITY) {
                     wcs
@@ -2337,7 +2345,7 @@ class AstroProcess(val config: ProcessConfig) {
         solved.forEachIndexed { offset, step -> steps[index + offset] = step }
         val autoStretch = solved.firstNotNullOf { it.autoStretch }
         val sigmoid = solved.firstNotNullOfOrNull { it.sigmoid }
-        println("HDR settings: autoStretch targetBackground %.3f".format(Locale.ROOT, autoStretch.targetBackground) +
+        Log.info("HDR settings: autoStretch targetBackground %.3f".format(Locale.ROOT, autoStretch.targetBackground) +
                 (sigmoid?.let { ", sigmoid strength %.2f".format(Locale.ROOT, it.strength) } ?: ""))
     }
 
@@ -2603,7 +2611,7 @@ class AstroProcess(val config: ProcessConfig) {
         for (finalOutputImageExtension in outputConfig.outputImageExtensions) {
             val enhancedFile = currentDir.resolve(outputConfig.outputDirectory)
                 .resolve("$outputName.$finalOutputImageExtension")
-            println("Writing $enhancedFile")
+            Log.info("Writing $enhancedFile")
             ImageWriter.write(image, enhancedFile)
         }
 
@@ -2713,12 +2721,12 @@ class AstroProcess(val config: ProcessConfig) {
         for (finalOutputImageExtension in outputConfig.outputImageExtensions) {
             val annotatedFile = currentDir.resolve(annotateConfig.annotatedOutputDirectory)
                 .resolve("$outputName.$finalOutputImageExtension")
-            println("Writing $annotatedFile")
+            Log.info("Writing $annotatedFile")
             ImageWriter.write(annotatedImage, annotatedFile)
         }
         if (wcs != null) {
             val annotatedWcsFile = currentDir.resolve(annotateConfig.annotatedOutputDirectory).resolve("$outputName.wcs")
-            println("Writing $annotatedWcsFile")
+            Log.info("Writing $annotatedWcsFile")
             writeWcs(wcs, annotatedWcsFile)
         }
 
@@ -2742,7 +2750,7 @@ class AstroProcess(val config: ProcessConfig) {
                     gradientThresholdFactor = debayerConfig.badPixelGradientThresholdFactor,
                     steepCountThresholdFactor = debayerConfig.badPixelSteepCountThresholdFactor,
                 )
-                println("Found ${badPixels.size} bad pixels")
+                Log.info("Found ${badPixels.size} bad pixels")
                 badPixels
             } else {
                 emptySet()
@@ -2812,7 +2820,7 @@ class AstroProcess(val config: ProcessConfig) {
         val output = process.inputStream.bufferedReader().readText()
         val exitCode = process.waitFor()
         if (exitCode != 0) {
-            println("WARNING: Command '${arguments[0]}' exited with code $exitCode")
+            Log.info("WARNING: Command '${arguments[0]}' exited with code $exitCode")
         }
 
         return output

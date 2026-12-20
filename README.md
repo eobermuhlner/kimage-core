@@ -51,6 +51,14 @@ quickCount: 3
 | `config` | Show current configuration |
 | `stars` | Analyze star quality and focus |
 
+### Log files
+
+`process` writes everything it prints to the console also to a log file
+`astro-process/logs/kimage-astro-process_yyyyMMdd-HHmmss.log`.
+Every line in the file starts with a timestamp (`yyyy-MM-dd HH:mm:ss.SSS`).
+Errors that abort processing are logged with their stack trace.
+Each run creates a new file; old log files are never deleted automatically.
+
 ## `init` Command
 
 `init` selects a workflow template, applies smart detection of your directory's files, and writes `kimage-astro-process.yaml`.

@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.astro.align
 
+import ch.obermuhlner.kimage.util.Log
 import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
@@ -403,7 +404,7 @@ fun calculateTransformationMatrix(
                 }
             }
         }
-        println("Thread $threadIdx: iterations ${end - start}, matched quads $matchedQuads, rank consistent $rankConsistentQuads, best inliers $bestLocalInliers, best score $bestLocalScore")
+        Log.info("Thread $threadIdx: iterations ${end - start}, matched quads $matchedQuads, rank consistent $rankConsistentQuads, best inliers $bestLocalInliers, best score $bestLocalScore")
         if (bestLocalTransformation != null) {
             Result(bestLocalTransformation, bestLocalInliers, bestLocalScore, bestLocalError)
         } else {
@@ -636,7 +637,7 @@ private fun computeQuadFeatures(stars: List<Star>): List<QuadFeature> {
             }
         }
     }
-    println("Computed ${quadFeatures.size} quads from $n stars")
+    Log.info("Computed ${quadFeatures.size} quads from $n stars")
     return quadFeatures
 }
 

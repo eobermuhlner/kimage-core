@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.astro.platesolve
 
+import ch.obermuhlner.kimage.util.Log
 import ch.obermuhlner.kimage.astro.align.*
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
@@ -23,7 +24,7 @@ class InternalPlateSolver(
         val allCatalogStars = catalog.getStars(searchRa, searchDec, radius)
         val catalogStars = selectUniformStars(allCatalogStars, 0.0, 0.0, 4, 4, 15)
             .take(150)
-        println("Catalog stars used: ${catalogStars.size}")
+        Log.info("Catalog stars used: ${catalogStars.size}")
 
 
         // 2. Project catalog stars to a flat plane using Gnomonic projection
@@ -41,10 +42,10 @@ class InternalPlateSolver(
         val imageStars = selectUniformStars(allImageStars, image.width.toDouble(), image.height.toDouble(), 4, 4, 15)
             .take(150)
         if (imageStars.isEmpty()) {
-            println("No stars found in image")
+            Log.info("No stars found in image")
             return null
         }
-        println("Image stars used: ${imageStars.size}")
+        Log.info("Image stars used: ${imageStars.size}")
 
         // 4. Calculate transformation matrix
         // We pass 0, 0 for dimensions to avoid centering pixels using radian-based logic.
@@ -60,9 +61,9 @@ class InternalPlateSolver(
             maxScale = 10.0 // ~200 arcsec/pixel
         ) ?: return null
         
-        println("Found scaled transformation matrix:")
+        Log.info("Found scaled transformation matrix:")
         for (row in 0..2) {
-            println("  [${transformScaled[row, 0]}, ${transformScaled[row, 1]}, ${transformScaled[row, 2]}]")
+            Log.info("  [${transformScaled[row, 0]}, ${transformScaled[row, 1]}, ${transformScaled[row, 2]}]")
         }
 
 

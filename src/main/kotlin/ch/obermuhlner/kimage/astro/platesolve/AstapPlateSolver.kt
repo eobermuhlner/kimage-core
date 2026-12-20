@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.astro.platesolve
 
+import ch.obermuhlner.kimage.util.Log
 import ch.obermuhlner.kimage.astro.annotate.WCSParser
 import ch.obermuhlner.kimage.core.image.Image
 import java.io.File
@@ -51,15 +52,15 @@ class AstapPlateSolver(
         val output = try {
             executeCommand(arguments(inputFile, searchRa, searchDec, searchRadius))
         } catch (e: IOException) {
-            println("WARNING: Failed to execute '$executable': ${e.message}")
+            Log.info("WARNING: Failed to execute '$executable': ${e.message}")
             return null
         }
-        println(output)
+        Log.info(output)
 
         return if (wcsFile.exists()) {
             WCSParser.parse(wcsFile)
         } else {
-            println("WARNING: ASTAP did not solve $inputFile")
+            Log.info("WARNING: ASTAP did not solve $inputFile")
             null
         }
     }
@@ -72,7 +73,7 @@ class AstapPlateSolver(
         val output = process.inputStream.bufferedReader().readText()
         val exitCode = process.waitFor()
         if (exitCode != 0) {
-            println("WARNING: Command '${arguments[0]}' exited with code $exitCode")
+            Log.info("WARNING: Command '${arguments[0]}' exited with code $exitCode")
         }
 
         return output

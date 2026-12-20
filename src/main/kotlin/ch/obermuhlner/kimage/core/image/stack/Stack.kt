@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.core.image.stack
 
+import ch.obermuhlner.kimage.util.Log
 import ch.obermuhlner.kimage.core.huge.HugeMultiDimensionalDoubleArray
 import ch.obermuhlner.kimage.core.huge.HugeMultiDimensionalFloatArray
 import ch.obermuhlner.kimage.core.huge.MultiDimensionalDoubleArray
@@ -177,7 +178,7 @@ fun stack(
         val precName = config.precision.name.lowercase()
         val tempDirLabel = config.tempDir?.path ?: System.getProperty("java.io.tmpdir")
         val modeStr = if (useMmap) "single mmap" else "$numTiles tiles x ${formatBytes(tileBytes)}/tile"
-        println("Stack: $numImages images x $numChannels ch x ${baseImage.width}x${baseImage.height} ($precName) = ${formatBytes(requiredDiskBytes)} -> $modeStr (tempDir=$tempDirLabel)")
+        Log.info("Stack: $numImages images x $numChannels ch x ${baseImage.width}x${baseImage.height} ($precName) = ${formatBytes(requiredDiskBytes)} -> $modeStr (tempDir=$tempDirLabel)")
     }
 
     val sigmaClipHistogram = Histogram(numImages + 1)
@@ -198,7 +199,7 @@ fun stack(
         if (numTiles > 1) {
             val rowStart = pixelStart / baseImage.width
             val rowEnd = (pixelEnd - 1) / baseImage.width
-            println("  Tile $tileIndex/$numTiles: rows $rowStart-$rowEnd of ${baseImage.height}")
+            Log.info("  Tile $tileIndex/$numTiles: rows $rowStart-$rowEnd of ${baseImage.height}")
         }
 
         makeBuffer(config.precision, numImages, numChannels, tileLength, true, config.tempDir).use { buf ->
