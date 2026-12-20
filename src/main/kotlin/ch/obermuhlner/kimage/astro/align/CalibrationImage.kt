@@ -54,7 +54,7 @@ fun processCalibrationImages(
         .filter { file -> file.extension == inputImageExtension }
         .map { file ->
             {
-                elapsed("Debayer $file") {
+                elapsed(if (debayer) "Reading and debayering $file" else "Reading $file") {
                     val img = ImageReader.read(file)
                     if (debayer) debayerImage(img) else img
                 }
