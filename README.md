@@ -301,6 +301,7 @@ your-project/
 
 `init` also recognises these common variants automatically:
 - Light frames in a `light/` or `lights/` subdirectory (any capitalisation)
+- Folders with several image formats: only the most frequent format counts as light frames (thumbnails ending in `_thn`, like the `*_thn.jpg` of ASIAIR, and a few stray images are ignored); with as many files of two formats FITS and raw formats win over `tif`, `png` and `jpg`
 - Calibration directories named `biases/`, `darks/`, `flats/`, `darkflats/`, `dark_flat/`, `dark_flats/` (case-insensitive)
 
 ## Essential Configuration

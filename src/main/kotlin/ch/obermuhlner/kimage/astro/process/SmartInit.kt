@@ -28,17 +28,32 @@ private val DARK_ALIASES = listOf("dark", "darks")
 private val FLAT_ALIASES = listOf("flat", "flats")
 private val DARKFLAT_ALIASES = listOf("darkflat", "darkflats", "dark_flat", "dark_flats")
 
-internal fun detectLightFiles(workingDir: File): Pair<List<File>, String> {
-    val allEntries = workingDir.listFiles().orEmpty()
+/** Preferred image formats for light frames, when there are as many files of two formats. */
+private val EXTENSION_PRIORITY = listOf("fit", "fits", "cr2", "nef", "arw", "orf", "tif", "tiff", "png", "jpg", "jpeg")
 
-    val rootFiles = allEntries.filter { it.isFile && it.extension.lowercase() in KNOWN_IMAGE_EXTENSIONS }
+/** Thumbnails written by capture software next to the frames, like `Light_M42_0001_thn.jpg`. */
+private fun isThumbnail(file: File) = file.nameWithoutExtension.endsWith("_thn", ignoreCase = true)
+
+/** Only the files of the most frequent image format, so thumbnails and stray images are not mistaken for light frames. */
+private fun File.imageFiles(): List<File> {
+    val candidates = listFiles().orEmpty()
+        .filter { it.isFile && it.extension.lowercase() in KNOWN_IMAGE_EXTENSIONS && !isThumbnail(it) }
+    val groups = candidates.groupBy { it.extension.lowercase() }
+    val best = groups.entries.sortedWith(
+        compareByDescending<Map.Entry<String, List<File>>> { it.value.size }
+            .thenBy { EXTENSION_PRIORITY.indexOf(it.key) }
+    ).firstOrNull() ?: return emptyList()
+    return best.value
+}
+
+internal fun detectLightFiles(workingDir: File): Pair<List<File>, String> {
+    val rootFiles = workingDir.imageFiles()
     if (rootFiles.isNotEmpty()) return rootFiles to "."
 
-    val lightSubdir = allEntries.firstOrNull { it.isDirectory && it.name.lowercase() in LIGHT_SUBDIRECTORY_LOWER_NAMES }
+    val lightSubdir = workingDir.listFiles().orEmpty()
+        .firstOrNull { it.isDirectory && it.name.lowercase() in LIGHT_SUBDIRECTORY_LOWER_NAMES }
     if (lightSubdir != null) {
-        val files = lightSubdir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in KNOWN_IMAGE_EXTENSIONS }
-            .orEmpty()
+        val files = lightSubdir.imageFiles()
         if (files.isNotEmpty()) return files to lightSubdir.name
     }
 
