@@ -484,6 +484,11 @@ data class HighDynamicRangeConfig(
     var finalObject: Double? = null,
     /** Darkens (above 1) or brightens (below 1) the mid-tones between [finalSky] and [finalObject]. */
     var finalGamma: Double = 1.0,
+    /**
+     * If set, the highlights are rolled off smoothly towards white instead of clipping. The roll-off starts below
+     * [finalObject] by this fraction of the range between [finalSky] and [finalObject] (0 = starts at [finalObject]).
+     */
+    var finalShoulder: Double? = null,
 )
 
 data class SharpenConfig(

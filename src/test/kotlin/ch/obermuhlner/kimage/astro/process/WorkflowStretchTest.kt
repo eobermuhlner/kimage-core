@@ -24,8 +24,9 @@ class WorkflowStretchTest {
             assertEquals(0.12, steps.last().highDynamicRange!!.skyTarget, name)
             assertEquals(0.25, steps.last().highDynamicRange!!.darkObjectTarget, name)
             assertEquals(0.02, steps.last().highDynamicRange!!.finalSky, name)
-            assertEquals(0.98, steps.last().highDynamicRange!!.finalObject, name)
+            assertEquals(0.85, steps.last().highDynamicRange!!.finalObject, name)
             assertEquals(1.35, steps.last().highDynamicRange!!.finalGamma, name)
+            assertEquals(0.0, steps.last().highDynamicRange!!.finalShoulder, name)
 
             val all = config.enhance.steps.filter { it.enabled }
             val background = all.single { it.type == EnhanceStepType.RemoveBackground }.removeBackground!!
@@ -33,7 +34,7 @@ class WorkflowStretchTest {
             assertEquals(2, background.degree, name)
             assertTrue(all.indexOfFirst { it.type == EnhanceStepType.RemoveBackground } < all.indexOfFirst { it.type == EnhanceStepType.LinearPercentile }, name)
             val afterHdr = all[all.indexOfFirst { it.type == EnhanceStepType.HighDynamicRange } + 1]
-            assertEquals(1.5, afterHdr.saturation?.factor, name)
+            assertEquals(1.3, afterHdr.saturation?.factor, name)
         }
     }
 }

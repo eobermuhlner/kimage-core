@@ -231,12 +231,13 @@ enhance:
       skyTarget: 0.12           # calculate the sigmoid midpoint so that the sky ends up here
       darkObjectTarget: 0.25    # calculate the autoStretch so that the object in the first (darkest) exposure has this brightness
       finalSky: 0.02            # spread the result so that the sky ends up here (nearly black)
-      finalObject: 0.98         # ... and the object here, using the full range
+      finalObject: 0.85         # ... and the object here, using the full range
       finalGamma: 1.35          # darken the mid-tones (1.0 = linear spread, higher = more contrast)
+      finalShoulder: 0.0        # roll the highlights off smoothly instead of clipping (0.0 = from the object level)
 
   # Saturation — averaging the exposures reduces the colour
   - saturation:
-      factor: 1.5               # colour saturation (1.0 = unchanged)
+      factor: 1.3               # colour saturation (1.0 = unchanged)
 
   # Step 14 — Noise reduction: wavelet-based multi-scale denoise
   - reduceNoise:
@@ -1675,7 +1676,9 @@ The enhancement pipeline supports these step types (use exactly one per step):
   `finalObject` the result is spread linearly so that its sky lands on `finalSky` and its object on `finalObject`
   (both are needed). Here the sky is the peak of the brightness histogram (ignoring stars), so a darker vignetted corner or
   noise below the sky does not move the black point; anything darker than the sky ends up black. `finalGamma` (default 1.0) changes the mid-tones in between without moving sky and object:
-  above 1.0 gives more contrast. This is independent of `skyTarget`, which only defines the brightness of the exposures.
+  above 1.0 gives more contrast. With `finalShoulder` (0.0–1.0, set to 0.0 in the workflow templates, off if absent) pixels brighter than the object are rolled
+  off smoothly towards white instead of clipping, which keeps the structure in a bright core. The roll-off starts below
+  `finalObject` by this fraction of the range between `finalSky` and `finalObject` (0.0 = starts at `finalObject`). This is independent of `skyTarget`, which only defines the brightness of the exposures.
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_highdynamicrange_after.png)
 

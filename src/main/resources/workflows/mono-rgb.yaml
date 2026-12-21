@@ -113,12 +113,13 @@ enhance:
       skyTarget: 0.12           # Calculate the sigmoid midpoint so that the sky ends up here
       darkObjectTarget: 0.25    # Calculate the autoStretch so that the object in the first (darkest) exposure has this brightness
       finalSky: 0.02            # Spread the result so that the sky ends up here (nearly black)
-      finalObject: 0.98         # ... and the object here, using the full range
+      finalObject: 0.85         # ... and the object here, using the full range
       finalGamma: 1.35          # Darken the mid-tones (1.0 = linear spread, higher = more contrast)
+      finalShoulder: 0.0        # Roll the highlights off smoothly instead of clipping (0.0 = from the object level, off if removed)
 
   # Saturation - The HDR combination averages the exposures, which reduces the colour
   - saturation:
-      factor: 1.5               # Colour saturation (1.0 = unchanged)
+      factor: 1.3               # Colour saturation (1.0 = unchanged)
 
   # Step 12: Noise Reduction - Clean up the final image
   - reduceNoise:

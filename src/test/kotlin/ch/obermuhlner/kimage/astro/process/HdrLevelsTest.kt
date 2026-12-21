@@ -70,4 +70,44 @@ class HdrLevelsTest {
 
         assertSame(image, applyHdrLevels(image, HighDynamicRangeConfig()))
     }
+
+    /** Sky 0.1, a patch of 0.5 (1% of the area) and two small spots which are brighter than the patch. */
+    private fun withHotSpots(): Image {
+        val matrix = FloatMatrix(size, size)
+        matrix.applyEach { row, col, _ ->
+            when {
+                row in 10..11 && col in 10..11 -> 0.7
+                row in 10..11 && col in 20..21 -> 0.8
+                row in 100..125 && col in 100..125 -> 0.5
+                else -> 0.1
+            }
+        }
+        return MatrixImage(size, size, listOf(Channel.Red, Channel.Green, Channel.Blue)) { _, _, _ -> matrix.copy() }
+    }
+
+    @Test
+    fun `without a shoulder everything above the object clips`() {
+        val levelled = applyHdrLevels(withHotSpots(), HighDynamicRangeConfig(finalSky = 0.03, finalObject = 0.85))
+
+        assertEquals(levelled.getPixel(10, 10, Channel.Red), levelled.getPixel(20, 10, Channel.Red), 1e-9)
+    }
+
+    @Test
+    fun `a shoulder rolls off the highlights instead of clipping them`() {
+        val config = HighDynamicRangeConfig(finalSky = 0.03, finalObject = 0.85, finalShoulder = 0.3)
+        val levelled = applyHdrLevels(withHotSpots(), config)
+
+        val dimmer = levelled.getPixel(10, 10, Channel.Red)
+        val brighter = levelled.getPixel(20, 10, Channel.Red)
+        assertTrue(brighter > dimmer + 0.005, "$dimmer $brighter")
+        assertTrue(brighter < 1.0, "$brighter")
+    }
+
+    @Test
+    fun `a shoulder leaves the tones below its knee alone`() {
+        val hard = applyHdrLevels(withHotSpots(), HighDynamicRangeConfig(finalSky = 0.03, finalObject = 0.85))
+        val soft = applyHdrLevels(withHotSpots(), HighDynamicRangeConfig(finalSky = 0.03, finalObject = 0.85, finalShoulder = 0.3))
+
+        assertEquals(hard.getPixel(200, 200, Channel.Red), soft.getPixel(200, 200, Channel.Red), 1e-9)
+    }
 }

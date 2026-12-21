@@ -14,6 +14,7 @@ import ch.obermuhlner.kimage.core.matrix.FloatMatrix
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 /** Sky and object brightness of an image, ignoring stars. */
 data class ChainLevels(val sky: Double, val obj: Double)
@@ -120,10 +121,16 @@ fun applyHdrLevels(image: Image, config: HighDynamicRangeConfig): Image {
     val range = finalObject - finalSky
     val scale = range / (levels.obj - levels.sky)
     val gamma = config.finalGamma
+    val shoulder = config.finalShoulder
+    require(shoulder == null || shoulder in 0.0..1.0) { "finalShoulder must be between 0 and 1: $shoulder" }
+    val knee = if (shoulder == null) 1.0 else finalObject - shoulder * range
     return image.stretch { v ->
         val t = (v - levels.sky) * scale / range
         val shaped = if (t > 0.0) t.pow(gamma) else t
-        (finalSky + shaped * range).coerceIn(0.0, 1.0)
+        val level = finalSky + shaped * range
+        // above the knee the curve bends smoothly towards white, with the slope of the straight part at the knee
+        val rolled = if (level > knee) knee + (1.0 - knee) * tanh((level - knee) / (1.0 - knee)) else level
+        rolled.coerceIn(0.0, 1.0)
     }
 }
 
