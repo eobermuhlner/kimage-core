@@ -94,26 +94,34 @@ enhance:
   # Narrowband data has sparse, low-background signal; autoStretch adapts correctly.
   - autoStretch:
       shadowClipping: 2.8       # Shadow clipping in sigma units (2.8 = standard)
-      targetBackground: 0.1     # Darker target for narrowband, leaving more room for sigmoid development
+      targetBackground: 0.005     # Start under-exposed, calculated from darkObjectTarget
       perChannel: false         # Apply same stretch to all channels (preserves colour)
     addToHighDynamicRange: true # Include this result in HDR processing
 
   # Steps 7-10: Multiple Sigmoid Applications - Build up contrast gradually
   - sigmoid:
-      midpoint: 0.4             # Mid-tone targeting
-      strength: 1.1             # Gentle contrast increase
+      midpoint: 0.4             # Upper limit, calculated from skyTarget (lower = brighter)
+      strength: 1.0             # Neutral contrast, each sigmoid lifts the previous exposure
     addToHighDynamicRange: true # Include in HDR
   - sigmoid:
-      midpoint: 0.4             # Consistent mid-tone work
-      strength: 1.1
+      midpoint: 0.4
+      strength: 1.0
     addToHighDynamicRange: true
   - sigmoid:
-      midpoint: 0.4             # Continue building contrast
-      strength: 1.1
+      midpoint: 0.4
+      strength: 1.0
     addToHighDynamicRange: true
   - sigmoid:
-      midpoint: 0.4             # Further contrast refinement
-      strength: 1.1
+      midpoint: 0.4
+      strength: 1.0
+    addToHighDynamicRange: true
+  - sigmoid:
+      midpoint: 0.4
+      strength: 1.0
+    addToHighDynamicRange: true
+  - sigmoid:
+      midpoint: 0.4
+      strength: 1.0
     addToHighDynamicRange: true
 
   # Step 11: HDR Combination - Merge multiple enhancement results
@@ -121,8 +129,15 @@ enhance:
       contrastWeight: 0.2       # Weight for contrast enhancement (0.0-1.0)
       saturationWeight: 0.1     # Weight for color saturation (0.0-1.0)
       exposureWeight: 1.0       # Weight for exposure blending (0.0-2.0)
-      skyTarget: 0.1            # Calculate the autoStretch so that the sky ends up here
-      objectTarget: 0.75        # Weaken the sigmoids if needed, so the object does not get brighter than this
+      skyTarget: 0.12           # Calculate the sigmoid midpoint so that the sky ends up here
+      darkObjectTarget: 0.25    # Calculate the autoStretch so that the object in the first (darkest) exposure has this brightness
+      finalSky: 0.02            # Spread the result so that the sky ends up here (nearly black)
+      finalObject: 0.98         # ... and the object here, using the full range
+      finalGamma: 1.35          # Darken the mid-tones (1.0 = linear spread, higher = more contrast)
+
+  # Saturation - The HDR combination averages the exposures, which reduces the colour
+  - saturation:
+      factor: 1.5               # Colour saturation (1.0 = unchanged)
 
   # Step 13: Noise Reduction - Clean up the final image
   - reduceNoise:

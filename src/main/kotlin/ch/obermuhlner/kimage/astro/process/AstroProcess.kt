@@ -474,10 +474,16 @@ data class HighDynamicRangeConfig(
     var contrastWeight: Double = 0.2,
     var saturationWeight: Double = 0.1,
     var exposureWeight: Double = 1.0,
-    /** If set, the autoStretch of the exposures is calculated so that the sky ends up at this brightness. */
+    /** If set, the midpoint of the sigmoids is calculated so that the sky of the result ends up at this brightness. */
     var skyTarget: Double? = null,
-    /** If set together with [skyTarget], the sigmoids are weakened so that the object does not get brighter than this. */
-    var objectTarget: Double? = null,
+    /** If set together with [skyTarget], the autoStretch is calculated so that the object of the first (darkest) exposure has this brightness. */
+    var darkObjectTarget: Double? = null,
+    /** If set together with [finalObject], the combined result is spread so that its sky ends up at this brightness. */
+    var finalSky: Double? = null,
+    /** If set together with [finalSky], the combined result is spread so that its object ends up at this brightness. */
+    var finalObject: Double? = null,
+    /** Darkens (above 1) or brightens (below 1) the mid-tones between [finalSky] and [finalObject]. */
+    var finalGamma: Double = 1.0,
 )
 
 data class SharpenConfig(
@@ -2183,7 +2189,10 @@ class AstroProcess(val config: ProcessConfig) {
                     }
 
                     EnhanceStepType.HighDynamicRange -> {
-                        combineHighDynamicRange(hdrSourceImages, enhanceStepConfig.highDynamicRange!!)
+                        applyHdrLevels(
+                            combineHighDynamicRange(hdrSourceImages, enhanceStepConfig.highDynamicRange!!),
+                            enhanceStepConfig.highDynamicRange!!,
+                        )
                     }
 
                     EnhanceStepType.CosmeticCorrection -> {
@@ -2346,7 +2355,7 @@ class AstroProcess(val config: ProcessConfig) {
         val autoStretch = solved.firstNotNullOf { it.autoStretch }
         val sigmoid = solved.firstNotNullOfOrNull { it.sigmoid }
         Log.info("HDR settings: autoStretch targetBackground %.3f".format(Locale.ROOT, autoStretch.targetBackground) +
-                (sigmoid?.let { ", sigmoid strength %.2f".format(Locale.ROOT, it.strength) } ?: ""))
+                (sigmoid?.let { ", sigmoid midpoint %.3f".format(Locale.ROOT, it.midpoint) } ?: ""))
     }
 
     private data class EnhanceResult(val image: Image, val dirty: Boolean, val wcs: Map<String, String>?)

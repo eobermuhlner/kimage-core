@@ -51,25 +51,41 @@ class HdrCalibrationTest {
         }
     }
 
-    @Test
-    fun `the object target only limits the brightness, by weakening the sigmoids`() {
-        val image = image(0.01, 0.5, false)
-        val free = solveHdrChain(image, chain("{ skyTarget: 0.12, objectTarget: 1.0 }"))
-        val limited = solveHdrChain(image, chain("{ skyTarget: 0.12, objectTarget: 0.6 }"))
+    /** The exposures of the chain, which start with the one produced by the autoStretch. */
+    private fun exposures(image: Image, steps: List<EnhanceStepConfig>) = hdrChainExposures(image, steps).drop(1).map { hdrChainLevels(it) }
 
-        assertEquals(1.1, free[2].sigmoid!!.strength, 1e-9)
-        assertTrue(limited[2].sigmoid!!.strength < 1.1)
-        assertEquals(0.12, result(image, limited).sky, 0.02)
-        assertTrue(result(image, limited).obj < result(image, free).obj)
+    @Test
+    fun `the first exposure is under-exposed and the last one over-exposed`() {
+        val image = image(0.01, 0.5, false)
+
+        val solved = solveHdrChain(image, chain("{ skyTarget: 0.12, darkObjectTarget: 0.45 }"))
+        val levels = exposures(image, solved)
+
+        assertEquals(0.45, levels.first().obj, 0.05)
+        assertTrue(levels.last().obj > 0.9, "last exposure object ${levels.last().obj}")
+        assertEquals(0.12, result(image, solved).sky, 0.02)
     }
 
     @Test
-    fun `a faint object does not get stronger sigmoids`() {
+    fun `the sigmoids lift the dark exposure until the sky reaches its target`() {
+        val image = image(0.01, 0.5, false)
+
+        val solved = solveHdrChain(image, chain("{ skyTarget: 0.12, darkObjectTarget: 0.45 }"))
+
+        assertTrue(solved[2].sigmoid!!.midpoint < 0.4, "midpoint ${solved[2].sigmoid!!.midpoint}")
+        assertEquals(solved[2].sigmoid!!.midpoint, solved[5].sigmoid!!.midpoint, 1e-9)
+        assertEquals(1.1, solved[2].sigmoid!!.strength, 1e-9)
+    }
+
+    @Test
+    fun `the first exposure of a faint object keeps its sky dark`() {
         val faint = image(0.01, 0.03, false)
 
-        val solved = solveHdrChain(faint, chain("{ skyTarget: 0.12, objectTarget: 0.9 }"))
+        val solved = solveHdrChain(faint, chain("{ skyTarget: 0.12, darkObjectTarget: 0.45 }"))
+        val levels = exposures(faint, solved)
 
-        assertEquals(1.1, solved[2].sigmoid!!.strength, 1e-9)
+        assertTrue(levels.first().sky <= 0.12 * 0.5 + 0.01, "first exposure sky ${levels.first().sky}")
+        assertEquals(0.12, result(faint, solved).sky, 0.02)
     }
 
     @Test

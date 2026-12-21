@@ -2,6 +2,7 @@ package ch.obermuhlner.kimage.astro.process
 
 import ch.obermuhlner.kimage.astro.color.stretchAutoSTF
 import ch.obermuhlner.kimage.astro.color.stretchLinearPercentile
+import ch.obermuhlner.kimage.astro.color.stretch
 import ch.obermuhlner.kimage.astro.color.stretchSigmoidLike
 import ch.obermuhlner.kimage.core.huge.HugeMultiDimensionalFloatArray
 import ch.obermuhlner.kimage.core.huge.MultiDimensionalFloatArray
@@ -11,6 +12,7 @@ import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.image.hdr.highDynamicRange
 import ch.obermuhlner.kimage.core.matrix.FloatMatrix
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /** Sky and object brightness of an image, ignoring stars. */
@@ -25,12 +27,14 @@ private const val SKY_TOLERANCE = 0.005
 private const val CORRECTIONS = 2
 
 private val AUTO_STRETCH_RANGE = 0.002 to 0.5
-/** Factors for the configured sigmoid strengths, tried from the strongest down. */
-private val STRENGTH_FACTORS = listOf(1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7)
-private const val OBJECT_TOLERANCE = 0.01
+private const val BISECTIONS = 8
+private const val OBJECT_TOLERANCE = 0.02
 
-/** Weaker sigmoids lift the sky, beyond this deviation from the target the sky can no longer be corrected. */
-private const val SKY_REACH = 0.02
+/** The sigmoid midpoint is never lowered below this. */
+private const val MIDPOINT_LOWEST = 0.03
+
+/** The sky of the first exposure stays below this fraction of the sky target. */
+private const val FIRST_SKY_FRACTION = 0.5
 
 fun hdrChainLevels(image: Image): ChainLevels {
     val matrices = image.channels.map { image[it] }
@@ -69,8 +73,35 @@ fun combineHighDynamicRange(
         ?: { d1, d2, d3 -> HugeMultiDimensionalFloatArray(d1, d2, d3) },
 )
 
+/**
+ * Spreads the combined result linearly so that its sky lands on the finalSky and its object on the finalObject.
+ * A finalGamma changes the mid-tones in between, without moving sky and object.
+ */
+fun applyHdrLevels(image: Image, config: HighDynamicRangeConfig): Image {
+    val finalSky = config.finalSky ?: return image
+    val finalObject = config.finalObject ?: return image
+    require(finalSky >= 0.0 && finalSky < finalObject && finalObject <= 1.0) { "finalSky must be below finalObject, both between 0 and 1" }
+    require(config.finalGamma > 0.0) { "finalGamma must be positive: ${config.finalGamma}" }
+    val levels = hdrChainLevels(image)
+    if (levels.obj <= levels.sky) return image
+
+    val range = finalObject - finalSky
+    val scale = range / (levels.obj - levels.sky)
+    val gamma = config.finalGamma
+    return image.stretch { v ->
+        val t = (v - levels.sky) * scale / range
+        val shaped = if (t > 0.0) t.pow(gamma) else t
+        (finalSky + shaped * range).coerceIn(0.0, 1.0)
+    }
+}
+
 /** Runs the stretches of an HDR chain like the enhancement pipeline does. */
-fun applyHdrChain(image: Image, steps: List<EnhanceStepConfig>): Image {
+fun applyHdrChain(image: Image, steps: List<EnhanceStepConfig>): Image = runHdrChain(image, steps).second
+
+/** The exposures an HDR chain produces, in the order they are combined. */
+fun hdrChainExposures(image: Image, steps: List<EnhanceStepConfig>): List<Image> = runHdrChain(image, steps).first
+
+private fun runHdrChain(image: Image, steps: List<EnhanceStepConfig>): Pair<List<Image>, Image> {
     var current = image
     val exposures = mutableListOf<Image>()
     for (step in steps.filter { it.enabled }) {
@@ -88,7 +119,7 @@ fun applyHdrChain(image: Image, steps: List<EnhanceStepConfig>): Image {
         }
         if (step.addToHighDynamicRange) exposures.add(current)
     }
-    return current
+    return exposures to current
 }
 
 private fun sample(image: Image): Image {
@@ -103,11 +134,27 @@ private fun sample(image: Image): Image {
 }
 
 /**
+ * Bisects a parameter on a log scale between [low] and [high], until [metric] reaches [target].
+ * [increasing] tells if the metric grows with the parameter.
+ */
+private fun bisect(low: Double, high: Double, increasing: Boolean, target: Double, metric: (Double) -> Double): Double {
+    var lower = low
+    var upper = high
+    repeat(BISECTIONS) {
+        val middle = sqrt(lower * upper)
+        if ((metric(middle) < target) == increasing) lower = middle else upper = middle
+    }
+    return sqrt(lower * upper)
+}
+
+/**
  * Calculates the settings of an HDR chain from the image: [steps] start with the first exposure and end with
  * the highDynamicRange step, which defines the targets.
  *
- * The targetBackground of the autoStretch is solved so that the sky of the result lands on the skyTarget.
- * With an objectTarget the sigmoids are weakened as far as needed to keep the object from getting brighter than that.
+ * The exposures start under-exposed and end over-exposed:
+ * - the targetBackground of the autoStretch is solved so that the object in the first exposure lands on the
+ *   darkObjectTarget (but its sky must stay dark, below half of the skyTarget)
+ * - the midpoint of the sigmoids is solved so that the sky of the combined result lands on the skyTarget
  */
 fun solveHdrChain(image: Image, steps: List<EnhanceStepConfig>): List<EnhanceStepConfig> {
     val config = steps.last().highDynamicRange ?: return steps
@@ -115,49 +162,67 @@ fun solveHdrChain(image: Image, steps: List<EnhanceStepConfig>): List<EnhanceSte
     require(skyTarget > 0.0 && skyTarget < 1.0) { "skyTarget must be between 0 and 1: $skyTarget" }
     val autoStretchIndex = steps.indexOfFirst { it.enabled && it.autoStretch != null }
     require(autoStretchIndex >= 0) { "highDynamicRange with skyTarget needs an autoStretch step among its exposures" }
+    val configuredMidpoint = steps.firstOrNull { it.enabled && it.sigmoid != null }?.sigmoid?.midpoint
+    val darkObjectTarget = config.darkObjectTarget
 
-    val small = sample(image)
-
-    fun chain(background: Double, factor: Double) = steps.mapIndexed { index, step ->
+    fun chain(background: Double, midpoint: Double?) = steps.mapIndexed { index, step ->
         when {
             index == autoStretchIndex -> step.copy(autoStretch = step.autoStretch!!.copy(targetBackground = background))
-            step.sigmoid != null && factor != 1.0 -> step.copy(sigmoid = step.sigmoid!!.copy(strength = step.sigmoid!!.strength * factor))
+            step.sigmoid != null && midpoint != null -> step.copy(sigmoid = step.sigmoid!!.copy(midpoint = midpoint))
             else -> step
         }
     }
 
-    fun solve(factor: Double, sampleTarget: Double): Pair<List<EnhanceStepConfig>, ChainLevels> {
-        var (low, high) = AUTO_STRETCH_RANGE
-        repeat(8) {
-            val middle = sqrt(low * high)
-            if (hdrChainLevels(applyHdrChain(small, chain(middle, factor))).sky < sampleTarget) low = middle else high = middle
-        }
-        val solved = chain(sqrt(low * high), factor)
-        return solved to hdrChainLevels(applyHdrChain(small, solved))
+    /** The levels of the exposure the autoStretch produces. */
+    fun firstLevels(source: Image, background: Double): ChainLevels {
+        val candidate = chain(background, null)
+        val exposureIndex = candidate.take(autoStretchIndex + 1).count { it.enabled && it.addToHighDynamicRange }
+        return hdrChainLevels(hdrChainExposures(source, candidate)[exposureIndex - 1])
     }
 
-    // the strongest sigmoids which keep the object within its limit
-    val objectLimit = config.objectTarget
-    var factor = STRENGTH_FACTORS.first()
-    var best = solve(factor, skyTarget)
-    if (objectLimit != null) {
-        for (candidate in STRENGTH_FACTORS.drop(1)) {
-            if (best.second.obj <= objectLimit + OBJECT_TOLERANCE) break
-            val weaker = solve(candidate, skyTarget)
-            if (abs(weaker.second.sky - skyTarget) > SKY_REACH) break
-            factor = candidate
-            best = weaker
+    fun solveBackground(source: Image, objectTarget: Double): Double {
+        val configured = steps[autoStretchIndex].autoStretch!!.targetBackground
+        if (darkObjectTarget == null) return configured
+        val byObject = bisect(AUTO_STRETCH_RANGE.first, AUTO_STRETCH_RANGE.second, true, objectTarget) { firstLevels(source, it).obj }
+        // a faint object needs a bright stretch to reach its target, which must not lift the sky
+        val skyLimit = skyTarget * FIRST_SKY_FRACTION
+        return if (firstLevels(source, byObject).sky <= skyLimit) byObject
+        else bisect(AUTO_STRETCH_RANGE.first, AUTO_STRETCH_RANGE.second, true, skyLimit) { firstLevels(source, it).sky }
+    }
+
+    fun solveMidpoint(source: Image, background: Double, sampleTarget: Double): Double? {
+        configuredMidpoint ?: return null
+        // the lower the midpoint, the brighter the sigmoids
+        return bisect(MIDPOINT_LOWEST, configuredMidpoint, false, sampleTarget) {
+            hdrChainLevels(applyHdrChain(source, chain(background, it))).sky
         }
     }
-    if (small === image) return best.first
+
+    fun solve(source: Image, objectTarget: Double, skyTargetHere: Double): Pair<Double, Double?> {
+        val background = solveBackground(source, objectTarget)
+        return background to solveMidpoint(source, background, skyTargetHere)
+    }
+
+    val small = sample(image)
+    val objectTarget = darkObjectTarget ?: 0.0
+    var (background, midpoint) = solve(small, objectTarget, skyTarget)
+    if (small === image) return chain(background, midpoint)
 
     // the sample does not predict the full image exactly (noise and neighbourhood weights differ)
-    var sampleTarget = skyTarget
+    var sampleObjectTarget = objectTarget
+    var sampleSkyTarget = skyTarget
     repeat(CORRECTIONS) {
-        val actual = hdrChainLevels(applyHdrChain(image, best.first)).sky
-        if (abs(actual - skyTarget) <= SKY_TOLERANCE || actual <= 0.0) return best.first
-        sampleTarget *= skyTarget / actual
-        best = solve(factor, sampleTarget)
+        val full = chain(background, midpoint)
+        val actualSky = hdrChainLevels(applyHdrChain(image, full)).sky
+        val actualObject = if (darkObjectTarget != null) firstLevels(image, background).obj else objectTarget
+        val skyOk = abs(actualSky - skyTarget) <= SKY_TOLERANCE || actualSky <= 0.0
+        val objectOk = darkObjectTarget == null || abs(actualObject - darkObjectTarget) <= OBJECT_TOLERANCE || actualObject <= 0.0
+        if (skyOk && objectOk) return full
+        if (!skyOk) sampleSkyTarget *= skyTarget / actualSky
+        if (!objectOk) sampleObjectTarget *= darkObjectTarget!! / actualObject
+        val corrected = solve(small, sampleObjectTarget, sampleSkyTarget)
+        background = corrected.first
+        midpoint = corrected.second
     }
-    return best.first
+    return chain(background, midpoint)
 }

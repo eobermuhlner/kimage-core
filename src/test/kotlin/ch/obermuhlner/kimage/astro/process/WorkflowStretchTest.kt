@@ -8,19 +8,27 @@ import org.yaml.snakeyaml.Yaml
 class WorkflowStretchTest {
 
     @Test
-    fun `workflows stretch with six exposures for highDynamicRange and no stretch after it`() {
+    fun `workflows stretch with seven exposures for highDynamicRange and no stretch after it`() {
         val stretchTypes = setOf(EnhanceStepType.LinearPercentile, EnhanceStepType.AutoStretch, EnhanceStepType.Sigmoid, EnhanceStepType.HighDynamicRange, EnhanceStepType.TargetStretch)
         for (name in listOf("osc-broadband", "osc-narrowband-ha-oiii", "osc-narrowband-ha-oiii-sii", "osc-small-object", "mono-rgb")) {
             val config = Yaml().loadAs(WorkflowRegistry.loadFromClasspath(name), ProcessConfig::class.java)
             val steps = config.enhance.steps.filter { it.enabled && it.type in stretchTypes }
 
             val expected = listOf(EnhanceStepType.LinearPercentile, EnhanceStepType.AutoStretch) +
-                    List(4) { EnhanceStepType.Sigmoid } + EnhanceStepType.HighDynamicRange
+                    List(6) { EnhanceStepType.Sigmoid } + EnhanceStepType.HighDynamicRange
             assertEquals(expected, steps.map { it.type }, name)
-            assertEquals(List(6) { true } + false, steps.map { it.addToHighDynamicRange }, name)
-            assertEquals(0.1, steps[1].autoStretch!!.targetBackground, name)
-            assertEquals(0.1, steps.last().highDynamicRange!!.skyTarget, name)
-            assertEquals(0.75, steps.last().highDynamicRange!!.objectTarget, name)
+            assertEquals(List(8) { true } + false, steps.map { it.addToHighDynamicRange }, name)
+            assertEquals(0.005, steps[1].autoStretch!!.targetBackground, name)
+            steps.filter { it.sigmoid != null }.forEach { assertEquals(1.0, it.sigmoid!!.strength, name) }
+            assertEquals(0.12, steps.last().highDynamicRange!!.skyTarget, name)
+            assertEquals(0.25, steps.last().highDynamicRange!!.darkObjectTarget, name)
+            assertEquals(0.02, steps.last().highDynamicRange!!.finalSky, name)
+            assertEquals(0.98, steps.last().highDynamicRange!!.finalObject, name)
+            assertEquals(1.35, steps.last().highDynamicRange!!.finalGamma, name)
+
+            val all = config.enhance.steps.filter { it.enabled }
+            val afterHdr = all[all.indexOfFirst { it.type == EnhanceStepType.HighDynamicRange } + 1]
+            assertEquals(1.5, afterHdr.saturation?.factor, name)
         }
     }
 }

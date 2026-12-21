@@ -198,31 +198,42 @@ enhance:
   # Step 5 — autoStretch: adaptive non-linear stretch (PixInsight-compatible STF)
   - autoStretch:
       shadowClipping: 2.8       # black point = median − (2.8 × noise); raise for dark skies
-      targetBackground: 0.1     # where to land the sky background (0.05 dark … 0.3 bright)
+      targetBackground: 0.005   # start under-exposed (calculated from darkObjectTarget below)
       perChannel: false         # false = luminance-based (preserves colour); true = per-channel
     addToHighDynamicRange: true
 
-  # Steps 6–9 — Sigmoid ×4: build contrast gradually in the mid-tones
-  # midpoint 0.4 = work on the upper-mid range; strength 1.1 = gentle push each pass
-  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+  # Steps 6–11 — Sigmoid ×6: lift the under-exposed first exposure step by step
+  # midpoint 0.4 = upper limit (calculated from skyTarget below); strength 1.0 = neutral contrast
+  - sigmoid: { midpoint: 0.4, strength: 1.0 }
     addToHighDynamicRange: true
-  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+  - sigmoid: { midpoint: 0.4, strength: 1.0 }
     addToHighDynamicRange: true
-  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+  - sigmoid: { midpoint: 0.4, strength: 1.0 }
     addToHighDynamicRange: true
-  - sigmoid: { midpoint: 0.4, strength: 1.1 }
+  - sigmoid: { midpoint: 0.4, strength: 1.0 }
+    addToHighDynamicRange: true
+  - sigmoid: { midpoint: 0.4, strength: 1.0 }
+    addToHighDynamicRange: true
+  - sigmoid: { midpoint: 0.4, strength: 1.0 }
     addToHighDynamicRange: true
 
-  # Step 10 — HDR combination: merge all addToHighDynamicRange snapshots
+  # Step 12 — HDR combination: merge all addToHighDynamicRange snapshots
   # Recovers highlight/shadow detail lost during stretching
   - highDynamicRange:
       contrastWeight: 0.2       # how much to favour the high-contrast snapshot
       saturationWeight: 0.1     # how much to boost colour saturation
       exposureWeight: 1.0       # how much to favour the best-exposed snapshot
-      skyTarget: 0.1            # calculate the autoStretch so that the sky ends up here
-      objectTarget: 0.75        # weaken the sigmoids if needed, so the object does not get brighter than this
+      skyTarget: 0.12           # calculate the sigmoid midpoint so that the sky ends up here
+      darkObjectTarget: 0.25    # calculate the autoStretch so that the object in the first (darkest) exposure has this brightness
+      finalSky: 0.02            # spread the result so that the sky ends up here (nearly black)
+      finalObject: 0.98         # ... and the object here, using the full range
+      finalGamma: 1.35          # darken the mid-tones (1.0 = linear spread, higher = more contrast)
 
-  # Step 11 — Noise reduction: wavelet-based multi-scale denoise
+  # Saturation — averaging the exposures reduces the colour
+  - saturation:
+      factor: 1.5               # colour saturation (1.0 = unchanged)
+
+  # Step 14 — Noise reduction: wavelet-based multi-scale denoise
   - reduceNoise:
       thresholding: Soft        # Soft preserves detail better than Hard
       thresholds: [0.01, 0.001] # coarse noise, then fine noise
@@ -1637,19 +1648,28 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`cosmeticCorrection`** - Remove hot/cold pixels
 - **`highDynamicRange`** - Combine multiple enhancement results
 
-  The steps marked with `addToHighDynamicRange: true` are the exposures; use at least 3-4 of them. The brightness of
-  the result depends on the brightness of the image and of the object, so the settings of the exposures can be calculated:
+  The steps marked with `addToHighDynamicRange: true` are the exposures; use at least 3-4 of them. They should start
+  heavily under-exposed and end over-exposed. The right settings depend on the brightness of the image and of the object,
+  so they can be calculated:
   ```yaml
   - highDynamicRange:
-      skyTarget: 0.1        # Sky brightness of the result (0-1, measured in the darkest 5% of areas without stars)
-      objectTarget: 0.75    # Optional: the brightness of the object (0.2% brightest areas without stars) is limited to this
+      skyTarget: 0.12         # Sky brightness of the result (0-1, measured in the darkest 5% of areas without stars)
+      darkObjectTarget: 0.25  # Optional: brightness of the object (0.2% brightest areas without stars) in the first exposure
   ```
-  With `skyTarget`, the `targetBackground` of the `autoStretch` among the exposures is calculated (the configured value is
-  ignored). With `objectTarget` the `strength` of the sigmoids is lowered, if needed, until the object stays within the
-  limit; faint objects keep the configured strength. The chain is simulated on a reduced copy of the image
-  and checked on the full image. The log shows the result, for example
-  `HDR settings: autoStretch targetBackground 0.090, sigmoid strength 1.10`.
+  With `darkObjectTarget` the `targetBackground` of the `autoStretch` among the exposures is calculated (the configured
+  value is ignored), so that the first exposure shows the object well exposed and the rest dark. A faint object would need
+  a bright stretch for this, so the sky of the first exposure is kept below half of the `skyTarget`.
+  With `skyTarget` the `midpoint` of the `sigmoid` steps is calculated (the configured value is the upper limit): the
+  sigmoids lift the dark first exposure step by step, until the sky of the combined result ends up on the `skyTarget`.
+  The last exposures are over-exposed, which brings out the faint outer parts of the object.
+  The chain is simulated on a reduced copy of the image and checked on the full image. The log shows the result, for example
+  `HDR settings: autoStretch targetBackground 0.006, sigmoid midpoint 0.309`.
   Only `linearPercentile`, `autoStretch` and `sigmoid` steps are allowed between the exposures.
+
+  Averaging exposures from dark to bright compresses the tones, so the combined result looks flat. With `finalSky` and
+  `finalObject` the result is spread linearly so that its sky (see above) lands on `finalSky` and its object on `finalObject`
+  (both are needed). `finalGamma` (default 1.0) changes the mid-tones in between without moving sky and object:
+  above 1.0 gives more contrast. This is independent of `skyTarget`, which only defines the brightness of the exposures.
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_highdynamicrange_after.png)
 
