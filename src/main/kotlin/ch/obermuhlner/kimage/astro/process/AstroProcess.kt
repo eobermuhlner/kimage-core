@@ -831,6 +831,10 @@ internal fun handleInitListCommand(registry: WorkflowRegistry, log: (String) -> 
     }
     log("")
     log("Workflow templates directory: ${registry.workflowsDir}")
+    log("")
+    log("Usage: kimage-astro-process init <workflow-name> [--force]")
+    log("  Creates kimage-astro-process.yaml from the chosen workflow.")
+    log("  --force overwrites an existing kimage-astro-process.yaml.")
 }
 
 internal fun handleInitCommand(
@@ -838,38 +842,27 @@ internal fun handleInitCommand(
     configFile: File,
     registry: WorkflowRegistry,
     detection: SmartInitDetection? = null,
-    reader: java.io.BufferedReader = System.`in`.bufferedReader(),
     log: (String) -> Unit = ::println
 ): Int {
     val force = "--force" in args
     val workflowName = args.filter { !it.startsWith("--") }.firstOrNull()
+
+    // Without a workflow name `init` behaves like `init --list`: nothing is written.
+    if (workflowName == null) {
+        handleInitListCommand(registry, log)
+        return 0
+    }
 
     if (configFile.exists() && !force) {
         log("Config file already exists. Use --force to overwrite.")
         return 1
     }
 
-    val templateText = if (workflowName != null) {
-        try {
-            registry.load(workflowName)
-        } catch (e: WorkflowNotFoundException) {
-            log(e.message ?: "Workflow not found. Use 'init --list' to see available workflows.")
-            return 1
-        }
-    } else {
-        val workflows = registry.list()
-        log("Available workflows:")
-        for ((i, entry) in workflows.withIndex()) {
-            log("  %d. %-28s %s".format(i + 1, entry.name, entry.description))
-        }
-        log("Select workflow [1]: ")
-        val line = reader.readLine()?.trim() ?: ""
-        val choice = if (line.isEmpty()) 1 else line.toIntOrNull()
-        if (choice == null || choice < 1 || choice > workflows.size) {
-            log("Invalid selection: '$line'. Please enter a number between 1 and ${workflows.size}.")
-            return 1
-        }
-        registry.load(workflows[choice - 1].name)
+    val templateText = try {
+        registry.load(workflowName)
+    } catch (e: WorkflowNotFoundException) {
+        log(e.message ?: "Workflow not found. Use 'init --list' to see available workflows.")
+        return 1
     }
 
     val effectiveDetection = detection ?: detectSmartInitConfig()

@@ -68,7 +68,7 @@ class InitCommandTest {
         configFile.writeText("existing config content")
         val logs = mutableListOf<String>()
         val result = handleInitCommand(
-            emptyList(), configFile, registry, defaultDetection()
+            listOf("osc-broadband"), configFile, registry, defaultDetection()
         ) { logs.add(it) }
         assertNotEquals(0, result)
         assertEquals("existing config content", configFile.readText(),
@@ -81,7 +81,7 @@ class InitCommandTest {
     fun `init with force overwrites existing config`() {
         configFile.writeText("old config content")
         val result = handleInitCommand(
-            listOf("--force"), configFile, registry, defaultDetection()
+            listOf("osc-broadband", "--force"), configFile, registry, defaultDetection()
         )
         assertEquals(0, result)
         val content = configFile.readText()

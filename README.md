@@ -15,7 +15,8 @@ Automated astrophotography processing: calibrate, align, stack, and enhance your
 cd /path/to/your/images
 
 # 2. Initialize configuration (scans directory automatically)
-kimage-astro-process init
+#    Run `kimage-astro-process init` alone to list the workflows, then pick one:
+kimage-astro-process init osc-broadband
 
 # 3. Process your images
 kimage-astro-process process
@@ -46,7 +47,7 @@ quickCount: 3
 
 | Command | Purpose |
 |---------|---------|
-| `init [<workflow-name>] [--force] [--list]` | Scan directory and create a tailored configuration file |
+| `init [<workflow-name>] [--force] [--list]` | Create a tailored configuration file from a workflow (without a workflow name: list the workflows) |
 | `process` | Run the complete processing pipeline |
 | `config` | Show current configuration |
 | `stars` | Analyze star quality and focus |
@@ -100,19 +101,19 @@ Templates are extracted to a per-user directory on first use so you can inspect 
 
 | Flag | Effect |
 |---|---|
-| *(no arguments)* | Generates a config based on the `osc-broadband` template with smart detection applied |
-| `<workflow-name>` | Generates a config based on the named template (e.g. `init mono-rgb`) |
+| *(no arguments)* | Same as `--list`: lists the workflow templates and the usage, and writes nothing |
+| `<workflow-name>` | Generates a config based on the named template with smart detection applied (e.g. `init mono-rgb`) |
 | `--list` | Lists all available workflow templates and their descriptions, then exits without writing any config |
-| `--force` | Overwrites an existing `kimage-astro-process.yaml` (without this flag, `init` refuses to overwrite) |
+| `--force` | Overwrites an existing `kimage-astro-process.yaml` (without this flag, `init <workflow-name>` refuses to overwrite) |
 
 Examples:
 ```sh
-kimage-astro-process init                        # default broadband template + smart detection
+kimage-astro-process init                        # list available workflows and usage (writes nothing)
+kimage-astro-process init osc-broadband          # broadband template + smart detection
 kimage-astro-process init osc-narrowband-ha-oiii # narrowband HOO template
 kimage-astro-process init mono-rgb               # mono camera template
-kimage-astro-process init --list                 # show available workflows and templates directory
-kimage-astro-process init --force                # regenerate config, overwriting any existing one
-kimage-astro-process init osc-broadband --force  # overwrite with explicit template choice
+kimage-astro-process init --list                 # same as init without arguments
+kimage-astro-process init osc-broadband --force  # regenerate config, overwriting any existing one
 ```
 
 ### Custom Workflows
@@ -147,7 +148,7 @@ enhance:
 
 ### The Default Pipeline — `osc-broadband`
 
-Running `init` without arguments writes this pipeline (plus calibrate/align/stack sections filled in by smart detection). The enhancement steps are annotated below — these are the sections you will most often customise:
+Running `init osc-broadband` writes this pipeline (plus calibrate/align/stack sections filled in by smart detection). The enhancement steps are annotated below — these are the sections you will most often customise:
 
 ```yaml
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
@@ -1833,7 +1834,8 @@ The enhancement pipeline supports these step types (use exactly one per step):
 **Ready to process your first images?** Just run:
 ```sh
 cd /your/images/directory
-kimage-astro-process init
+kimage-astro-process init            # lists the workflows
+kimage-astro-process init osc-broadband
 kimage-astro-process process
 ```
 
