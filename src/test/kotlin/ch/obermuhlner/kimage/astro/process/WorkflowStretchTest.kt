@@ -1,6 +1,7 @@
 package ch.obermuhlner.kimage.astro.process
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.yaml.snakeyaml.Yaml
 
@@ -27,6 +28,10 @@ class WorkflowStretchTest {
             assertEquals(1.35, steps.last().highDynamicRange!!.finalGamma, name)
 
             val all = config.enhance.steps.filter { it.enabled }
+            val background = all.single { it.type == EnhanceStepType.RemoveBackground }.removeBackground!!
+            assertEquals(BackgroundMethod.Polynomial, background.method, name)
+            assertEquals(2, background.degree, name)
+            assertTrue(all.indexOfFirst { it.type == EnhanceStepType.RemoveBackground } < all.indexOfFirst { it.type == EnhanceStepType.LinearPercentile }, name)
             val afterHdr = all[all.indexOfFirst { it.type == EnhanceStepType.HighDynamicRange } + 1]
             assertEquals(1.5, afterHdr.saturation?.factor, name)
         }

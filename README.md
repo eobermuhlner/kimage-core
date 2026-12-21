@@ -180,6 +180,11 @@ enhance:
       width: -100               # negative = full width minus this many pixels
       height: -100
 
+  # Background — flatten vignetting and gradients (a low degree does not eat extended nebulae)
+  - removeBackground:
+      method: Polynomial
+      degree: 2
+
   # Step 3 — White balance: neutralise colour cast before stretching
   - whitebalance:
       enabled: true
@@ -1667,8 +1672,9 @@ The enhancement pipeline supports these step types (use exactly one per step):
   Only `linearPercentile`, `autoStretch` and `sigmoid` steps are allowed between the exposures.
 
   Averaging exposures from dark to bright compresses the tones, so the combined result looks flat. With `finalSky` and
-  `finalObject` the result is spread linearly so that its sky (see above) lands on `finalSky` and its object on `finalObject`
-  (both are needed). `finalGamma` (default 1.0) changes the mid-tones in between without moving sky and object:
+  `finalObject` the result is spread linearly so that its sky lands on `finalSky` and its object on `finalObject`
+  (both are needed). Here the sky is the peak of the brightness histogram (ignoring stars), so a darker vignetted corner or
+  noise below the sky does not move the black point; anything darker than the sky ends up black. `finalGamma` (default 1.0) changes the mid-tones in between without moving sky and object:
   above 1.0 gives more contrast. This is independent of `skyTarget`, which only defines the brightness of the exposures.
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_highdynamicrange_after.png)

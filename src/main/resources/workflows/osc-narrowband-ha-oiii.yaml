@@ -50,6 +50,11 @@ enhance:
       width: -100               # Width (negative = image_width - x + width)
       height: -100              # Height (negative = image_height - y + height)
 
+  # Background - Flatten vignetting and gradients (also makes the sky level of the stretch meaningful)
+  - removeBackground:
+      method: Polynomial        # A low degree polynomial does not eat extended nebulae
+      degree: 2
+
   # Step 3: White Balance - Correct residual color casts after remapping
   - whitebalance:
       enabled: true

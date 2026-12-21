@@ -73,6 +73,11 @@ enhance:
       blue:
         oiii: 1.0
 
+  # Background - Flatten vignetting and gradients (also makes the sky level of the stretch meaningful)
+  - removeBackground:
+      method: Polynomial        # A low degree polynomial does not eat extended nebulae
+      degree: 2
+
   # Step 4: White Balance - Correct residual color casts after remapping
   - whitebalance:
       enabled: true

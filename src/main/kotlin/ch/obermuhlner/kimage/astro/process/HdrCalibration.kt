@@ -22,6 +22,7 @@ data class ChainLevels(val sky: Double, val obj: Double)
 private const val SAMPLE_SIZE = 200
 private const val STAR_BLOCK = 4
 private const val SKY_PERCENTILE = 0.05
+private const val MODE_BINS = 400
 private const val OBJECT_PERCENTILE = 0.998
 private const val SKY_TOLERANCE = 0.005
 private const val CORRECTIONS = 2
@@ -36,7 +37,8 @@ private const val MIDPOINT_LOWEST = 0.03
 /** The sky of the first exposure stays below this fraction of the sky target. */
 private const val FIRST_SKY_FRACTION = 0.5
 
-fun hdrChainLevels(image: Image): ChainLevels {
+/** The median of every block of pixels, which ignores stars, sorted by brightness. */
+private fun sortedBlockMedians(image: Image): DoubleArray {
     val matrices = image.channels.map { image[it] }
     val block = minOf(STAR_BLOCK, image.width, image.height)
     val values = DoubleArray(block * block)
@@ -54,8 +56,37 @@ fun hdrChainLevels(image: Image): ChainLevels {
         }
     }
     blocks.sort()
+    return blocks
+}
+
+fun hdrChainLevels(image: Image): ChainLevels {
+    val blocks = sortedBlockMedians(image)
     fun percentile(p: Double) = blocks[((blocks.size - 1) * p).toInt()]
     return ChainLevels(percentile(SKY_PERCENTILE), percentile(OBJECT_PERCENTILE))
+}
+
+/**
+ * The brightness of the sky as the peak of the brightness histogram, ignoring stars.
+ * Unlike a low percentile this is not fooled by a darker vignetted corner or by noise below the sky.
+ */
+fun hdrSkyMode(image: Image): Double {
+    val blocks = sortedBlockMedians(image)
+    val counts = IntArray(MODE_BINS)
+    for (value in blocks) counts[(value * MODE_BINS).toInt().coerceIn(0, MODE_BINS - 1)]++
+    // the peak of the histogram smoothed over three bins
+    var best = 0
+    var bestCount = -1
+    for (bin in 0 until MODE_BINS) {
+        val count = (counts.getOrElse(bin - 1) { 0 }) + counts[bin] + (counts.getOrElse(bin + 1) { 0 })
+        if (count > bestCount) {
+            best = bin
+            bestCount = count
+        }
+    }
+    val low = (best - 1).coerceAtLeast(0).toDouble() / MODE_BINS
+    val high = (best + 2).coerceAtMost(MODE_BINS).toDouble() / MODE_BINS
+    val inside = blocks.filter { it >= low && it < high }
+    return if (inside.isEmpty()) (best + 0.5) / MODE_BINS else inside.average()
 }
 
 /** Combines the exposures with the weights of the configuration. */
@@ -74,7 +105,8 @@ fun combineHighDynamicRange(
 )
 
 /**
- * Spreads the combined result linearly so that its sky lands on the finalSky and its object on the finalObject.
+ * Spreads the combined result linearly so that its sky (the peak of the brightness histogram) lands on the
+ * finalSky and its object on the finalObject.
  * A finalGamma changes the mid-tones in between, without moving sky and object.
  */
 fun applyHdrLevels(image: Image, config: HighDynamicRangeConfig): Image {
@@ -82,7 +114,7 @@ fun applyHdrLevels(image: Image, config: HighDynamicRangeConfig): Image {
     val finalObject = config.finalObject ?: return image
     require(finalSky >= 0.0 && finalSky < finalObject && finalObject <= 1.0) { "finalSky must be below finalObject, both between 0 and 1" }
     require(config.finalGamma > 0.0) { "finalGamma must be positive: ${config.finalGamma}" }
-    val levels = hdrChainLevels(image)
+    val levels = ChainLevels(hdrSkyMode(image), hdrChainLevels(image).obj)
     if (levels.obj <= levels.sky) return image
 
     val range = finalObject - finalSky

@@ -32,9 +32,26 @@ class HdrLevelsTest {
     fun `sky and object land on the final levels`() {
         val levelled = applyHdrLevels(washedOut(), HighDynamicRangeConfig(finalSky = 0.03, finalObject = 0.95))
 
-        val levels = hdrChainLevels(levelled)
-        assertEquals(0.03, levels.sky, 0.01)
-        assertEquals(0.95, levels.obj, 0.02)
+        assertEquals(0.03, hdrSkyMode(levelled), 0.01)
+        assertEquals(0.95, hdrChainLevels(levelled).obj, 0.02)
+    }
+
+    /** The washed out image, but a vignetted corner is much darker than the rest of the sky. */
+    private fun vignetted(): Image {
+        val image = washedOut()
+        for (y in 0 until size / 5) for (x in 0 until size / 5) {
+            for (channel in image.channels) image.setPixel(x, y, channel, 0.01)
+        }
+        return image
+    }
+
+    @Test
+    fun `the sky is the peak of the brightness, not the darkest corner`() {
+        val levelled = applyHdrLevels(vignetted(), HighDynamicRangeConfig(finalSky = 0.03, finalObject = 0.95))
+
+        assertEquals(0.03, hdrSkyMode(levelled), 0.01)
+        // the corner is darker than the sky and ends up black
+        assertEquals(0.0, levelled.getPixel(5, 5, Channel.Red), 0.005)
     }
 
     @Test
@@ -43,7 +60,7 @@ class HdrLevelsTest {
         val gamma = applyHdrLevels(washedOut(), HighDynamicRangeConfig(finalSky = 0.03, finalObject = 0.95, finalGamma = 1.5))
 
         assertTrue(gamma.getPixel(size / 2 + 25, size / 2, Channel.Red) < plain.getPixel(size / 2 + 25, size / 2, Channel.Red) - 0.05)
-        assertEquals(hdrChainLevels(plain).sky, hdrChainLevels(gamma).sky, 0.01)
+        assertEquals(hdrSkyMode(plain), hdrSkyMode(gamma), 0.01)
         assertEquals(hdrChainLevels(plain).obj, hdrChainLevels(gamma).obj, 0.02)
     }
 
