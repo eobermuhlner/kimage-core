@@ -9,6 +9,7 @@ import ch.obermuhlner.kimage.core.image.bayer.debayer
 import ch.obermuhlner.kimage.core.image.bayer.findBayerBadPixels
 import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.io.ImageWriter
+import ch.obermuhlner.kimage.core.image.io.imageExtension
 import ch.obermuhlner.kimage.core.image.stack.stack
 import ch.obermuhlner.kimage.core.matrix.values.values
 import ch.obermuhlner.kimage.util.elapsed
@@ -52,7 +53,7 @@ fun processCalibrationImages(
 
     val imageSuppliers =
         imageDirectoryFiles
-        .filter { file -> file.extension == inputImageExtension }
+        .filter { file -> file.imageExtension == inputImageExtension.lowercase() }
         .map { file ->
             {
                 elapsed(if (debayer) "Reading and debayering $file" else "Reading $file") {

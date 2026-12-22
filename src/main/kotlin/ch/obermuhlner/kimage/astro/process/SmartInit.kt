@@ -1,5 +1,7 @@
 package ch.obermuhlner.kimage.astro.process
 
+import ch.obermuhlner.kimage.core.image.io.imageExtension
+import ch.obermuhlner.kimage.core.image.io.imageNameWithoutExtension
 import nom.tam.fits.Fits
 import nom.tam.fits.ImageHDU
 import java.io.File
@@ -32,13 +34,13 @@ private val DARKFLAT_ALIASES = listOf("darkflat", "darkflats", "dark_flat", "dar
 private val EXTENSION_PRIORITY = listOf("fit", "fits", "cr2", "nef", "arw", "orf", "tif", "tiff", "png", "jpg", "jpeg")
 
 /** Thumbnails written by capture software next to the frames, like `Light_M42_0001_thn.jpg`. */
-private fun isThumbnail(file: File) = file.nameWithoutExtension.endsWith("_thn", ignoreCase = true)
+private fun isThumbnail(file: File) = file.imageNameWithoutExtension.endsWith("_thn", ignoreCase = true)
 
 /** Only the files of the most frequent image format, so thumbnails and stray images are not mistaken for light frames. */
 private fun File.imageFiles(): List<File> {
     val candidates = listFiles().orEmpty()
-        .filter { it.isFile && it.extension.lowercase() in KNOWN_IMAGE_EXTENSIONS && !isThumbnail(it) }
-    val groups = candidates.groupBy { it.extension.lowercase() }
+        .filter { it.isFile && it.imageExtension in KNOWN_IMAGE_EXTENSIONS && !isThumbnail(it) }
+    val groups = candidates.groupBy { it.imageExtension }
     val best = groups.entries.sortedWith(
         compareByDescending<Map.Entry<String, List<File>>> { it.value.size }
             .thenBy { EXTENSION_PRIORITY.indexOf(it.key) }
@@ -100,7 +102,7 @@ fun detectSmartInitConfig(workingDir: File = File(".")): SmartInitDetection {
     val (lightFiles, inputDirectory) = detectLightFiles(workingDir)
 
     val inputExtension = lightFiles
-        .groupBy { it.extension.lowercase() }
+        .groupBy { it.imageExtension }
         .maxByOrNull { it.value.size }?.key ?: "fit"
 
     val biasDirectory = findCalibrationDir(workingDir, BIAS_ALIASES) ?: "bias"
@@ -133,7 +135,7 @@ fun detectSmartInitConfig(workingDir: File = File(".")): SmartInitDetection {
         darkflatDirectory = darkflatDirectory,
         targetName = targetName,
         lightFileCount = lightFiles.size,
-        lightFileNames = lightFiles.map { it.nameWithoutExtension },
+        lightFileNames = lightFiles.map { it.imageNameWithoutExtension },
     )
 }
 

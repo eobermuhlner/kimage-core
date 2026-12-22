@@ -160,7 +160,7 @@ format:
   debayer:
     enabled: true               # Convert Bayer mosaic to RGB
     bayerPattern: RGGB          # Your sensor pattern: RGGB, GRBG, GBRG, BGGR
-  inputImageExtension: fit      # Input format (fit, tif, jpg, png, …)
+  inputImageExtension: fit      # Input format (fit, tif, jpg, png, …); gzip compressed files (*.fit.gz) are read like *.fit
   outputImageExtension: tif     # Intermediate format (tif recommended)
   filenameTokens:               # Extract metadata from structured filenames
     enabled: false              # Set true if filenames encode target/exposure/etc.

@@ -41,6 +41,8 @@ import ch.obermuhlner.kimage.core.image.hdr.highDynamicRange
 import ch.obermuhlner.kimage.core.image.histogram.histogramImage
 import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.io.ImageWriter
+import ch.obermuhlner.kimage.core.image.io.imageExtension
+import ch.obermuhlner.kimage.core.image.io.imageNameWithoutExtension
 import ch.obermuhlner.kimage.core.image.lrgb.replaceBrightness
 import ch.obermuhlner.kimage.core.image.noise.*
 import ch.obermuhlner.kimage.core.image.remap.SignalSpec
@@ -983,7 +985,7 @@ class AstroProcess(val config: ProcessConfig) {
     /** Analyzes the star quality of all input frames (the `stars` command). */
     fun imageAnalysis(): ImageAnalysis {
         val files = (workingDirectory.listFiles() ?: emptyArray())
-            .filter { it.isFile && it.extension == config.format.inputImageExtension }
+            .filter { it.isFile && it.imageExtension == config.format.inputImageExtension.lowercase() }
             .sorted()
         val cfaPattern = if (config.format.debayer.enabled) config.format.debayer.bayerPattern else null
         val qualities = analyzeFrames(files, cfaPattern)
@@ -1042,7 +1044,7 @@ class AstroProcess(val config: ProcessConfig) {
         }
 
         fun fromCache(file: File): FrameQuality? {
-            val columns = cached[file.nameWithoutExtension] ?: return null
+            val columns = cached[file.imageNameWithoutExtension] ?: return null
             if (columns[1] != file.length().toString() || columns[2] != file.lastModified().toString() || columns[3] != cfa) return null
             return FrameQuality(
                 starCount = columns[4].toInt(),
@@ -1062,8 +1064,8 @@ class AstroProcess(val config: ProcessConfig) {
         val qualities = files.map { fromCache[it] ?: analyzed.getValue(it) }
 
         for ((file, quality) in files.zip(qualities)) {
-            cached[file.nameWithoutExtension] = listOf(
-                file.nameWithoutExtension, file.length().toString(), file.lastModified().toString(), cfa,
+            cached[file.imageNameWithoutExtension] = listOf(
+                file.imageNameWithoutExtension, file.length().toString(), file.lastModified().toString(), cfa,
                 quality.starCount.toString(), quality.measuredStarCount.toString(), quality.fwhm.toString(), quality.roundness.toString(),
                 quality.background.toString(), quality.noise.toString(), quality.snr.toString(),
             )
@@ -1238,7 +1240,7 @@ class AstroProcess(val config: ProcessConfig) {
             flat = prepareMasterFlat(rawFlat, bias, darkflat, bayerMosaic)
         }
 
-        var inputFiles = files.filter { it.extension == config.format.inputImageExtension }.filterNotNull().sorted()
+        var inputFiles = files.filter { it.imageExtension == config.format.inputImageExtension.lowercase() }.filterNotNull().sorted()
         if (config.quick) {
             Log.info()
             Log.info("Quick mode: only processing ${config.quickCount} input file")
@@ -1251,10 +1253,10 @@ class AstroProcess(val config: ProcessConfig) {
             return
         }
         inputFiles[0].let {
-            infoTokens[InfoTokens.firstInput.name] = it.nameWithoutExtension
+            infoTokens[InfoTokens.firstInput.name] = it.imageNameWithoutExtension
             if (config.format.filenameTokens.enabled) {
-                val tokens = it.nameWithoutExtension.split(config.format.filenameTokens.separator)
-                require(tokens.size == config.format.filenameTokens.names.size) { "Wrong number of tokens in filename '${it.nameWithoutExtension}', expected ${config.format.filenameTokens.names.size} but found ${tokens.size}" }
+                val tokens = it.imageNameWithoutExtension.split(config.format.filenameTokens.separator)
+                require(tokens.size == config.format.filenameTokens.names.size) { "Wrong number of tokens in filename '${it.imageNameWithoutExtension}', expected ${config.format.filenameTokens.names.size} but found ${tokens.size}" }
                 for (i in tokens.indices) {
                     infoTokens[config.format.filenameTokens.names[i]] = tokens[i]
                 }
@@ -1269,7 +1271,7 @@ class AstroProcess(val config: ProcessConfig) {
         val calibratedFiles = elapsed("Calibrating ${inputFiles.size} light frames") {
             inputFiles.map { inputFile ->
                 val outputFile = currentDir.resolve(config.calibrate.calibratedOutputDirectory)
-                    .resolve("${inputFile.nameWithoutExtension}.${config.format.outputImageExtension}")
+                    .resolve("${inputFile.imageNameWithoutExtension}.${config.format.outputImageExtension}")
                 if (outputFile.exists() && !dirty) {
                     return@map outputFile
                 }
@@ -1482,7 +1484,7 @@ class AstroProcess(val config: ProcessConfig) {
             referenceWcsFile.delete()
         }
 
-        val referenceInputFile = inputFiles.firstOrNull { it.nameWithoutExtension == referenceCalibratedFile.nameWithoutExtension } ?: inputFiles[0]
+        val referenceInputFile = inputFiles.firstOrNull { it.imageNameWithoutExtension == referenceCalibratedFile.nameWithoutExtension } ?: inputFiles[0]
         val wcsData: Map<String, String>? = referenceInputFile.let { referenceInputFile ->
             if (config.platesolve.enabled) {
                 Log.info()
