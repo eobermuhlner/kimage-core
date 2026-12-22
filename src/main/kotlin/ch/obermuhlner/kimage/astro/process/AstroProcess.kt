@@ -27,6 +27,10 @@ import ch.obermuhlner.kimage.astro.quality.frameWeights
 import ch.obermuhlner.kimage.astro.quality.analyzeFrameQuality
 import ch.obermuhlner.kimage.astro.quality.selectBestFrame
 import ch.obermuhlner.kimage.astro.quality.rejectFrames
+import ch.obermuhlner.kimage.astro.quality.FrameReviewEntry
+import ch.obermuhlner.kimage.astro.quality.formatFrameRanking
+import ch.obermuhlner.kimage.astro.quality.markRejectedPreviews
+import ch.obermuhlner.kimage.astro.quality.previewExists
 import ch.obermuhlner.kimage.astro.quality.RejectionCriteria
 import ch.obermuhlner.kimage.astro.annotate.transformPixels
 import ch.obermuhlner.kimage.core.image.*
@@ -996,24 +1000,14 @@ class AstroProcess(val config: ProcessConfig) {
         val qualities = analyzeFrames(files, cfaPattern)
         val selection = selectFrames(files, qualities)
 
-        for ((file, quality) in files.zip(qualities)) {
-            val marker = when (file) {
-                in selection.rejected -> "  <- rejected: ${selection.rejected[file]}"
-                selection.best -> "  <- best"
-                else -> ""
-            }
-            Log.info("${file.name} : ${formatFrameQuality(quality)}$marker")
-        }
+        Log.info("Frames sorted by score:")
+        formatFrameRanking(files.zip(qualities).map { (file, quality) ->
+            FrameReviewEntry(file.nameWithoutExtension, quality, selection.rejected[file])
+        }).forEach { Log.info(it) }
         if (selection.rejected.isNotEmpty()) Log.info("Rejected frames: ${selection.rejected.size} of ${files.size}")
         selection.best?.let { Log.info("Best reference frame: ${it.name}") }
         return ImageAnalysis(files.zip(qualities), selection.best, selection.rejected)
     }
-
-    private fun formatFrameQuality(quality: FrameQuality): String =
-        String.format(
-            "FWHM %.2f px, roundness %.2f, %d stars (%d measured), SNR %.1f, background %.4f, noise %.5f, score %.4f",
-            quality.fwhm, quality.roundness, quality.starCount, quality.measuredStarCount, quality.snr, quality.background, quality.noise, quality.score
-        )
 
     /** Analyzes the frames with a few threads (each frame needs a lot of memory). */
     private fun analyzeFrames(files: List<File>, cfaPattern: BayerPattern?): List<FrameQuality> {
@@ -1317,7 +1311,7 @@ class AstroProcess(val config: ProcessConfig) {
 
                 if (config.calibrate.autoStretchPreview.enabled) {
                     val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
-                    if (previewFile.exists()) {
+                    if (previewExists(outputFile.parentFile, outputFile.nameWithoutExtension)) {
                         Log.info("Calibrated preview already exists: $previewFile")
                     } else {
                         Log.info("Saving calibrated preview $previewFile")
@@ -1441,14 +1435,16 @@ class AstroProcess(val config: ProcessConfig) {
             val cfaPattern = if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) config.format.debayer.bayerPattern else null
             val qualities = analyzeFramesCached(preAlignFiles, cfaPattern, alignedOutputDir.resolve("frame-quality.tsv"))
             val selection = selectFrames(preAlignFiles, qualities, keep = requestedReferenceFile)
-            for ((index, file) in preAlignFiles.withIndex()) {
-                val marker = when (file) {
-                    in selection.rejected -> "  <- rejected: ${selection.rejected[file]}"
-                    selection.best -> "  <- best"
-                    else -> ""
-                }
-                Log.info("${file.name} : ${formatFrameQuality(qualities[index])}$marker")
-            }
+            Log.info("Frames sorted by score:")
+            formatFrameRanking(preAlignFiles.mapIndexed { index, file ->
+                FrameReviewEntry(file.nameWithoutExtension, qualities[index], selection.rejected[file])
+            }).forEach { Log.info(it) }
+            selection.best?.let { Log.info("Best reference frame: ${it.name}") }
+            markRejectedPreviews(
+                currentDir.resolve(config.calibrate.calibratedOutputDirectory),
+                preAlignFiles.map { it.nameWithoutExtension },
+                selection.rejected.keys.map { it.nameWithoutExtension }.toSet(),
+            )
             FrameSelection(selection.accepted, selection.rejected, selection.best, preAlignFiles.map { it.nameWithoutExtension }.zip(qualities).toMap())
         } else {
             FrameSelection(preAlignFiles, emptyMap(), null)

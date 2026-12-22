@@ -404,6 +404,10 @@ align:
     minSnrRatio: 0.5            # Reject frames with a star SNR below 50% of the median SNR (clouds, haze, bright sky)
 ```
 Run `kimage-astro-process stars` to see which frames would be rejected and why.
+During `process` the log lists all frames sorted by score, each rated `pass` or `REJECTED: <reason>`.
+The calibrated preview image of a rejected frame is renamed to `<name>_preview_REJECTED.jpg`
+(and back to `<name>_preview.jpg` if a later run accepts it), so the rejected frames can be checked visually
+in `astro-process/calibrated/` by sorting or searching for `REJECTED`.
 Only put frames of the same target, filter and exposure time into one session, otherwise a whole group may be rejected
 (e.g. the short exposures for having fewer stars).
 
@@ -637,21 +641,20 @@ The software automatically skips steps where output files already exist, so dele
 ```sh
 kimage-astro-process stars
 ```
-Each line shows the star quality of a frame, measured on the linear data (the green pixels if `format.debayer` is enabled). Example:
+The frames are listed sorted by descending score, with the rating `pass` or `REJECTED: <reason>`. Example:
 ```
-light001.fit : FWHM 3.28 px, roundness 0.91, 5148 stars (100 measured), SNR 454.0, background 0.0957, noise 0.00181, score 0.2761  <- best
+ 1. light001 : score 0.2761, FWHM 3.28 px, roundness 0.91, 5148 stars, SNR 454.0  pass
+ 2. light042 : score 0.1200, FWHM 6.50 px, roundness 0.80, 6012 stars, SNR 380.0  REJECTED: FWHM 6.50 > 1.80 x median FWHM 3.46
 ```
+The star quality is measured on the linear data (the green pixels if `format.debayer` is enabled).
 - **FWHM**: median full width at half maximum of the 100 brightest isolated, unsaturated stars, in pixels (lower = sharper)
 - **roundness**: median ratio of minor to major star axis (1.0 = round, lower = elongated by tracking errors or wind)
 - **stars**: number of stars at least 5 sigma above the background (drops with clouds, haze or bright sky)
 - **SNR**, **background**, **noise**: median star signal to noise ratio, background level and background noise
 - **score**: roundness / FWHM (higher is better)
 
-The best frame is marked; `align.reference: Best` uses the same selection for the alignment reference.
-Frames that `align.reject` would reject are marked with the reason, for example:
-```
-light042.fit : FWHM 6.50 px, roundness 0.80, 6012 stars (100 measured), ...  <- rejected: FWHM 6.50 > 1.80 x median FWHM 3.46
-```
+The best frame is logged after the list; `align.reference: Best` uses the same selection for the alignment reference.
+Note that the score only measures sharpness and roundness: frames rejected because of clouds or haze (low SNR or star count) can still have a good score.
 
 **Best Practices:**
 - **Use Good Calibration Frames** - Quality bias, dark, and flat frames make a huge difference
