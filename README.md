@@ -48,10 +48,38 @@ quickCount: 3
 | Command | Purpose |
 |---------|---------|
 | `init [<workflow-name>] [--force] [--list]` | Create a tailored configuration file from a workflow (without a workflow name: list the workflows) |
-| `process` | Run the complete processing pipeline |
+| `process [--from-stacked [<name>]]` | Run the complete processing pipeline, or start from the stacked result (see below) |
 | `config` | Show current configuration |
 | `stars` | Analyze star quality and focus |
 | `archive [--dry-run] [--yes] [--force] [--no-intermediates] [--no-originals]` | Free disk space of a finished target: delete intermediate frames and compress the original FITS frames |
+
+### Starting from the stacked result
+
+The stacked image is the best result to keep: calibrating, aligning and stacking take hours, while the enhance steps
+(stretch, colours, HDR, ...) are what you experiment with.
+
+```sh
+kimage-astro-process process --from-stacked               # the only stacked result
+kimage-astro-process process --from-stacked <name>        # name of the stacked image or of its .json file
+```
+
+`--from-stacked` skips calibrate, normalize, align and stack, reads the stacked image and runs the enhance, output and
+annotate steps with the **current** `kimage-astro-process.yaml`. It needs neither the calibrated, normalized or aligned frames
+(deleted by `archive`) nor the original frames, and it does not run the plate solver again.
+
+Next to each stacked image the stack step writes `<stacked name>.json` with everything that the later steps need:
+the frame count and input count, the tokens of the output names (first input, file name tokens such as `targetName`/`iso`,
+`calibration`, the solved position and `wcs.*`), the plate solve of the reference frame, the size of the reference frame and the
+auto crop rectangle (with the `minCoverage` it was computed with), and the names of the stacked and rejected frames.
+Keep this file together with the stacked image.
+
+- A plain `process` always works from the original frames and recreates a missing `.json` of an existing stacked image
+  (this is also how to create it for a stack made by an earlier version).
+- If several stacked results exist, `--from-stacked` refuses until you name one.
+- Changing `align`, `stack` or `calibrate` settings has no effect with `--from-stacked`: to reprocess everything (for example
+  after updating the program), delete `astro-process/stacked` and `astro-process/enhanced` and run a plain `process`.
+- Changing `stack.autoCrop.minCoverage` is not applied: the stored crop rectangle is used (a warning is logged).
+- It does not work with `stack.perFrame`, which has no stacked result.
 
 ### Log files
 
@@ -92,10 +120,12 @@ Any other answer, or no standard input, aborts without changes and with a non-ze
 
 - **Deleted:** image frames and their preview files (and `*.transform` files) in the calibrated, normalized and aligned directories;
   empty directories are removed afterwards.
-- **Kept:** stacked, enhanced, annotated and output results, the reference plate solve, calibration masters,
+- **Kept:** stacked (with its `.json` metadata), enhanced, annotated and output results, the reference plate solve, calibration masters,
   `stars.yaml` (and any other non-image file) in the aligned directory.
 - **Compressed:** only FITS files directly inside the configured frame directories. TIFF, PNG, JPEG, camera raw files,
   files that are already `.gz` and files in subdirectories are left unchanged.
+
+After archiving, `process --from-stacked` re-runs the enhance steps from the kept stacked result (see "Starting from the stacked result"); a plain `process` recalibrates, aligns and stacks again from the original frames.
 
 Compressed frames are read directly by the pipeline like uncompressed ones (see `inputImageExtension` and gzip input support),
 so no restore step is needed.

@@ -895,7 +895,22 @@ fun main(args: Array<String>) {
 
     when(command) {
         "process" -> {
-            AstroProcess(config).processAstro()
+            val options = try {
+                parseProcessArgs(args.drop(1))
+            } catch (e: IllegalArgumentException) {
+                System.err.println(e.message)
+                kotlin.system.exitProcess(2)
+            }
+            if (options.fromStacked) {
+                try {
+                    AstroProcess(config).processAstroFromStacked(options.stackedFile)
+                } catch (e: IllegalStateException) {
+                    System.err.println(e.message)
+                    kotlin.system.exitProcess(1)
+                }
+            } else {
+                AstroProcess(config).processAstro()
+            }
         }
         "config" -> {
             println(yaml.dumpAsMap(config))
@@ -1764,132 +1779,199 @@ class AstroProcess(val config: ProcessConfig) {
             } else {
                 null
             }
-            fun autoCropped(image: Image): Image =
-                if (crop != null && image.width == stackedImage.width && image.height == stackedImage.height) {
-                    copyImage(image.crop(crop.x, crop.y, crop.width, crop.height))
-                } else {
-                    image
-                }
-            val mainImage = autoCropped(stackedImage)
-            sourceRegistry["main"] = mainImage
 
-            // Multi-source enhancement: load stacked images for named sources
-            for (source in config.sources ?: emptyList()) {
-                val sourceCacheDir = currentDir.resolve("astro-process/${source.name}")
-                val sourceStackDir = sourceCacheDir.resolve("stacked")
-                val sourceStackFiles = sourceStackDir.listFiles()?.filter {
-                    it.extension == config.format.outputImageExtension
-                } ?: emptyList()
-                if (sourceStackFiles.isNotEmpty()) {
-                    sourceRegistry[source.name] = autoCropped(ImageReader.read(sourceStackFiles.first()))
-                }
-            }
+            // Everything the enhance steps need from the earlier stages, so that `process --from-stacked` does not need the frames
+            writeStackedMetadata(
+                stackedMetadataFile(outputStackedFile),
+                StackedMetadata(
+                    stackedFile = outputStackedFile.name,
+                    algorithm = config.stack.algorithm.name,
+                    stackedCount = alignedFiles.size,
+                    inputCount = inputFiles.size,
+                    tokens = infoTokens.toMap(),
+                    referenceWidth = referenceImageWidth,
+                    referenceHeight = referenceImageHeight,
+                    autoCrop = crop,
+                    minCoverage = if (config.stack.autoCrop.enabled) config.stack.autoCrop.minCoverage else null,
+                    wcs = wcsData,
+                    frames = alignedFiles.map { it.nameWithoutExtension },
+                    rejected = frameSelection.rejected.entries.sortedBy { it.key.name }.associate { it.key.nameWithoutExtension to it.value },
+                )
+            )
 
-            val inputSourceName = config.enhance.input ?: "main"
-            val enhanceInputImage = sourceRegistry[inputSourceName] ?: mainImage
+            enhanceStackedImage(stackedImage, crop, wcsData, infoTokens, dirty)
+        }
+    }
 
-            // The platesolve was done on the reference frame, which has the geometry of the (non-drizzled) stacked image
-            val stackedWcs = if (config.stack.algorithm == StackAlgorithm.Drizzle) {
-                wcsData?.transformPixels(drizzlePixelTransform(config.stack.drizzle), stackedImage.width, stackedImage.height)
-            } else {
-                wcsData
-            }
-            val mainWcs = if (crop == null) {
-                stackedWcs
-            } else {
-                stackedWcs?.transformPixels(PixelTransform.translate(-crop.x.toDouble(), -crop.y.toDouble()), crop.width, crop.height)
-            }
-            val enhanceInputWcs = if (enhanceInputImage === mainImage) mainWcs else null
+    /**
+     * Enhances, outputs and annotates the stacked result of an earlier run (`process --from-stacked`),
+     * without calibrating, aligning or stacking the frames and without the original frames.
+     *
+     * [stackedName] is the name of the stacked image (or its metadata file), `null` if there is exactly one.
+     */
+    fun processAstroFromStacked(stackedName: String? = null) {
+        Log.withFile(workingDirectory.resolve("astro-process/logs")) {
+            Log.info(Yaml().dumpAsMap(config))
+            check(!config.stack.perFrame) { "--from-stacked cannot be used with stack.perFrame, there is no stacked result" }
+
+            val stackedDirectory = workingDirectory.resolve(config.stack.stackedOutputDirectory)
+            val metadataFile = findStackedMetadataFile(stackedDirectory, stackedName)
+            val metadata = readStackedMetadata(metadataFile)
+            val stackedImageFile = metadataFile.resolveSibling(metadata.stackedFile)
+            check(stackedImageFile.isFile) { "The stacked image ${stackedImageFile.path} named in ${metadataFile.name} does not exist" }
 
             Log.info()
-            Log.info("### Enhancing stacked image ...")
-            Log.info()
+            Log.info("### Using stacked result $stackedImageFile (${metadata.stackedCount} frames), calibrating, aligning and stacking are skipped")
+            if (config.stack.autoCrop.enabled && metadata.minCoverage != null && metadata.minCoverage != config.stack.autoCrop.minCoverage) {
+                Log.info("WARNING: stack.autoCrop.minCoverage is ${config.stack.autoCrop.minCoverage}, but the stacked result was cropped with ${metadata.minCoverage}")
+            }
 
-            if (!config.enhance.branches.isNullOrEmpty()) {
-                val (commonImage, commonDirty, commonWcs) = if (config.enhance.steps.isNotEmpty()) {
-                    val commonCacheDir = currentDir.resolve(config.enhance.enhancedOutputDirectory).resolve("common")
-                    commonCacheDir.mkdirs()
-                    elapsed("enhance common steps") {
-                        processEnhanceSteps(
-                            enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry, enhanceInputWcs
-                        )
-                    }
-                } else {
-                    EnhanceResult(enhanceInputImage, dirty, enhanceInputWcs)
-                }
+            val infoTokens = metadata.tokens.toMutableMap()
+            infoTokens[InfoTokens.stackedCount.name] = metadata.stackedCount.toString()
+            infoTokens[InfoTokens.inputCount.name] = metadata.inputCount.toString()
+            metadata.wcs?.forEach { Log.info("  wcs.${it.key} = ${it.value}") }
 
-                fun processBranch(
-                    image: Image,
-                    isDirty: Boolean,
-                    wcs: Map<String, String>?,
-                    namePath: List<String>,
-                    parentCacheDir: File,
-                    branch: BranchConfig,
-                    inheritedOutputName: String? = null,
-                    namesSinceInherited: List<String> = emptyList(),
-                ) {
-                    val segmentName = branch.name.ifEmpty { "anonymous" }
-                    val branchCacheDir = parentCacheDir.resolve(segmentName)
-                    branchCacheDir.mkdirs()
+            val crop = if (config.stack.autoCrop.enabled) metadata.autoCrop else null
+            enhanceStackedImage(ImageReader.read(stackedImageFile), crop, metadata.wcs, infoTokens, false)
+        }
+    }
 
-                    val (branchImage, branchDirty, branchWcs) = elapsed("enhance branch '${branch.name}'") {
-                        processEnhanceSteps(
-                            image, isDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry, wcs
-                        )
-                    }
+    /** Enhances the stacked image and writes the output and annotated images. */
+    private fun enhanceStackedImage(
+        stackedImage: Image,
+        crop: CropRectangle?,
+        wcsData: Map<String, String>?,
+        infoTokens: Map<String, String>,
+        dirty: Boolean,
+    ) {
+        val currentDir = workingDirectory
+        val sourceRegistry = mutableMapOf<String, Image>()
 
-                    val currentNamePath = namePath + branch.name
+        fun autoCropped(image: Image): Image =
+            if (crop != null && image.width == stackedImage.width && image.height == stackedImage.height) {
+                copyImage(image.crop(crop.x, crop.y, crop.width, crop.height))
+            } else {
+                image
+            }
+        val mainImage = autoCropped(stackedImage)
+        sourceRegistry["main"] = mainImage
 
-                    val newInheritedOutputName: String?
-                    val newNamesSinceInherited: List<String>
-                    if (branch.outputName != null) {
-                        newInheritedOutputName = branch.outputName
-                        newNamesSinceInherited = emptyList()
-                    } else {
-                        newInheritedOutputName = inheritedOutputName
-                        newNamesSinceInherited = namesSinceInherited + branch.name
-                    }
+        // Multi-source enhancement: load stacked images for named sources
+        for (source in config.sources ?: emptyList()) {
+            val sourceCacheDir = currentDir.resolve("astro-process/${source.name}")
+            val sourceStackDir = sourceCacheDir.resolve("stacked")
+            val sourceStackFiles = sourceStackDir.listFiles()?.filter {
+                it.extension == config.format.outputImageExtension
+            } ?: emptyList()
+            if (sourceStackFiles.isNotEmpty()) {
+                sourceRegistry[source.name] = autoCropped(ImageReader.read(sourceStackFiles.first()))
+            }
+        }
 
-                    if (!branch.branches.isNullOrEmpty()) {
-                        for (subBranch in branch.branches!!) {
-                            processBranch(branchImage, branchDirty, branchWcs, currentNamePath, branchCacheDir, subBranch, newInheritedOutputName, newNamesSinceInherited)
-                        }
-                    } else {
-                        val branchName = when {
-                            branch.outputName != null -> branch.outputName!!
-                            inheritedOutputName != null -> (listOf(inheritedOutputName) + namesSinceInherited + branch.name).joinToString("_")
-                            else -> currentNamePath.joinToString("_")
-                        }
-                        val branchInfoTokens = infoTokens.toMutableMap()
-                        branchInfoTokens[InfoTokens.branchName.name] = branchName
+        val inputSourceName = config.enhance.input ?: "main"
+        val enhanceInputImage = sourceRegistry[inputSourceName] ?: mainImage
 
-                        Log.info()
-                        Log.info("### Writing output images for branch '${branch.name}' ...")
-                        processOutput(branchImage, branchInfoTokens, config.output)
-                        processAnnotate(branchImage, branchInfoTokens, branchWcs, config.annotate, config.output)
-                    }
-                }
+        // The platesolve was done on the reference frame, which has the geometry of the (non-drizzled) stacked image
+        val stackedWcs = if (config.stack.algorithm == StackAlgorithm.Drizzle) {
+            wcsData?.transformPixels(drizzlePixelTransform(config.stack.drizzle), stackedImage.width, stackedImage.height)
+        } else {
+            wcsData
+        }
+        val mainWcs = if (crop == null) {
+            stackedWcs
+        } else {
+            stackedWcs?.transformPixels(PixelTransform.translate(-crop.x.toDouble(), -crop.y.toDouble()), crop.width, crop.height)
+        }
+        val enhanceInputWcs = if (enhanceInputImage === mainImage) mainWcs else null
 
-                val enhancedBaseDir = currentDir.resolve(config.enhance.enhancedOutputDirectory)
-                for (branch in config.enhance.branches!!) {
-                    processBranch(commonImage, commonDirty, commonWcs, emptyList(), enhancedBaseDir, branch)
+        Log.info()
+        Log.info("### Enhancing stacked image ...")
+        Log.info()
+
+        if (!config.enhance.branches.isNullOrEmpty()) {
+            val (commonImage, commonDirty, commonWcs) = if (config.enhance.steps.isNotEmpty()) {
+                val commonCacheDir = currentDir.resolve(config.enhance.enhancedOutputDirectory).resolve("common")
+                commonCacheDir.mkdirs()
+                elapsed("enhance common steps") {
+                    processEnhanceSteps(
+                        enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry, enhanceInputWcs
+                    )
                 }
             } else {
-                val (enhancedImage, _, enhancedWcs) = elapsed("enhance") {
-                    val cacheDir = workingDirectory.resolve(config.enhance.enhancedOutputDirectory)
-                    processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs)
+                EnhanceResult(enhanceInputImage, dirty, enhanceInputWcs)
+            }
+
+            fun processBranch(
+                image: Image,
+                isDirty: Boolean,
+                wcs: Map<String, String>?,
+                namePath: List<String>,
+                parentCacheDir: File,
+                branch: BranchConfig,
+                inheritedOutputName: String? = null,
+                namesSinceInherited: List<String> = emptyList(),
+            ) {
+                val segmentName = branch.name.ifEmpty { "anonymous" }
+                val branchCacheDir = parentCacheDir.resolve(segmentName)
+                branchCacheDir.mkdirs()
+
+                val (branchImage, branchDirty, branchWcs) = elapsed("enhance branch '${branch.name}'") {
+                    processEnhanceSteps(
+                        image, isDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry, wcs
+                    )
                 }
 
-                Log.info()
-                Log.info("### Writing output images ...")
-                Log.info()
-                processOutput(enhancedImage, infoTokens, config.output)
+                val currentNamePath = namePath + branch.name
 
-                Log.info()
-                Log.info("### Annotating image ...")
-                Log.info()
-                processAnnotate(enhancedImage, infoTokens, enhancedWcs, config.annotate, config.output)
+                val newInheritedOutputName: String?
+                val newNamesSinceInherited: List<String>
+                if (branch.outputName != null) {
+                    newInheritedOutputName = branch.outputName
+                    newNamesSinceInherited = emptyList()
+                } else {
+                    newInheritedOutputName = inheritedOutputName
+                    newNamesSinceInherited = namesSinceInherited + branch.name
+                }
+
+                if (!branch.branches.isNullOrEmpty()) {
+                    for (subBranch in branch.branches!!) {
+                        processBranch(branchImage, branchDirty, branchWcs, currentNamePath, branchCacheDir, subBranch, newInheritedOutputName, newNamesSinceInherited)
+                    }
+                } else {
+                    val branchName = when {
+                        branch.outputName != null -> branch.outputName!!
+                        inheritedOutputName != null -> (listOf(inheritedOutputName) + namesSinceInherited + branch.name).joinToString("_")
+                        else -> currentNamePath.joinToString("_")
+                    }
+                    val branchInfoTokens = infoTokens.toMutableMap()
+                    branchInfoTokens[InfoTokens.branchName.name] = branchName
+
+                    Log.info()
+                    Log.info("### Writing output images for branch '${branch.name}' ...")
+                    processOutput(branchImage, branchInfoTokens, config.output)
+                    processAnnotate(branchImage, branchInfoTokens, branchWcs, config.annotate, config.output)
+                }
             }
+
+            val enhancedBaseDir = currentDir.resolve(config.enhance.enhancedOutputDirectory)
+            for (branch in config.enhance.branches!!) {
+                processBranch(commonImage, commonDirty, commonWcs, emptyList(), enhancedBaseDir, branch)
+            }
+        } else {
+            val (enhancedImage, _, enhancedWcs) = elapsed("enhance") {
+                val cacheDir = workingDirectory.resolve(config.enhance.enhancedOutputDirectory)
+                processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs)
+            }
+
+            Log.info()
+            Log.info("### Writing output images ...")
+            Log.info()
+            processOutput(enhancedImage, infoTokens, config.output)
+
+            Log.info()
+            Log.info("### Annotating image ...")
+            Log.info()
+            processAnnotate(enhancedImage, infoTokens, enhancedWcs, config.annotate, config.output)
         }
     }
 
