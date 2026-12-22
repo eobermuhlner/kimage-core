@@ -136,20 +136,16 @@ class ProcessFromStackedIntegrationTest : AbstractAstroProcessIntegrationTest() 
     fun `starting from the stacked result uses the current enhance steps`() {
         fullRun()
         val fullOutput = ImageReader.read(outputFile())
+        assertTrue(fullOutput.width > 20, "the full run must not be cropped to the test size")
 
         archiveAndForgetResults()
         val changed = config()
-        changed.enhance.steps.add(EnhanceStepConfig(autoStretch = AutoStretchConfig()))
+        changed.enhance.steps.add(EnhanceStepConfig(crop = RectangleConfig(x = 2, y = 2, width = 20, height = 20)))
         newProcess(changed, forbiddenSolver).processAstroFromStacked()
 
         val output = ImageReader.read(outputFile())
-        var different = false
-        for (y in 0 until output.height) {
-            for (x in 0 until output.width) {
-                if (kotlin.math.abs(fullOutput[x, y, Channel.Red] - output[x, y, Channel.Red]) > 1e-3) different = true
-            }
-        }
-        assertTrue(different, "the new enhance step must be applied to the stacked result")
+        assertEquals(20, output.width, "the new enhance step must be applied to the stacked result")
+        assertEquals(20, output.height)
     }
 
     @Test

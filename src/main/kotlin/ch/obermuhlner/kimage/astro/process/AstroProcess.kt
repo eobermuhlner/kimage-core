@@ -307,6 +307,12 @@ data class AlignConfig(
     var starThreshold: Double = 0.2,
     var maxStars: Int = 100,
     var positionTolerance: Double = 2.0,
+    /** Detections of stars closer than this many pixels are one star (a saturated star is detected several times). */
+    var starSeparation: Double = 10.0,
+    /** The scale of a transformation may differ at most this much from 1.0 (the same telescope has the same scale in all frames). */
+    var maxScaleDeviation: Double = 0.01,
+    /** Frames where less than this fraction of the stars in the overlap match the reference stars are not stacked. */
+    var minMatchFraction: Double = 0.3,
     var alignedOutputDirectory: String = "astro-process/aligned",
     var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
 )
@@ -1490,6 +1496,18 @@ class AstroProcess(val config: ProcessConfig) {
         if (referenceChanged) {
             Log.info("Reference changed from $previousReference to ${referenceCalibratedFile.nameWithoutExtension}, aligning all frames")
         }
+
+        // Aligned frames of another version of the algorithm or with other alignment settings are aligned again
+        val alignSignature = "version=$ALIGN_ALGORITHM_VERSION starThreshold=${config.align.starThreshold} maxStars=${config.align.maxStars} " +
+            "positionTolerance=${config.align.positionTolerance} starSeparation=${config.align.starSeparation} " +
+            "maxScaleDeviation=${config.align.maxScaleDeviation} minMatchFraction=${config.align.minMatchFraction}"
+        val alignSettingsFile = alignedOutputDir.resolve("alignment-settings.txt")
+        val alignSettingsChanged = !alignSettingsFile.exists() || alignSettingsFile.readText().trim() != alignSignature
+        val hadAlignedFrames = alignedOutputDir.listFiles { f -> f.extension == config.format.outputImageExtension }?.isNotEmpty() == true
+        if (alignSettingsChanged && hadAlignedFrames) {
+            Log.info("The alignment settings changed or the frames were aligned by an older version, aligning all frames again")
+        }
+        val realign = referenceChanged || alignSettingsChanged
         Log.info("Alignment reference: $referenceCalibratedFile")
 
         val correctedTargetConfig = resolvedTarget(config.target)
@@ -1553,7 +1571,9 @@ class AstroProcess(val config: ProcessConfig) {
         val referenceLight = ImageReader.read(referenceCalibratedFile)
 
         elapsed("Finding reference stars") {
-            referenceStars = findStars(prepareImageForStarFinding(referenceLight), config.align.starThreshold)
+            val foundStars = findStars(prepareImageForStarFinding(referenceLight), config.align.starThreshold)
+            referenceStars = deduplicateStars(foundStars, config.align.starSeparation)
+            Log.info("Reference stars: ${referenceStars.size} distinct stars (${foundStars.size} detections)")
             referenceImageWidth = referenceLight.width
             referenceImageHeight = referenceLight.height
         }
@@ -1561,26 +1581,31 @@ class AstroProcess(val config: ProcessConfig) {
         // Frames that cannot be aligned are remembered, so that later runs do not try them again.
         // They are tried again if the alignment settings, the reference or the frame itself changed.
         val failedMarkerFile = alignedOutputDir.resolve("failed.txt")
-        val alignSignature = "starThreshold=${config.align.starThreshold} maxStars=${config.align.maxStars} positionTolerance=${config.align.positionTolerance}"
-        val previousFailures: Set<String> = if (failedMarkerFile.exists()) {
+        val previousFailures: Set<String> = if (failedMarkerFile.exists() && !alignSettingsChanged) {
             val lines = failedMarkerFile.readLines()
             if (lines.firstOrNull() == alignSignature) lines.drop(1).filter { it.isNotBlank() }.toSet() else emptySet()
         } else {
             emptySet()
         }
         val failedNames = mutableListOf<String>()
+        val reportFile = alignedOutputDir.resolve("alignment-report.tsv")
+        val previousReport = readAlignReport(reportFile)
+        val reportRows = mutableMapOf<String, AlignReportRow>()
 
         var dirtyAligned = false
         val alignedFiles = acceptedFiles
             .mapNotNull { calibratedFile ->
                 val outputFile = currentDir.resolve(config.align.alignedOutputDirectory)
                     .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
-                if (outputFile.exists() && !dirty && !referenceChanged && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
+                if (outputFile.exists() && !dirty && !realign && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
                     return@mapNotNull outputFile
                 }
-                if (calibratedFile.nameWithoutExtension in previousFailures && !dirty && !referenceChanged && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
+                if (calibratedFile.nameWithoutExtension in previousFailures && !dirty && !realign && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
                     Log.info("Skipping $calibratedFile: alignment failed in an earlier run (delete ${failedMarkerFile.name} to try again)")
                     failedNames.add(calibratedFile.nameWithoutExtension)
+                    val earlier = previousReport[calibratedFile.nameWithoutExtension]
+                    reportRows[calibratedFile.nameWithoutExtension] = (earlier ?: AlignReportRow(calibratedFile.nameWithoutExtension, "skipped"))
+                        .copy(status = "skipped", reason = earlier?.reason?.takeIf { it.isNotBlank() } ?: "alignment failed in an earlier run")
                     return@mapNotNull null
                 }
 
@@ -1588,26 +1613,50 @@ class AstroProcess(val config: ProcessConfig) {
                 Log.info("Loading $calibratedFile")
                 val light = ImageReader.read(calibratedFile)
 
+                val frameName = calibratedFile.nameWithoutExtension
+                var failureStatus = "failed"
+                var failureReason = "no transformation found"
                 val alignedImage = if (calibratedFile == referenceCalibratedFile) {
                     saveTransformMatrix(DoubleMatrix.identity(3), transformFileFor(outputFile))
+                    reportRows[frameName] = AlignReportRow(frameName, "reference", rotation = 0.0, scaleX = 1.0, scaleY = 1.0, translationX = 0.0, translationY = 0.0)
                     ImageReader.read(referenceCalibratedFile)
                 } else {
-                    val imageStars = elapsed("Finding image stars") { findStars(prepareImageForStarFinding(light), config.align.starThreshold) }
+                    val imageStars = elapsed("Finding image stars") {
+                        deduplicateStars(findStars(prepareImageForStarFinding(light), config.align.starThreshold), config.align.starSeparation).take(config.align.maxStars)
+                    }
+                    val usedReferenceStars = referenceStars.take(config.align.maxStars)
                     val transform = elapsed("Calculating transformation matrix") {
                         calculateTransformationMatrix(
-                            referenceStars.take(config.align.maxStars),
-                            imageStars.take(config.align.maxStars),
+                            usedReferenceStars,
+                            imageStars,
                             referenceImageWidth,
                             referenceImageHeight,
-                            positionTolerance = config.align.positionTolerance
+                            positionTolerance = config.align.positionTolerance,
+                            minScale = 1.0 - config.align.maxScaleDeviation,
+                            maxScale = 1.0 + config.align.maxScaleDeviation,
                         )
                     }
                     if (transform != null) {
-                        Log.info(message = formatTransformation(decomposeTransformationMatrix(transform)))
-                        saveTransformMatrix(transform, transformFileFor(outputFile))
+                        val components = decomposeTransformationMatrix(transform)
+                        val quality = alignmentMatchQuality(transform, usedReferenceStars, imageStars, referenceImageWidth, referenceImageHeight, config.align.positionTolerance)
+                        val row = AlignReportRow(
+                            frameName, "aligned", quality.matched, quality.candidates, quality.fraction,
+                            Math.toDegrees(components.rotation), components.scaleX, components.scaleY, components.translationX, components.translationY,
+                        )
+                        Log.info(message = formatTransformation(components))
+                        Log.info("Matched ${quality.matched} of ${quality.candidates} stars (fraction %.2f)".format(quality.fraction))
+                        if (quality.fraction < config.align.minMatchFraction) {
+                            failureStatus = "rejected"
+                            failureReason = "match fraction %.2f < %.2f (%d of %d stars)".format(Locale.ROOT, quality.fraction, config.align.minMatchFraction, quality.matched, quality.candidates)
+                            reportRows[frameName] = row.copy(status = "rejected", reason = failureReason)
+                            null
+                        } else {
+                            reportRows[frameName] = row
+                            saveTransformMatrix(transform, transformFileFor(outputFile))
 
-                        elapsed("Applying transformation to image") {
-                            applyTransformationToImage(light, transform)
+                            elapsed("Applying transformation to image") {
+                                applyTransformationToImage(light, transform)
+                            }
                         }
                     } else {
                         null
@@ -1638,8 +1687,13 @@ class AstroProcess(val config: ProcessConfig) {
 
                     outputFile
                 } else {
-                    Log.info("Failed to align $calibratedFile")
-                    failedNames.add(calibratedFile.nameWithoutExtension)
+                    Log.info(if (failureStatus == "rejected") "Failed to align $calibratedFile: $failureReason" else "Failed to align $calibratedFile")
+                    failedNames.add(frameName)
+                    reportRows.putIfAbsent(frameName, AlignReportRow(frameName, failureStatus, reason = failureReason))
+                    // a result of an earlier version must not be stacked
+                    listOf(outputFile, transformFileFor(outputFile), outputFile.resolveSibling("${outputFile.nameWithoutExtension}_preview.jpg"))
+                        .filter { it.exists() }
+                        .forEach { it.delete() }
                     null
                 }
             }
@@ -1647,10 +1701,24 @@ class AstroProcess(val config: ProcessConfig) {
             failedMarkerFile.delete()
         } else {
             failedMarkerFile.writeText((listOf(alignSignature) + failedNames).joinToString("\n", postfix = "\n"))
+            val shown = failedNames.take(10).joinToString(", ") + if (failedNames.size > 10) ", ..." else ""
+            Log.info("WARNING: ${failedNames.size} of ${acceptedFiles.size} frames are not stacked because they could not be aligned ($shown), see ${reportFile.name}")
         }
+        alignSettingsFile.writeText(alignSignature + "\n")
+        writeAlignReport(
+            reportFile,
+            preAlignFiles.map { file ->
+                val name = file.nameWithoutExtension
+                val qualityReason = frameSelection.rejected[file]
+                when {
+                    qualityReason != null -> AlignReportRow(name, "rejected", reason = "frame quality: $qualityReason")
+                    else -> reportRows[name] ?: previousReport[name]?.takeIf { it.status == "aligned" || it.status == "reference" } ?: AlignReportRow(name, "aligned")
+                }
+            },
+        )
         referenceMarkerFile.writeText("${referenceSelectionMode()}\n${referenceCalibratedFile.nameWithoutExtension}\n")
         acceptedMarkerFile.writeText(acceptedFiles.joinToString("") { "${it.nameWithoutExtension}\n" })
-        dirty = dirty || dirtyCalibrated || dirtyAligned || referenceChanged || acceptedChanged
+        dirty = dirty || dirtyCalibrated || dirtyAligned || realign || acceptedChanged
 
         val sourceRegistry = mutableMapOf<String, Image>()
 

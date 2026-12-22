@@ -1269,6 +1269,9 @@ align:
                                 # so narrowband images do not need a lower starThreshold
   maxStars: 100                 # Maximum stars to use for alignment (50-500)
   positionTolerance: 2.0        # Pixel tolerance for star position matching (1.0-10.0)
+  starSeparation: 10.0          # Maximum radius (pixels) to merge duplicate detections of one star (saturated stars)
+  maxScaleDeviation: 0.01       # Frames whose scale differs more than 1% from the reference are not aligned
+  minMatchFraction: 0.3         # Reject frames where fewer than 30% of the stars match the reference
   alignedOutputDirectory: "astro-process/aligned" # Output directory for aligned images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each aligned file
     enabled: true              # Set false to suppress preview generation entirely
@@ -1300,6 +1303,15 @@ Frames that cannot be aligned (too few matching stars, e.g. clouds) are not stac
 `astro-process/aligned/failed.txt`, so later runs skip them instead of trying again. They are tried again if `starThreshold`,
 `maxStars` or `positionTolerance` change, if the reference frame changes, if the frame itself is recreated, or if you delete
 `failed.txt`.
+
+Saturated stars often produce several detections each. They are merged before alignment (`starSeparation`), otherwise the
+duplicates give wrong alignments a high score. After aligning, the fraction of stars that match the reference
+is checked: frames below `minMatchFraction` are rejected (and not stacked) instead of being stacked misaligned.
+A meridian flip (rotation by 180 degrees) is aligned normally; rotation and scale are only reported.
+`astro-process/aligned/alignment-report.tsv` lists for every frame the status (`reference`, `aligned`, `rejected`, `failed`,
+`skipped`), the matched stars, the match fraction, rotation, scale, translation and the reason for a rejection.
+The alignment settings and algorithm version are remembered in `astro-process/aligned/alignment-settings.txt`;
+if they change (or after a program update changes the alignment algorithm) all frames are aligned again.
 
 ### Stacking Configuration
 ```yaml
