@@ -1558,6 +1558,18 @@ class AstroProcess(val config: ProcessConfig) {
             referenceImageHeight = referenceLight.height
         }
 
+        // Frames that cannot be aligned are remembered, so that later runs do not try them again.
+        // They are tried again if the alignment settings, the reference or the frame itself changed.
+        val failedMarkerFile = alignedOutputDir.resolve("failed.txt")
+        val alignSignature = "starThreshold=${config.align.starThreshold} maxStars=${config.align.maxStars} positionTolerance=${config.align.positionTolerance}"
+        val previousFailures: Set<String> = if (failedMarkerFile.exists()) {
+            val lines = failedMarkerFile.readLines()
+            if (lines.firstOrNull() == alignSignature) lines.drop(1).filter { it.isNotBlank() }.toSet() else emptySet()
+        } else {
+            emptySet()
+        }
+        val failedNames = mutableListOf<String>()
+
         var dirtyAligned = false
         val alignedFiles = acceptedFiles
             .mapNotNull { calibratedFile ->
@@ -1565,6 +1577,11 @@ class AstroProcess(val config: ProcessConfig) {
                     .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
                 if (outputFile.exists() && !dirty && !referenceChanged && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
                     return@mapNotNull outputFile
+                }
+                if (calibratedFile.nameWithoutExtension in previousFailures && !dirty && !referenceChanged && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
+                    Log.info("Skipping $calibratedFile: alignment failed in an earlier run (delete ${failedMarkerFile.name} to try again)")
+                    failedNames.add(calibratedFile.nameWithoutExtension)
+                    return@mapNotNull null
                 }
 
                 Log.info()
@@ -1622,9 +1639,15 @@ class AstroProcess(val config: ProcessConfig) {
                     outputFile
                 } else {
                     Log.info("Failed to align $calibratedFile")
+                    failedNames.add(calibratedFile.nameWithoutExtension)
                     null
                 }
             }
+        if (failedNames.isEmpty()) {
+            failedMarkerFile.delete()
+        } else {
+            failedMarkerFile.writeText((listOf(alignSignature) + failedNames).joinToString("\n", postfix = "\n"))
+        }
         referenceMarkerFile.writeText("${referenceSelectionMode()}\n${referenceCalibratedFile.nameWithoutExtension}\n")
         acceptedMarkerFile.writeText(acceptedFiles.joinToString("") { "${it.nameWithoutExtension}\n" })
         dirty = dirty || dirtyCalibrated || dirtyAligned || referenceChanged || acceptedChanged

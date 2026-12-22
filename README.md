@@ -1296,6 +1296,11 @@ or if every frame would be rejected.
 The star quality is cached in `astro-process/aligned/frame-quality.tsv` (reanalyzed if a frame changes) and the accepted
 frames are remembered in `astro-process/aligned/frames.txt`; if the accepted frames change, the stack is recomputed.
 
+Frames that cannot be aligned (too few matching stars, e.g. clouds) are not stacked. They are remembered in
+`astro-process/aligned/failed.txt`, so later runs skip them instead of trying again. They are tried again if `starThreshold`,
+`maxStars` or `positionTolerance` change, if the reference frame changes, if the frame itself is recreated, or if you delete
+`failed.txt`.
+
 ### Stacking Configuration
 ```yaml
 stack:
