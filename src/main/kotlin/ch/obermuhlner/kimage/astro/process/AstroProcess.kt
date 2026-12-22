@@ -318,7 +318,7 @@ data class AlignConfig(
 )
 
 data class AutoStretchPreviewConfig(
-    var enabled: Boolean = true,
+    var enabled: Boolean = false,
     var shadowClipping: Double = 2.8,
     var targetBackground: Double = 0.1,
     var perChannel: Boolean = false,

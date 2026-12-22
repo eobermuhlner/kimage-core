@@ -38,6 +38,8 @@ format:
 
 # Stacking Configuration - Drizzle for maximum resolution
 stack:
+  autoStretchPreview:
+    enabled: true            # Write an auto-stretched JPEG preview of the stacked image
   algorithm: Drizzle            # Drizzle resamples sub-frames to a higher-resolution grid
   drizzle:
     scale: 2.0                  # Output scale factor (2.0 = double resolution)

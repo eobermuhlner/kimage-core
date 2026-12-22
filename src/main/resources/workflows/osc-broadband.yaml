@@ -40,6 +40,11 @@ format:
       - temperature             # e.g., "-10C", "5C", "15C"
       - sequenceNumber          # e.g., "001", "042", "999"
 
+# Auto-stretched JPEG preview of the stacked image (previews are disabled by default)
+stack:
+  autoStretchPreview:
+    enabled: true
+
 # Enhancement Pipeline - Applied in order after calibration/alignment/stacking
 enhance:
   steps:

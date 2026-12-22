@@ -1223,7 +1223,7 @@ calibrate:
                                 # of a faint background is not clipped at 0 (set 0.0 to disable)
   calibratedOutputDirectory: "astro-process/calibrated" # Output directory for calibrated images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each calibrated file
-    enabled: true              # Set false to suppress preview generation entirely
+    enabled: false             # Set true to write a preview (default: false)
     shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
     targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
     perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
@@ -1274,15 +1274,12 @@ align:
   minMatchFraction: 0.3         # Reject frames where fewer than 30% of the stars match the reference
   alignedOutputDirectory: "astro-process/aligned" # Output directory for aligned images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each aligned file
-    enabled: true              # Set false to suppress preview generation entirely
+    enabled: false             # Set true to write a preview (default: false)
     shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
     targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
     perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
                                # Preview files are named: {stem}_preview.jpg
                                # Skip logic: if the preview already exists it is not overwritten
-                               # To disable preview generation entirely:
-                               #   autoStretchPreview:
-                               #     enabled: false
 ```
 
 All frames are aligned to the reference frame, so it defines the geometry of the stacked image, and it is the frame
@@ -1357,15 +1354,12 @@ stack:
                                 #   2000000000   – 2 GB
                                 #   10000000000  – 10 GB
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each stacked file
-    enabled: true              # Set false to suppress preview generation entirely
+    enabled: false             # Set true to write a preview (default: false; the init templates enable it for stack)
     shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
     targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
     perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
                                # Preview files are named: {stem}_preview.jpg
                                # Skip logic: if the preview already exists it is not overwritten
-                               # To disable preview generation entirely:
-                               #   autoStretchPreview:
-                               #     enabled: false
   autoCrop:                     # Remove the ragged borders left by alignment
     enabled: false              # Set true to activate
     minCoverage: 1.0            # Fraction of frames that must cover each pixel (0.0-1.0]:
