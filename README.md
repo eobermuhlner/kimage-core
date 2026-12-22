@@ -51,6 +51,7 @@ quickCount: 3
 | `process` | Run the complete processing pipeline |
 | `config` | Show current configuration |
 | `stars` | Analyze star quality and focus |
+| `archive [--dry-run] [--yes] [--force] [--no-intermediates] [--no-originals]` | Free disk space of a finished target: delete intermediate frames and compress the original FITS frames |
 
 ### Log files
 
@@ -59,6 +60,64 @@ quickCount: 3
 Every line in the file starts with a timestamp (`yyyy-MM-dd HH:mm:ss.SSS`).
 Errors that abort processing are logged with their stack trace.
 Each run creates a new file; old log files are never deleted automatically.
+
+## `archive` Command
+
+`archive` frees disk space for a finished target. Run it in the target's working directory (it reads `kimage-astro-process.yaml`
+and fails with an error and a non-zero exit status if the file does not exist). It does two things, both by default:
+
+1. **Deletes the regenerable intermediate frames** in the configured `calibrate.calibratedOutputDirectory`,
+   `normalizeBackground.outputDirectory` and `align.alignedOutputDirectory`.
+2. **Compresses the original FITS frames in place** (`*.fit`/`*.fits` become `*.fit.gz`/`*.fits.gz`) in the configured
+   `format.inputDirectory` and the `calibrate` bias, dark, flat and darkflat directories.
+
+```sh
+kimage-astro-process archive --dry-run   # show what would be done, change nothing
+kimage-astro-process archive             # show the plan, ask for confirmation, then archive
+kimage-astro-process archive --yes       # no confirmation (for scripts)
+```
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | Lists what would be deleted and compressed and the bytes it would free ("would free"). Changes nothing and asks no confirmation. The numbers equal those of a real run |
+| `--yes` | Skips the confirmation prompt |
+| `--force` | Deletes the intermediates even if the final-result guard refuses |
+| `--no-intermediates` | Does not delete the intermediate directories (only compress originals) |
+| `--no-originals` | Does not compress the original frames (only delete intermediates) |
+
+Without `--yes` the plan is shown and one line is read from standard input; only `y` or `yes` (any case) proceeds.
+Any other answer, or no standard input, aborts without changes and with a non-zero exit status.
+
+### What is deleted and what is kept
+
+- **Deleted:** image frames and their preview files (and `*.transform` files) in the calibrated, normalized and aligned directories;
+  empty directories are removed afterwards.
+- **Kept:** stacked, enhanced, annotated and output results, the reference plate solve, calibration masters,
+  `stars.yaml` (and any other non-image file) in the aligned directory.
+- **Compressed:** only FITS files directly inside the configured frame directories. TIFF, PNG, JPEG, camera raw files,
+  files that are already `.gz` and files in subdirectories are left unchanged.
+
+Compressed frames are read directly by the pipeline like uncompressed ones (see `inputImageExtension` and gzip input support),
+so no restore step is needed.
+
+### Safety guarantees
+
+- Each `.gz` is written under a temporary name (`*.gz.tmp`), re-read and compared byte for byte with the original,
+  and only then renamed; the original is deleted last. A failed file keeps its original, is named in the report,
+  and the other files are still processed. A stale `*.gz.tmp` from an interrupted run is overwritten.
+- Only directories whose canonical path lies strictly inside the working directory are touched. Calibration directories in
+  parent directories (shared with other targets), absolute paths outside, and symbolic links leaving the working directory
+  are never modified. Directories configured as `.` or `..` are never deleted.
+- Guard: intermediates are deleted only if the configured output directory contains a file and the configured stacked
+  directory contains a file. Otherwise the message states what is missing and the intermediates are kept; the originals are
+  still compressed. Use `--force` to bypass the guard.
+- Missing directories are skipped. Running the command twice is harmless (the second run reports zero files).
+
+### Report and exit status
+
+One line per action with file count and bytes freed (compression: original minus compressed size), followed by a total.
+The exit status is 0 on success (including nothing to do) and non-zero on a missing configuration file, a refused guard,
+a declined confirmation, or any failed file.
 
 ## `init` Command
 

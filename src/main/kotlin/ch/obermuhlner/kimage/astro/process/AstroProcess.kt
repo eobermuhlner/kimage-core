@@ -908,6 +908,10 @@ fun main(args: Array<String>) {
         "stars" -> {
             AstroProcess(config).imageAnalysis()
         }
+        "archive" -> {
+            val exitCode = runArchiveCommand(args.drop(1), configFile, File("."))
+            if (exitCode != 0) kotlin.system.exitProcess(exitCode)
+        }
         else -> {
             println("""
                 Commands:
@@ -915,6 +919,7 @@ fun main(args: Array<String>) {
                 - process
                 - config
                 - stars
+                - archive
             """.trimIndent())
         }
     }
