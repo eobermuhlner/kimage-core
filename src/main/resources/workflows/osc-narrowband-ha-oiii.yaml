@@ -1,5 +1,5 @@
 description: "OSC camera, two-band narrowband (HOO palette)"
-version: 1
+version: "2.0.0"
 
 # kimage Astrophotography Processing Configuration - Narrowband Ha+OIII (HOO Palette)
 #

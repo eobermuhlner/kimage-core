@@ -1,5 +1,5 @@
 description: "OSC camera, three-band narrowband (SHO palette)"
-version: 1
+version: "2.0.0"
 
 # kimage Astrophotography Processing Configuration - Narrowband Ha+OIII+SII (SHO Palette)
 #

@@ -84,7 +84,7 @@ private fun intermediateFilesIn(directory: File): List<File> =
 /** Loads the config of the working directory, failing clearly if it does not exist (no default fallback). */
 fun loadArchiveConfig(configFile: File): ProcessConfig {
     check(configFile.exists()) { "Configuration file ${configFile.name} not found in ${configFile.absoluteFile.parent}; nothing archived." }
-    return configFile.inputStream().use { Yaml().loadAs(it, ProcessConfig::class.java) }
+    return loadProcessConfig(configFile)
 }
 
 fun planArchive(config: ProcessConfig, workingDirectory: File, options: ArchiveOptions): ArchivePlan {

@@ -1,0 +1,19 @@
+# Versions of kimage-astro-process and its configuration file, the newest first.
+# The first entry is the current version, it is also used by build.gradle.kts.
+#
+# If the major version of a configuration is older, the changes since its version are printed.
+# Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
+
+- version: "2.0.0"
+  changes:
+    - "The version of the configuration is checked. Missing versions and `version: 1` are treated as 1.0.0."
+    - "calibrate.debayer.enabled is now false by default: frames are calibrated on the raw Bayer mosaic. Set it to true to calibrate in RGB as before."
+    - "calibrate.pedestal is new and adds 0.01 to the lights if a bias or dark is subtracted. Set it to 0.0 to disable it."
+    - "align.reject.enabled is new and true by default: frames with soft, trailed or few stars are not stacked. Set it to false to stack them as before."
+    - "align.minMatchFraction (0.3) and align.maxScaleDeviation (0.01) are new: frames that match the reference poorly are not stacked. Adjust them if good frames are rejected."
+    - "autoStretchPreview.enabled is now false by default in calibrate, align and stack. Set it to true where you want preview images."
+    - "The weights of the highDynamicRange step were ignored and are now used. Remove them from the step to use the defaults."
+
+- version: "1.0.0"
+  changes:
+    - "First version of the configuration."

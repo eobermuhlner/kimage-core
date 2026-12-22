@@ -1,5 +1,5 @@
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
-version: 1
+version: "2.0.0"
 
 # kimage Astrophotography Processing Configuration
 #

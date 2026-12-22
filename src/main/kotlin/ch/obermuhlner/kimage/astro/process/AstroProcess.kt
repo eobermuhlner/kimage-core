@@ -77,7 +77,8 @@ import ch.obermuhlner.kimage.core.image.stack.StackConfig as CoreStackConfig
 
 data class ProcessConfig(
     var description: String? = null,
-    var version: Int = 1,
+    /** The version of kimage-astro-process this configuration was written for, see [checkConfigVersion]. */
+    var version: String? = null,
     var quick: Boolean = false,
     var quickCount: Int = 3,
     var target: TargetConfig = TargetConfig(),
@@ -877,6 +878,13 @@ internal fun handleInitCommand(
         return 1
     }
 
+    try {
+        checkConfigVersion(templateText, registry.workflowsDir.resolve("$workflowName.yaml").toString())
+    } catch (e: IncompatibleConfigException) {
+        log(e.message!!)
+        return 1
+    }
+
     val effectiveDetection = detection ?: detectSmartInitConfig()
     printDetectionSummary(effectiveDetection)
     configFile.writeText(generateSmartConfigText(effectiveDetection, templateText))
@@ -884,19 +892,20 @@ internal fun handleInitCommand(
     return 0
 }
 
-fun main(args: Array<String>) {
-    val yaml = Yaml()
-    val configFile = File("kimage-astro-process.yaml")
-    val defaultConfig = yaml.loadAs(WorkflowRegistry.loadFromClasspath("osc-broadband"), ProcessConfig::class.java)
-
-    val config = if (configFile.exists()) {
-        configFile.inputStream().use { input ->
-            yaml.loadAs(input, ProcessConfig::class.java)
+private fun loadConfigOrExit(configFile: File): ProcessConfig =
+    if (configFile.exists()) {
+        try {
+            loadProcessConfig(configFile)
+        } catch (e: IncompatibleConfigException) {
+            System.err.println(e.message)
+            kotlin.system.exitProcess(1)
         }
     } else {
-        defaultConfig
+        Yaml().loadAs(WorkflowRegistry.loadFromClasspath("osc-broadband"), ProcessConfig::class.java)
     }
 
+fun main(args: Array<String>) {
+    val configFile = File("kimage-astro-process.yaml")
     val command = if (args.isNotEmpty()) args[0] else "process"
 
     when(command) {
@@ -907,6 +916,7 @@ fun main(args: Array<String>) {
                 System.err.println(e.message)
                 kotlin.system.exitProcess(2)
             }
+            val config = loadConfigOrExit(configFile)
             if (options.fromStacked) {
                 try {
                     AstroProcess(config).processAstroFromStacked(options.stackedFile)
@@ -919,7 +929,7 @@ fun main(args: Array<String>) {
             }
         }
         "config" -> {
-            println(yaml.dumpAsMap(config))
+            println(Yaml().dumpAsMap(loadConfigOrExit(configFile)))
         }
         "init" -> {
             val initArgs = args.drop(1)
@@ -931,7 +941,10 @@ fun main(args: Array<String>) {
             if (exitCode != 0) kotlin.system.exitProcess(exitCode)
         }
         "stars" -> {
-            AstroProcess(config).imageAnalysis()
+            AstroProcess(loadConfigOrExit(configFile)).imageAnalysis()
+        }
+        "version" -> {
+            println("kimage-astro-process ${currentVersion()}")
         }
         "archive" -> {
             val exitCode = runArchiveCommand(args.drop(1), configFile, File("."))
@@ -945,6 +958,7 @@ fun main(args: Array<String>) {
                 - config
                 - stars
                 - archive
+                - version
             """.trimIndent())
         }
     }

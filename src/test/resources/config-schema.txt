@@ -1,0 +1,395 @@
+version 2.0.0
+AlignConfig.alignedOutputDirectory: String = astro-process/aligned
+AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
+AlignConfig.maxScaleDeviation: double = 0.01
+AlignConfig.maxStars: int = 100
+AlignConfig.minMatchFraction: double = 0.3
+AlignConfig.positionTolerance: double = 2.0
+AlignConfig.reference: AlignReference = First
+AlignConfig.referenceFile: String = null
+AlignConfig.reject: FrameRejectConfig = FrameRejectConfig(enabled=true, maxFwhmRatio=1.8, minRoundnessRatio=0.8, minStarCountRatio=0.5, minSnrRatio=0.5)
+AlignConfig.starSeparation: double = 10.0
+AlignConfig.starThreshold: double = 0.2
+AnnotateConfig.annotatedOutputDirectory: String = astro-process/annotated
+AnnotateConfig.decorate: DecorationConfig = DecorationConfig(enabled=false, title=, subtitle=, text=, colorTheme=Green, platesolveMarkers=PlatesolveMarkersConfig(enabled=true, magnitude=1.7976931348623157E308, minObjectSize=50, whiteList=null, blackList=null), grid=false, markerStyle=Rectangle, markerLabelStyle=Index, markers=[])
+AnnotateConfig.draw: DrawConfig = DrawConfig(enabled=false, margin=MarginConfig(top=0, left=0, bottom=0, right=0), steps=[])
+AnnotateConfig.enabled: boolean = false
+AsinhConfig.beta: double = 5.0
+AutoCropConfig.enabled: boolean = false
+AutoCropConfig.minCoverage: double = 1.0
+AutoStretchConfig.perChannel: boolean = false
+AutoStretchConfig.shadowClipping: double = 2.8
+AutoStretchConfig.targetBackground: double = 0.1
+AutoStretchPreviewConfig.enabled: boolean = false
+AutoStretchPreviewConfig.perChannel: boolean = false
+AutoStretchPreviewConfig.shadowClipping: double = 2.8
+AutoStretchPreviewConfig.targetBackground: double = 0.1
+BackgroundNeutralizeConfig.enabled: boolean = false
+BackgroundNeutralizeConfig.offset: double = 0.01
+BackgroundNormalizeConfig.enabled: boolean = true
+BackgroundNormalizeConfig.offset: double = 0.01
+BlurConfig.strength: double = 0.1
+BranchConfig.branches: List<BranchConfig> = null
+BranchConfig.name: String = 
+BranchConfig.outputName: String = null
+BranchConfig.steps: List<EnhanceStepConfig> = []
+CalibrateConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
+CalibrateConfig.biasDirectory: String = bias
+CalibrateConfig.calibratedOutputDirectory: String = astro-process/calibrated
+CalibrateConfig.darkDirectory: String = dark
+CalibrateConfig.darkScalingFactor: double = 1.0
+CalibrateConfig.darkflatDirectory: String = darkflat
+CalibrateConfig.darkskip: boolean = false
+CalibrateConfig.debayer: DebayerConfig = DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75)
+CalibrateConfig.enabled: boolean = true
+CalibrateConfig.flatDirectory: String = flat
+CalibrateConfig.inputImageExtension: String = fit
+CalibrateConfig.pedestal: double = 0.01
+CalibrateConfig.searchParentDirectories: boolean = true
+CompositeChannelsConfig.blue: String = 
+CompositeChannelsConfig.green: String = 
+CompositeChannelsConfig.red: String = 
+CosmeticCorrectionConfig.checkRadius: int = 2
+CosmeticCorrectionConfig.enabled: boolean = true
+CosmeticCorrectionConfig.fixRadius: int = 1
+CosmeticCorrectionConfig.minNetNoise: double = 0.01
+CosmeticCorrectionConfig.mode: CosmeticCorrectionMode = Both
+CosmeticCorrectionConfig.sigmaThreshold: double = 5.0
+DebayerConfig.badPixelGradientThresholdFactor: double = 10.0
+DebayerConfig.badPixelMinSigma: double = 0.001
+DebayerConfig.badPixelSteepCountThresholdFactor: double = 0.75
+DebayerConfig.bayerPattern: BayerPattern = RGGB
+DebayerConfig.cleanupBadPixels: boolean = true
+DebayerConfig.enabled: boolean = true
+DebayerConfig.interpolation: DebayerInterpolation = RCD
+DecomposeConfig.blue: BranchConfig = null
+DecomposeConfig.brightness: BranchConfig = null
+DecomposeConfig.color: BranchConfig = null
+DecomposeConfig.green: BranchConfig = null
+DecomposeConfig.hue: BranchConfig = null
+DecomposeConfig.luminance: BranchConfig = null
+DecomposeConfig.mode: DecomposeMode = LRGB
+DecomposeConfig.red: BranchConfig = null
+DecomposeConfig.saturation: BranchConfig = null
+DeconvolutionConfig.algorithm: DeconvolutionAlgorithm = RichardsonLucy
+DeconvolutionConfig.iterations: int = 20
+DeconvolutionConfig.noiseLevel: double = 0.01
+DeconvolutionConfig.psfSigma: double = 1.5
+DecorationConfig.colorTheme: AnnotateZoom$ColorTheme = Green
+DecorationConfig.enabled: boolean = false
+DecorationConfig.grid: boolean = false
+DecorationConfig.markerLabelStyle: AnnotateZoom$MarkerLabelStyle = Index
+DecorationConfig.markerStyle: AnnotateZoom$MarkerStyle = Rectangle
+DecorationConfig.markers: List<MarkerConfig> = []
+DecorationConfig.platesolveMarkers: PlatesolveMarkersConfig = PlatesolveMarkersConfig(enabled=true, magnitude=1.7976931348623157E308, minObjectSize=50, whiteList=null, blackList=null)
+DecorationConfig.subtitle: String = 
+DecorationConfig.text: String = 
+DecorationConfig.title: String = 
+DrawConfig.enabled: boolean = false
+DrawConfig.margin: MarginConfig = MarginConfig(top=0, left=0, bottom=0, right=0)
+DrawConfig.steps: List<DrawStepConfig> = []
+DrawStepColorConfig.color: String = ffffff
+DrawStepConfig.color: DrawStepColorConfig = null
+DrawStepConfig.fontSize: DrawStepFontSizeConfig = null
+DrawStepConfig.line: DrawStepLineConfig = null
+DrawStepConfig.rectangle: DrawStepRectangleConfig = null
+DrawStepConfig.stroke: DrawStepStrokeConfig = null
+DrawStepConfig.text: DrawStepTextConfig = null
+DrawStepFontSizeConfig.size: float = 1.0
+DrawStepLineConfig.x1: int = 0
+DrawStepLineConfig.x2: int = 0
+DrawStepLineConfig.y1: int = 0
+DrawStepLineConfig.y2: int = 0
+DrawStepRectangleConfig.height: int = 0
+DrawStepRectangleConfig.width: int = 0
+DrawStepRectangleConfig.x: int = 0
+DrawStepRectangleConfig.y: int = 0
+DrawStepStrokeConfig.width: float = 1.0
+DrawStepTextConfig.text: String = 
+DrawStepTextConfig.x: int = 0
+DrawStepTextConfig.y: int = 0
+DrizzleConfig.crop: DrizzleCropConfig = DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0)
+DrizzleConfig.iterations: int = 5
+DrizzleConfig.kappa: double = 2.0
+DrizzleConfig.kernel: DrizzleKernel = Square
+DrizzleConfig.pixfrac: double = 0.7
+DrizzleConfig.rejection: DrizzleRejection = None
+DrizzleConfig.scale: double = 2.0
+DrizzleCropConfig.enabled: boolean = false
+DrizzleCropConfig.height: int = 0
+DrizzleCropConfig.width: int = 0
+DrizzleCropConfig.x: int = 0
+DrizzleCropConfig.y: int = 0
+EdgeConfig.algorithm: EdgeAlgorithm = Sobel
+EdgeConfig.strength: double = 1.0
+EnhanceConfig.branches: List<BranchConfig> = null
+EnhanceConfig.enhancedOutputDirectory: String = astro-process/enhanced
+EnhanceConfig.histogram: HistogramConfig = HistogramConfig(enabled=true, histogramWidth=1000, histogramHeight=400, printPercentiles=false)
+EnhanceConfig.input: String = null
+EnhanceConfig.measure: RectangleConfig = RectangleConfig(enabled=false, x=0, y=0, width=0, height=0)
+EnhanceConfig.regionOfInterest: RectangleConfig = RectangleConfig(enabled=false, x=0, y=0, width=0, height=0)
+EnhanceConfig.steps: List<EnhanceStepConfig> = []
+EnhanceStepConfig.addToHighDynamicRange: boolean = false
+EnhanceStepConfig.arcsinh: AsinhConfig = null
+EnhanceStepConfig.autoStretch: AutoStretchConfig = null
+EnhanceStepConfig.blur: BlurConfig = null
+EnhanceStepConfig.compositeChannels: CompositeChannelsConfig = null
+EnhanceStepConfig.cosmeticCorrection: CosmeticCorrectionConfig = null
+EnhanceStepConfig.crop: RectangleConfig = null
+EnhanceStepConfig.debayer: DebayerConfig = null
+EnhanceStepConfig.decompose: DecomposeConfig = null
+EnhanceStepConfig.deconvolve: DeconvolutionConfig = null
+EnhanceStepConfig.edge: EdgeConfig = null
+EnhanceStepConfig.enabled: boolean = true
+EnhanceStepConfig.extractStars: ExtractStarsConfig = null
+EnhanceStepConfig.generalizedHyperbolicStretch: GHSConfig = null
+EnhanceStepConfig.highDynamicRange: HighDynamicRangeConfig = null
+EnhanceStepConfig.highlightProtection: HighlightProtectionConfig = null
+EnhanceStepConfig.linearPercentile: LinearPercentileConfig = null
+EnhanceStepConfig.maskedProcess: MaskedProcessConfig = null
+EnhanceStepConfig.mergeWith: MergeWithConfig = null
+EnhanceStepConfig.quantize: QuantizeConfig = null
+EnhanceStepConfig.reduceNoise: ReduceNoiseConfig = null
+EnhanceStepConfig.remapChannels: RemapChannelsConfig = null
+EnhanceStepConfig.removeBackground: RemoveBackgroundConfig = null
+EnhanceStepConfig.removeGreenNoise: RemoveGreenNoiseConfig = null
+EnhanceStepConfig.removeStars: RemoveStarsConfig = null
+EnhanceStepConfig.rotate: RotateConfig = null
+EnhanceStepConfig.saturation: SaturationConfig = null
+EnhanceStepConfig.scale: ScaleConfig = null
+EnhanceStepConfig.sharpen: SharpenConfig = null
+EnhanceStepConfig.sigmoid: SigmoidConfig = null
+EnhanceStepConfig.stackSources: StackSourcesConfig = null
+EnhanceStepConfig.targetStretch: TargetStretchConfig = null
+EnhanceStepConfig.tgvDenoise: TGVDenoiseConfig = null
+EnhanceStepConfig.unsharpMask: UnsharpMaskConfig = null
+EnhanceStepConfig.whitebalance: WhitebalanceConfig = null
+ExtractStarsConfig.backgroundBranch: BranchConfig = BranchConfig(name=background, steps=[], outputName=null, branches=null)
+ExtractStarsConfig.blurRadius: int = 20
+ExtractStarsConfig.channel: Channel = Gray
+ExtractStarsConfig.diskRadius: int = 10
+ExtractStarsConfig.dogRadius1: int = 2
+ExtractStarsConfig.dogRadius2: int = 10
+ExtractStarsConfig.factor: double = 2.0
+ExtractStarsConfig.growthFactor: double = 0.5
+ExtractStarsConfig.inpaint: InpaintAlgorithm = Erosion
+ExtractStarsConfig.kappa: double = 1.5
+ExtractStarsConfig.maskThreshold: double = 0.05
+ExtractStarsConfig.mergeAlgorithm: MergeAlgorithm = AdditiveMerge
+ExtractStarsConfig.percentile: double = 0.98
+ExtractStarsConfig.softMaskBlurRadius: int = 5
+ExtractStarsConfig.starImageAlgorithm: StarImageAlgorithm = Subtract
+ExtractStarsConfig.starMaskAlgorithm: StarMaskAlgorithm = FwhmEllipse
+ExtractStarsConfig.starThreshold: double = 0.1
+ExtractStarsConfig.starsBranch: BranchConfig = BranchConfig(name=stars, steps=[], outputName=null, branches=null)
+ExtractStarsConfig.windowRadius: int = 10
+FilenameTokensConfig.enabled: boolean = false
+FilenameTokensConfig.names: List<String> = []
+FilenameTokensConfig.separator: String = _
+FixPointsConfig.borderDistance: int = 100
+FixPointsConfig.customPoints: List<PointXYConfig> = []
+FixPointsConfig.gridSize: int = 2
+FixPointsConfig.type: FixPointType = FourCorners
+FormatConfig.debayer: DebayerConfig = DebayerConfig(enabled=true, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75)
+FormatConfig.filenameTokens: FilenameTokensConfig = FilenameTokensConfig(enabled=false, separator=_, names=[])
+FormatConfig.inputDirectory: String = .
+FormatConfig.inputImageExtension: String = fit
+FormatConfig.maxExposureSeconds: Double = null
+FormatConfig.minExposureSeconds: Double = null
+FormatConfig.outputImageExtension: String = tif
+FrameRejectConfig.enabled: boolean = true
+FrameRejectConfig.maxFwhmRatio: double = 1.8
+FrameRejectConfig.minRoundnessRatio: double = 0.8
+FrameRejectConfig.minSnrRatio: double = 0.5
+FrameRejectConfig.minStarCountRatio: double = 0.5
+GHSConfig.D: double = 5.0
+GHSConfig.HP: double = 1.0
+GHSConfig.LP: double = 0.0
+GHSConfig.SP: double = 0.1
+GHSConfig.b: double = 5.0
+HighDynamicRangeConfig.contrastWeight: double = 0.2
+HighDynamicRangeConfig.darkObjectTarget: Double = null
+HighDynamicRangeConfig.exposureWeight: double = 1.0
+HighDynamicRangeConfig.finalGamma: double = 1.0
+HighDynamicRangeConfig.finalObject: Double = null
+HighDynamicRangeConfig.finalShoulder: Double = null
+HighDynamicRangeConfig.finalSky: Double = null
+HighDynamicRangeConfig.saturationBlurRadius: int = 3
+HighDynamicRangeConfig.saturationWeight: double = 0.1
+HighDynamicRangeConfig.skyTarget: Double = null
+HighlightProtectionConfig.threshold: double = 0.5
+HistogramConfig.enabled: boolean = true
+HistogramConfig.histogramHeight: int = 400
+HistogramConfig.histogramWidth: int = 1000
+HistogramConfig.printPercentiles: boolean = false
+LinearPercentileConfig.maxPercentile: double = 0.9999
+LinearPercentileConfig.minPercentile: double = 1.0E-4
+MarginConfig.bottom: int = 0
+MarginConfig.left: int = 0
+MarginConfig.right: int = 0
+MarginConfig.top: int = 0
+MarkerConfig.info1: String = 
+MarkerConfig.info2: String = 
+MarkerConfig.name: String = 
+MarkerConfig.size: int = 100
+MarkerConfig.x: int = 0
+MarkerConfig.y: int = 0
+MaskConfig.blur: int = 10
+MaskConfig.factor: double = 2.0
+MaskConfig.maskFile: String = null
+MaskConfig.objectName: String = null
+MaskConfig.source: MaskSource = Luminance
+MaskConfig.threshold: double = 0.3
+MaskedProcessConfig.insideMask: BranchConfig = BranchConfig(name=inside, steps=[], outputName=null, branches=null)
+MaskedProcessConfig.mask: MaskConfig = MaskConfig(source=Luminance, threshold=0.3, blur=10, factor=2.0, maskFile=null, objectName=null)
+MaskedProcessConfig.outsideMask: BranchConfig = BranchConfig(name=outside, steps=[], outputName=null, branches=null)
+MergeWithConfig.image: String = 
+MergeWithConfig.method: MergeMethod = Hdr
+NormalizeBackgroundConfig.enabled: boolean = true
+NormalizeBackgroundConfig.neutralize: BackgroundNeutralizeConfig = BackgroundNeutralizeConfig(enabled=false, offset=0.01)
+NormalizeBackgroundConfig.normalize: BackgroundNormalizeConfig = BackgroundNormalizeConfig(enabled=true, offset=0.01)
+NormalizeBackgroundConfig.outputDirectory: String = astro-process/normalized
+OutputFormatConfig.outputDirectory: String = astro-process/output
+OutputFormatConfig.outputImageExtensions: List<String> = [tif, jpg, png]
+OutputFormatConfig.outputName: String = {firstInput}_{calibration}_{stackedCount}x
+PlatesolveConfig.enabled: boolean = false
+PlatesolveConfig.executable: String = null
+PlatesolveConfig.platesolveType: PlatesolveType = Astap
+PlatesolveMarkersConfig.blackList: List<String> = null
+PlatesolveMarkersConfig.enabled: boolean = true
+PlatesolveMarkersConfig.magnitude: double = 1.7976931348623157E308
+PlatesolveMarkersConfig.minObjectSize: int = 50
+PlatesolveMarkersConfig.whiteList: List<String> = null
+PointXYConfig.x: int = 0
+PointXYConfig.y: int = 0
+ProcessConfig.align: AlignConfig = AlignConfig(reference=First, referenceFile=null, reject=FrameRejectConfig(enabled=true, maxFwhmRatio=1.8, minRoundnessRatio=0.8, minStarCountRatio=0.5, minSnrRatio=0.5), starThreshold=0.2, maxStars=100, positionTolerance=2.0, starSeparation=10.0, maxScaleDeviation=0.01, minMatchFraction=0.3, alignedOutputDirectory=astro-process/aligned, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+ProcessConfig.annotate: AnnotateConfig = AnnotateConfig(enabled=false, decorate=DecorationConfig(enabled=false, title=, subtitle=, text=, colorTheme=Green, platesolveMarkers=PlatesolveMarkersConfig(enabled=true, magnitude=1.7976931348623157E308, minObjectSize=50, whiteList=null, blackList=null), grid=false, markerStyle=Rectangle, markerLabelStyle=Index, markers=[]), draw=DrawConfig(enabled=false, margin=MarginConfig(top=0, left=0, bottom=0, right=0), steps=[]), annotatedOutputDirectory=astro-process/annotated)
+ProcessConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+ProcessConfig.description: String = null
+ProcessConfig.enhance: EnhanceConfig = EnhanceConfig(measure=RectangleConfig(enabled=false, x=0, y=0, width=0, height=0), regionOfInterest=RectangleConfig(enabled=false, x=0, y=0, width=0, height=0), steps=[], branches=null, input=null, histogram=HistogramConfig(enabled=true, histogramWidth=1000, histogramHeight=400, printPercentiles=false), enhancedOutputDirectory=astro-process/enhanced)
+ProcessConfig.format: FormatConfig = FormatConfig(inputImageExtension=fit, inputDirectory=., filenameTokens=FilenameTokensConfig(enabled=false, separator=_, names=[]), debayer=DebayerConfig(enabled=true, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), outputImageExtension=tif, minExposureSeconds=null, maxExposureSeconds=null)
+ProcessConfig.normalizeBackground: NormalizeBackgroundConfig = NormalizeBackgroundConfig(enabled=true, normalize=BackgroundNormalizeConfig(enabled=true, offset=0.01), neutralize=BackgroundNeutralizeConfig(enabled=false, offset=0.01), outputDirectory=astro-process/normalized)
+ProcessConfig.output: OutputFormatConfig = OutputFormatConfig(outputName={firstInput}_{calibration}_{stackedCount}x, outputImageExtensions=[tif, jpg, png], outputDirectory=astro-process/output)
+ProcessConfig.platesolve: PlatesolveConfig = PlatesolveConfig(enabled=false, platesolveType=Astap, executable=null)
+ProcessConfig.quick: boolean = false
+ProcessConfig.quickCount: int = 3
+ProcessConfig.sources: List<SourceConfig> = null
+ProcessConfig.stack: StackConfig = StackConfig(stackedOutputDirectory=astro-process/stacked, algorithm=Median, weighting=None, perFrame=false, kappa=2.0, iterations=10, precision=Float, tempDir=null, maxDiskSpaceBytes=max, drizzle=DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0)), autoCrop=AutoCropConfig(enabled=false, minCoverage=1.0), autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+ProcessConfig.target: TargetConfig = TargetConfig(name=null, ra=null, dec=null, angle=null, fov=null)
+ProcessConfig.version: String = null
+QuantizeConfig.levels: int = 16
+RectangleConfig.enabled: boolean = false
+RectangleConfig.height: int = 0
+RectangleConfig.width: int = 0
+RectangleConfig.x: int = 0
+RectangleConfig.y: int = 0
+ReduceNoiseConfig.algorithm: NoiseReductionAlgorithm = MultiScaleMedianOverAllChannels
+ReduceNoiseConfig.thresholding: Thresholding = Soft
+ReduceNoiseConfig.thresholds: List<Double> = [1.0E-4]
+RemapChannelsConfig.blue: Map<String, Double> = {blue=1.0}
+RemapChannelsConfig.green: Map<String, Double> = {green=1.0}
+RemapChannelsConfig.red: Map<String, Double> = {red=1.0}
+RemapChannelsConfig.signals: Map<String, SignalConfig> = {}
+RemoveBackgroundConfig.degree: int = 2
+RemoveBackgroundConfig.fixPoints: FixPointsConfig = FixPointsConfig(type=FourCorners, borderDistance=100, gridSize=2, customPoints=[])
+RemoveBackgroundConfig.kappa: double = 2.0
+RemoveBackgroundConfig.medianRadius: int = 50
+RemoveBackgroundConfig.method: BackgroundMethod = Interpolate
+RemoveBackgroundConfig.offset: double = 0.01
+RemoveBackgroundConfig.power: double = 1.5
+RemoveBackgroundConfig.sampleGrid: int = 16
+RemoveGreenNoiseConfig.amount: double = 1.0
+RemoveStarsConfig.factor: double = 1.0
+RemoveStarsConfig.inpaint: InpaintAlgorithm = Erosion
+RotateConfig.angle: double = 0.0
+SaturationConfig.factor: double = 1.0
+ScaleConfig.factor: double = 1.0
+ScaleConfig.scaling: Scaling = Bicubic
+SharpenConfig.strength: double = 0.5
+SigmoidConfig.midpoint: double = 0.5
+SigmoidConfig.strength: double = 1.0
+SignalConfig.expression: String = null
+SignalConfig.from: Map<String, Double> = {}
+SignalConfig.transform: SignalTransformConfig = null
+SignalTransformConfig.gamma: double = 1.0
+SignalTransformConfig.midpoint: double = 0.5
+SignalTransformConfig.offset: double = 0.0
+SignalTransformConfig.scale: double = 1.0
+SignalTransformConfig.strength: double = 5.0
+SignalTransformConfig.type: String = 
+SourceConfig.align: AlignConfig = AlignConfig(reference=First, referenceFile=null, reject=FrameRejectConfig(enabled=true, maxFwhmRatio=1.8, minRoundnessRatio=0.8, minStarCountRatio=0.5, minSnrRatio=0.5), starThreshold=0.2, maxStars=100, positionTolerance=2.0, starSeparation=10.0, maxScaleDeviation=0.01, minMatchFraction=0.3, alignedOutputDirectory=astro-process/aligned, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+SourceConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+SourceConfig.format: FormatConfig = FormatConfig(inputImageExtension=fit, inputDirectory=., filenameTokens=FilenameTokensConfig(enabled=false, separator=_, names=[]), debayer=DebayerConfig(enabled=true, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), outputImageExtension=tif, minExposureSeconds=null, maxExposureSeconds=null)
+SourceConfig.name: String = 
+SourceConfig.stack: StackConfig = StackConfig(stackedOutputDirectory=astro-process/stacked, algorithm=Median, weighting=None, perFrame=false, kappa=2.0, iterations=10, precision=Float, tempDir=null, maxDiskSpaceBytes=max, drizzle=DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0)), autoCrop=AutoCropConfig(enabled=false, minCoverage=1.0), autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+StackConfig.algorithm: StackAlgorithm = Median
+StackConfig.autoCrop: AutoCropConfig = AutoCropConfig(enabled=false, minCoverage=1.0)
+StackConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
+StackConfig.drizzle: DrizzleConfig = DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0))
+StackConfig.iterations: int = 10
+StackConfig.kappa: double = 2.0
+StackConfig.maxDiskSpaceBytes: String = max
+StackConfig.perFrame: boolean = false
+StackConfig.precision: StackPrecision = Float
+StackConfig.stackedOutputDirectory: String = astro-process/stacked
+StackConfig.tempDir: String = null
+StackConfig.weighting: FrameWeighting = None
+StackSourcesConfig.algorithm: StackAlgorithm = Median
+StackSourcesConfig.images: List<String> = []
+StackSourcesConfig.outputName: String = null
+StackSourcesConfig.weights: List<Double> = null
+TGVDenoiseConfig.alpha0: double = 1.0
+TGVDenoiseConfig.alpha1: double = 2.0
+TGVDenoiseConfig.iterations: int = 100
+TGVDenoiseConfig.lambda: double = 100.0
+TargetConfig.angle: Double = null
+TargetConfig.dec: Double = null
+TargetConfig.fov: Double = null
+TargetConfig.name: String = null
+TargetConfig.ra: Double = null
+TargetStretchConfig.highlightPercentile: double = 0.999
+TargetStretchConfig.look: StretchLook = Natural
+TargetStretchConfig.shadowClipping: double = 2.8
+TargetStretchConfig.targetBackground: Double = null
+TargetStretchConfig.targetHighlight: Double = null
+UnsharpMaskConfig.radius: int = 1
+UnsharpMaskConfig.strength: double = 1.0
+WhitebalanceConfig.customBlue: double = 1.0
+WhitebalanceConfig.customGreen: double = 1.0
+WhitebalanceConfig.customRed: double = 1.0
+WhitebalanceConfig.enabled: boolean = true
+WhitebalanceConfig.fixPoints: FixPointsConfig = FixPointsConfig(type=FourCorners, borderDistance=100, gridSize=2, customPoints=[])
+WhitebalanceConfig.localMedianRadius: int = 50
+WhitebalanceConfig.type: WhitebalanceType = Global
+WhitebalanceConfig.valueRangeMax: double = 0.9
+WhitebalanceConfig.valueRangeMin: double = 0.0
+enum AlignReference: First, Best
+enum BackgroundMethod: Interpolate, Polynomial
+enum BayerPattern: RGGB, BGGR, GBRG, GRBG
+enum Channel: Red, Green, Blue, Gray, Luminance, Hue, Saturation, Brightness, Alpha, Y, U, V
+enum ColorTheme: White, Cyan, Red, Green, Blue
+enum CosmeticCorrectionMode: Hot, Cold, Both
+enum DebayerInterpolation: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG, RCD
+enum DecomposeMode: LRGB, RGB, HSB
+enum DeconvolutionAlgorithm: RichardsonLucy, Wiener
+enum DrizzleKernel: Square, Gaussian
+enum DrizzleRejection: None, SigmaClip, Winsorize
+enum EdgeAlgorithm: Sobel, Sobel3, Sobel5, Laplacian, EdgeStrong, EdgeCross, EdgeDiagonal, EdgeEnhancement
+enum FixPointType: Grid, FourCorners, EightCorners, Custom
+enum FrameWeighting: None, Noise, Fwhm, Quality
+enum InpaintAlgorithm: None, Annulus, Erosion, Polynomial, RBF, Telea
+enum MarkerLabelStyle: Index, Name, None
+enum MarkerStyle: Square, Rectangle, Circle, Oval, None
+enum MaskSource: Stars, Luminance, File, Platesolve
+enum MergeAlgorithm: LinearSoftBlend, AdditiveMerge
+enum MergeMethod: Hdr
+enum NoiseReductionAlgorithm: MultiScaleMedianOverAllChannels, MultiScaleMedianOverGrayChannel
+enum PlatesolveType: Astap, Internal, Custom
+enum Scaling: Nearest, Bilinear, Bicubic
+enum StackAlgorithm: Median, Average, Max, Min, SigmaClipMedian, SigmaClipAverage, SigmaWinsorizeMedian, SigmaWinsorizeAverage, SmartMax, WinsorizedSigmaClipMedian, WinsorizedSigmaClipAverage, SigmaClipWeightedMedian, Drizzle
+enum StackPrecision: Float, Double
+enum StarImageAlgorithm: Copy, Subtract, SoftMaskedMultiply
+enum StarMaskAlgorithm: FwhmEllipse, WhiteTopHat, GaussianBlurDiff, DifferenceOfGaussians, RegionGrowing, GaussianPsfFit, AdaptiveLocalThreshold, LuminancePercentile
+enum StretchLook: Natural, FaintDetail
+enum Thresholding: Hard, Soft, Sigmoid, SigmoidLike
+enum WhitebalanceType: Global, Local, Custom

@@ -544,7 +544,7 @@ class ArchiveTest {
     @Test
     fun `run without yes and declined input changes nothing and fails`() {
         finishedTarget()
-        File(dir, "kimage-astro-process.yaml").writeText("{}")
+        File(dir, "kimage-astro-process.yaml").writeText("version: \"${currentVersion()}\"")
         val before = snapshot()
         val status = runArchiveCommand(emptyList(), File(dir, "kimage-astro-process.yaml"), dir, reader("n\n"))
         assertEquals(1, status)
@@ -554,7 +554,7 @@ class ArchiveTest {
     @Test
     fun `run without yes and no input aborts`() {
         finishedTarget()
-        File(dir, "kimage-astro-process.yaml").writeText("{}")
+        File(dir, "kimage-astro-process.yaml").writeText("version: \"${currentVersion()}\"")
         val before = snapshot()
         assertEquals(1, runArchiveCommand(emptyList(), File(dir, "kimage-astro-process.yaml"), dir, null))
         assertEquals(before, snapshot())
@@ -563,7 +563,7 @@ class ArchiveTest {
     @Test
     fun `run with confirmation proceeds`() {
         finishedTarget()
-        File(dir, "kimage-astro-process.yaml").writeText("{}")
+        File(dir, "kimage-astro-process.yaml").writeText("version: \"${currentVersion()}\"")
         assertEquals(0, runArchiveCommand(emptyList(), File(dir, "kimage-astro-process.yaml"), dir, reader("yes\n")))
         assertTrue(exists("l.fit.gz"))
         assertFalse(exists("astro-process/aligned/a.fit"))
@@ -572,7 +572,7 @@ class ArchiveTest {
     @Test
     fun `run with dry run needs no confirmation and changes nothing`() {
         finishedTarget()
-        File(dir, "kimage-astro-process.yaml").writeText("{}")
+        File(dir, "kimage-astro-process.yaml").writeText("version: \"${currentVersion()}\"")
         val before = snapshot()
         assertEquals(0, runArchiveCommand(listOf("--dry-run"), File(dir, "kimage-astro-process.yaml"), dir, null))
         assertEquals(before, snapshot())
@@ -586,7 +586,7 @@ class ArchiveTest {
         val fit = File(dir, "l.fit")
         ImageWriter.write(image, fit)
         val expected = ImageReader.read(fit)
-        File(dir, "kimage-astro-process.yaml").writeText("{}")
+        File(dir, "kimage-astro-process.yaml").writeText("version: \"${currentVersion()}\"")
 
         assertEquals(0, runArchiveCommand(listOf("--yes"), File(dir, "kimage-astro-process.yaml"), dir, null))
 

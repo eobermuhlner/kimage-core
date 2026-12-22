@@ -50,6 +50,7 @@ quickCount: 3
 | `init [<workflow-name>] [--force] [--list]` | Create a tailored configuration file from a workflow (without a workflow name: list the workflows) |
 | `process [--from-stacked [<name>]]` | Run the complete processing pipeline, or start from the stacked result (see below) |
 | `config` | Show current configuration |
+| `version` | Show the version of the program |
 | `stars` | Analyze star quality and focus |
 | `archive [--dry-run] [--yes] [--force] [--no-intermediates] [--no-originals]` | Free disk space of a finished target: delete intermediate frames and compress the original FITS frames |
 
@@ -221,10 +222,11 @@ To create your own workflow:
 2. Edit the YAML — any valid `kimage-astro-process.yaml` is a valid workflow file
 3. Use it with `init`: `kimage-astro-process init my-workflow`
 
-The only required field is `description:` (shown by `--list`). Everything else inherits the `osc-broadband` defaults. A minimal custom workflow that only overrides the enhancement steps:
+The required fields are `description:` (shown by `--list`) and `version:` (see [Configuration Version](#configuration-version)). Everything else inherits the `osc-broadband` defaults. A minimal custom workflow that only overrides the enhancement steps:
 
 ```yaml
 description: "My custom workflow"
+version: "2.0.0"
 enhance:
   steps:
     - autoStretch:
@@ -241,6 +243,7 @@ Running `init osc-broadband` writes this pipeline (plus calibrate/align/stack se
 
 ```yaml
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
+version: "2.0.0"
 
 quick: false                    # Set to true for testing (processes quickCount frames only)
 quickCount: 3
@@ -1119,9 +1122,28 @@ For power users, the software also supports:
 
 ### Top-Level Configuration
 ```yaml
+version: "2.0.0"            # Version of kimage-astro-process this file was written for (see below)
 quick: false                 # Enable quick mode (process limited images)
 quickCount: 3               # Number of images to process in quick mode
 ```
+
+#### Configuration Version
+
+The program and its configuration share one [semantic version](https://semver.org) (`kimage-astro-process version` shows it).
+All commands that read `kimage-astro-process.yaml` check its `version` first, and `init` checks the workflow template:
+
+| `version` of the file | Result |
+|---|---|
+| Same major version, not newer than the program | Accepted |
+| Older major version | Fails and prints all changes since that version |
+| Newer major or minor version than the program | Fails, upgrade the program |
+| Missing, or `1` | Treated as `1.0.0` |
+
+If the check fails for an older file, review the printed changes, adapt the file if needed and set `version` to the
+printed version. The check does not look at which settings the file uses, so some changes may not affect you.
+
+The major version is increased if a key is removed, renamed or changes its meaning, or if a default value changes.
+The changes of all versions are listed in `src/main/resources/version-history.yaml`.
 
 ### Target Configuration
 ```yaml

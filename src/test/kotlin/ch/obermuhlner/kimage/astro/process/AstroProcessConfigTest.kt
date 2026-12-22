@@ -371,18 +371,18 @@ class AstroProcessConfigTest {
     fun `ProcessConfig deserializes description and version from YAML`() {
         val yaml = Yaml()
         val config = yaml.loadAs(
-            "description: \"My workflow\"\nversion: 2",
+            "description: \"My workflow\"\nversion: 2.10.0",
             ProcessConfig::class.java
         )
         assertEquals("My workflow", config.description)
-        assertEquals(2, config.version)
+        assertEquals("2.10.0", config.version)
     }
 
     @Test
-    fun `ProcessConfig description defaults to null and version defaults to 1`() {
+    fun `ProcessConfig description and version default to null`() {
         val config = ProcessConfig()
         assertNull(config.description)
-        assertEquals(1, config.version)
+        assertNull(config.version)
     }
 
     @Test

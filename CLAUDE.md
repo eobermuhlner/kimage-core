@@ -82,9 +82,29 @@ Reference images are binary PNG files stored in git - commit them to preserve th
 
 ## End-User CLI
 
-Application name: `kimage-astro-process` (entry point `ch.obermuhlner.kimage.astro.process.AstroProcessKt`). Commands: `init`, `process`, `config`, `stars`. Reads `kimage-astro-process.yaml` from the current directory; `init` writes `defaultAstroProcessConfigText`. See `README.md` for the full config reference — it is the authoritative documentation for pipeline semantics and parameter ranges.
+Application name: `kimage-astro-process` (entry point `ch.obermuhlner.kimage.astro.process.AstroProcessKt`). Commands: `init`, `process`, `config`, `stars`, `archive`, `version`. Reads `kimage-astro-process.yaml` from the current directory; `init` writes `defaultAstroProcessConfigText`. See `README.md` for the full config reference — it is the authoritative documentation for pipeline semantics and parameter ranges.
 
 **Whenever the processing of the `kimage-astro-process.yaml` configuration is modified (added/changed/removed steps, parameters, or semantics), you MUST update `README.md` to reflect the changes.**
+
+## Versioning (MANDATORY)
+
+The program and `kimage-astro-process.yaml` share one semantic version: the first entry of `src/main/resources/version-history.yaml` (Gradle reads it from there). A configuration with an older major version is refused and the changes since then are printed.
+
+Add a new entry at the top, in the same commit as the change:
+
+| Bump | When |
+|---|---|
+| Major | A config key, enum value or step is removed, renamed, changes its type or meaning; **a default value changes**; a new setting is active by default and changes the result |
+| Minor | A new optional key, enum value, step or command; an algorithm change with visibly different output (e.g. you regenerate a reference image) |
+| Patch | Bug fix without config change and without visibly different output |
+
+Pure refactorings, tests and documentation need no new version.
+
+- Each change is one sentence for the user: name the full config key, say what changed and **what to do** (e.g. "Set it to true to keep the old behaviour").
+- Never edit or remove entries that are already committed.
+- `ConfigSchemaTest` fails if config keys, types or defaults change without a new version. It cannot check the bump level, nor detect changed meaning or algorithms: decide those with the table above. It rewrites `src/test/resources/config-schema.txt` for a new version; commit that file too. Never delete it just to make the test pass.
+- After a major bump, review the bundled `src/main/resources/workflows/*.yaml`, set their `version`, and update the `version` in the `README.md` examples.
+- Whenever a bundled workflow changes, first append the SHA-256 (LF line endings) of its previously committed text to `src/main/resources/workflow-history.txt`, so that unedited installed copies are updated.
 
 ## Architecture
 
