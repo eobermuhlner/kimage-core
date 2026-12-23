@@ -4,6 +4,11 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.3.0"
+  changes:
+    - "process now stops with an error message and exit code 1 if it finds no light frames; check format.inputImageExtension and format.inputDirectory, or run init in the directory with the light frames."
+    - "init prints a hint to use the osc-narrowband-ha-oiii workflow if the star colours of the first light frame look like a dual-band filter; nothing to change in existing configurations."
+
 - version: "2.2.0"
   changes:
     - "enhance.steps.whitebalance.type has the new value Stars, which makes the median star neutral; set it after removeBackground and before the stretch to use it."

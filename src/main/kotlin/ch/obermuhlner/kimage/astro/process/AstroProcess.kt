@@ -896,6 +896,9 @@ internal fun handleInitCommand(
     printDetectionSummary(effectiveDetection)
     configFile.writeText(generateSmartConfigText(effectiveDetection, templateText))
     log("Created ${configFile.name}")
+    if (effectiveDetection.dualBandLikely && !workflowName.contains("narrowband")) {
+        log("Hint: the star colours of the first light frame look like a dual-band filter (Ha/OIII). If that is the case, use 'init osc-narrowband-ha-oiii --force' instead of '$workflowName'.")
+    }
     return 0
 }
 
@@ -932,7 +935,12 @@ fun main(args: Array<String>) {
                     kotlin.system.exitProcess(1)
                 }
             } else {
-                AstroProcess(config).processAstro()
+                try {
+                    AstroProcess(config).processAstro()
+                } catch (e: IllegalStateException) {
+                    System.err.println(e.message)
+                    kotlin.system.exitProcess(1)
+                }
             }
         }
         "config" -> {
@@ -1290,8 +1298,7 @@ class AstroProcess(val config: ProcessConfig) {
 
         infoTokens[InfoTokens.inputCount.name] = inputFiles.size.toString()
         if (inputFiles.isEmpty()) {
-            Log.info("No input files found with extension '${config.format.inputImageExtension}' in $currentDir")
-            return
+            throw IllegalStateException("No input files found with extension '${config.format.inputImageExtension}' in ${currentDir.absoluteFile.normalize()}. Check format.inputImageExtension and the light frame directory (init writes it as inputDirectory), or run 'init' in the directory with the light frames.")
         }
         inputFiles[0].let {
             infoTokens[InfoTokens.firstInput.name] = it.imageNameWithoutExtension

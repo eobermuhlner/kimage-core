@@ -1,5 +1,10 @@
 package ch.obermuhlner.kimage.astro.process
 
+import ch.obermuhlner.kimage.astro.color.measureStarColorSpread
+import ch.obermuhlner.kimage.core.image.Channel
+import ch.obermuhlner.kimage.core.image.bayer.BayerPattern
+import ch.obermuhlner.kimage.core.image.bayer.debayer
+import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.io.imageExtension
 import ch.obermuhlner.kimage.core.image.io.imageNameWithoutExtension
 import nom.tam.fits.Fits
@@ -18,6 +23,8 @@ data class SmartInitDetection(
     val targetName: String?,
     val lightFileCount: Int,
     val lightFileNames: List<String> = emptyList(),
+    /** The stars of the first light frame look like they were recorded through a dual-band filter. */
+    val dualBandLikely: Boolean = false,
 )
 
 private val KNOWN_IMAGE_EXTENSIONS = setOf("fit", "fits", "tif", "tiff", "jpg", "jpeg", "png", "cr2", "nef", "arw", "orf")
@@ -136,7 +143,23 @@ fun detectSmartInitConfig(workingDir: File = File(".")): SmartInitDetection {
         targetName = targetName,
         lightFileCount = lightFiles.size,
         lightFileNames = lightFiles.map { it.imageNameWithoutExtension },
+        dualBandLikely = lightFiles.minByOrNull { it.name }?.let { looksDualBand(it, debayerEnabled, bayerPattern) } ?: false,
     )
+}
+
+/**
+ * Hint, never certain: `true` if the star colours of the light frame look like a dual-band (Ha/OIII) filter.
+ * Any problem reading or analysing the frame gives `false`, so that `init` never fails because of it.
+ */
+internal fun looksDualBand(lightFile: File, debayerEnabled: Boolean, bayerPattern: String): Boolean {
+    return try {
+        var image = ImageReader.read(lightFile)
+        if (debayerEnabled) image = image.debayer(BayerPattern.valueOf(bayerPattern))
+        if (!image.channels.containsAll(listOf(Channel.Red, Channel.Green, Channel.Blue))) return false
+        measureStarColorSpread(image).looksDualBand()
+    } catch (_: Exception) {
+        false
+    }
 }
 
 fun generateSmartConfigText(detection: SmartInitDetection, templateText: String): String {

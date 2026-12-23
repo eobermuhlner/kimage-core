@@ -361,9 +361,11 @@ output:
 
 With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{stackedCount}x_{calibration}`.
 
+**Dual-band filter hint.** `init` cannot read the filter from the files, so it also looks at the stars of the first light frame (debayered, not calibrated). With a dual-band (Ha/OIII) filter, blue and green record the same line, so the blue/green ratio is almost the same for every star while the red/green ratio still changes from star to star. Broadband stars change both. If the stars look like that and you chose a workflow that is not a narrowband one, `init` prints a hint to use `init osc-narrowband-ha-oiii --force` instead. It is only a hint, `init` never switches the workflow by itself, and it can be wrong (it needs at least 30 usable stars). Any problem reading the frame is ignored.
+
 Calibration is never explicitly disabled — the pipeline skips any calibration stage whose directory does not exist. If `init` writes a non-default directory name (e.g. `darkDirectory: darks`), it found that directory on disk; otherwise it writes the default name and the stage is silently skipped when that directory is absent.
 
-If the detection is wrong, just edit `kimage-astro-process.yaml` before running `process`.
+If the detection is wrong, just edit `kimage-astro-process.yaml` before running `process`. If `process` finds no light frames (wrong `format.inputImageExtension` or `format.inputDirectory`, or `init` run in the wrong directory) it stops with an error message and exit code 1.
 
 ## Basic Workflow
 

@@ -80,6 +80,21 @@ fun Image.calibrateStarColors(settings: StarColorSettings = StarColorSettings())
  * Stars of unusual color are ignored.
  */
 fun measureStarColors(image: Image, settings: StarColorSettings): StarColorMeasurement {
+    val colors = collectStarColors(image, settings)
+    val used = rejectColorOutliers(colors)
+    if (used.isEmpty()) return StarColorMeasurement(0, Double.NaN, Double.NaN)
+    return StarColorMeasurement(
+        used.size,
+        used.map { it.redToGreen }.toDoubleArray().medianInplace(),
+        used.map { it.blueToGreen }.toDoubleArray().medianInplace(),
+    )
+}
+
+/**
+ * Colors of the unsaturated stars of a linear image with red, green and blue channels, the brightest star first.
+ * Stars of unusual color are not removed.
+ */
+internal fun collectStarColors(image: Image, settings: StarColorSettings): List<StarColor> {
     val width = image.width
     val height = image.height
     val matrices = RGB.map { image[it] }
@@ -105,16 +120,10 @@ fun measureStarColors(image: Image, settings: StarColorSettings): StarColorMeasu
         if (red == null || green == null || blue == null) continue
         colors += StarColor(red / green, blue / green)
     }
-    val used = rejectColorOutliers(colors)
-    if (used.isEmpty()) return StarColorMeasurement(0, Double.NaN, Double.NaN)
-    return StarColorMeasurement(
-        used.size,
-        used.map { it.redToGreen }.toDoubleArray().medianInplace(),
-        used.map { it.blueToGreen }.toDoubleArray().medianInplace(),
-    )
+    return colors
 }
 
-private class StarColor(val redToGreen: Double, val blueToGreen: Double) {
+internal class StarColor(val redToGreen: Double, val blueToGreen: Double) {
     val logRedToGreen = ln(redToGreen)
     val logBlueToGreen = ln(blueToGreen)
 }
