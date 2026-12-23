@@ -1,7 +1,7 @@
 package ch.obermuhlner.kimage.core.image.remap
 
-private val KNOWN_FUNCTIONS = setOf("sqrt", "pow", "abs", "min", "max", "median", "avg", "clamp", "exp", "log", "asinh", "iff")
-private val AGGREGATE_FUNCTIONS = setOf("min", "max", "median", "avg")
+private val KNOWN_FUNCTIONS = setOf("sqrt", "pow", "abs", "min", "max", "median", "avg", "p99", "p999", "clamp", "exp", "log", "asinh", "iff")
+private val AGGREGATE_FUNCTIONS = setOf("min", "max", "median", "avg", "p99", "p999")
 
 private sealed class Node {
     data class Num(val value: Double) : Node()

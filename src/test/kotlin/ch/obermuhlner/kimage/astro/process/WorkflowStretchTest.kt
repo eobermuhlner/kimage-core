@@ -11,7 +11,7 @@ class WorkflowStretchTest {
     @Test
     fun `workflows stretch with seven exposures for highDynamicRange and no stretch after it`() {
         val stretchTypes = setOf(EnhanceStepType.LinearPercentile, EnhanceStepType.AutoStretch, EnhanceStepType.Sigmoid, EnhanceStepType.HighDynamicRange, EnhanceStepType.TargetStretch)
-        for (name in listOf("osc-broadband", "osc-narrowband-ha-oiii", "osc-narrowband-ha-oiii-sii", "osc-small-object", "mono-rgb")) {
+        for (name in listOf("osc-broadband", "osc-narrowband-ha-oiii-sii", "osc-small-object", "mono-rgb")) {
             val config = Yaml().loadAs(WorkflowRegistry.loadFromClasspath(name), ProcessConfig::class.java)
             val steps = config.enhance.steps.filter { it.enabled && it.type in stretchTypes }
 
@@ -36,5 +36,27 @@ class WorkflowStretchTest {
             val afterHdr = all[all.indexOfFirst { it.type == EnhanceStepType.HighDynamicRange } + 1]
             assertEquals(1.3, afterHdr.saturation?.factor, name)
         }
+    }
+
+    @Test
+    fun `hoo workflow balances oiii to ha on linear data and stretches once without clipping`() {
+        val config = Yaml().loadAs(WorkflowRegistry.loadFromClasspath("osc-narrowband-ha-oiii"), ProcessConfig::class.java)
+        val steps = config.enhance.steps.filter { it.enabled }
+        val types = steps.map { it.type }
+
+        assertEquals(1, types.count { it == EnhanceStepType.TargetStretch })
+        assertTrue(EnhanceStepType.HighDynamicRange !in types)
+        assertTrue(EnhanceStepType.Whitebalance !in types)
+
+        val balance = steps.indexOfFirst { it.type == EnhanceStepType.RemapChannels }
+        assertTrue(balance in 0 until types.indexOf(EnhanceStepType.TargetStretch), "remap before the stretch")
+        assertTrue(types.indexOf(EnhanceStepType.RemoveBackground) < balance)
+
+        val oiii = steps[balance].remapChannels!!.signals["oiii"]!!.expression!!
+        assertTrue("p999(ha)" in oiii && "p999(oiiiRaw)" in oiii, oiii)
+        assertEquals(1.0, steps[balance].remapChannels!!.red["ha"])
+        assertEquals(1.0, steps[balance].remapChannels!!.green["oiii"])
+        assertEquals(1.0, steps[balance].remapChannels!!.blue["oiii"])
+        assertTrue(steps.single { it.type == EnhanceStepType.TargetStretch }.targetStretch!!.targetHighlight!! <= 0.9)
     }
 }

@@ -1,15 +1,17 @@
 description: "OSC camera, two-band narrowband (HOO palette)"
-version: "2.0.0"
+version: "2.1.0"
 
 # kimage Astrophotography Processing Configuration - Narrowband Ha+OIII (HOO Palette)
 #
 # Use this template when shooting narrowband with Ha and OIII filters on an OSC camera.
 # The remapChannels step maps: Red output = Ha (from red channel),
-# Green output = OIII (from blue channel), Blue output = OIII (from blue channel).
+# Green and Blue output = OIII (from the green and blue channels).
 #
-# Narrowband images have very low background signal, so the initial sigmoid midpoint
-# is set lower than broadband defaults. Adjust remapChannels weights to fine-tune
-# the palette to your data.
+# The channels are balanced while the data is still linear: Ha is much stronger than OIII on
+# most OSC cameras, and without balancing the result is a red image with noisy cyan stars.
+# The OIII signal is matched to the Ha signal (background and bright pixels), then the
+# balanced image is stretched once with targetStretch, which does not clip the bright core.
+# The branches at the end derive the palettes from this balanced and stretched image.
 
 # Quick Mode Settings - Process limited images for testing
 quick: false                    # Set to true for testing with fewer images
@@ -60,79 +62,44 @@ enhance:
       method: Polynomial        # A low degree polynomial does not eat extended nebulae
       degree: 2
 
-  # Step 3: White Balance - Correct residual color casts after remapping
-  - whitebalance:
-      enabled: true
-      type: Local               # Local (recommended), Global, or Custom
-      fixPoints:                # Points used for local white balance
-        type: FourCorners       # FourCorners (recommended), Grid, EightCorners, Custom
-        borderDistance: 100     # Distance from image edges for corner sampling
-      localMedianRadius: 50     # Radius for local median calculation
-      valueRangeMin: 0.2        # Minimum value range for white balance
-      valueRangeMax: 0.9        # Maximum value range for white balance
+  # Balance - Match the OIII signal to the Ha signal while the data is still linear.
+  # OIII = Ha background + (OIII - OIII background) x (Ha range / OIII range), the range
+  # being the 99.9th percentile above the background. Without this the weaker OIII vanishes.
+  - remapChannels:
+      signals:
+        ha:
+          from:
+            red: 1.0
+        oiiiRaw:
+          from:
+            green: 0.7
+            blue: 0.3
+        oiii:
+          expression: "median(ha) + (oiiiRaw - median(oiiiRaw)) * (p999(ha) - median(ha)) / (p999(oiiiRaw) - median(oiiiRaw))"
+      red:
+        ha: 1.0
+      green:
+        oiii: 1.0
+      blue:
+        oiii: 1.0
 
-  # Step 4: Initial Histogram Stretch - Bring out initial detail
-  - linearPercentile:
-      minPercentile: 0.0001     # Black point (lower = more aggressive)
-      maxPercentile: 0.9999     # White point (higher = more aggressive)
-    addToHighDynamicRange: true # Include this result in HDR processing
+  # Stretch - One stretch of the balanced image to the target sky and highlight level
+  - targetStretch:
+      look: Natural             # Natural or FaintDetail (brighter sky, shows more faint detail and noise)
+      targetBackground: 0.15    # Brightness of the sky (lower = darker sky)
+      targetHighlight: 0.9      # Limit of the bright regions, they are compressed instead of clipped
 
-  # Step 5: Adaptive Base Stretch - Image-adaptive non-linear stretch
-  # Narrowband data has sparse, low-background signal; autoStretch adapts correctly.
-  - autoStretch:
-      shadowClipping: 2.8       # Shadow clipping in sigma units (2.8 = standard)
-      targetBackground: 0.005     # Start under-exposed, calculated from darkObjectTarget
-      perChannel: false         # Apply same stretch to all channels (preserves colour)
-    addToHighDynamicRange: true # Include this result in HDR processing
-
-  # Steps 6-11: Sigmoid Applications - Lift the under-exposed first exposure step by step
-  - sigmoid:
-      midpoint: 0.4             # Upper limit, calculated from skyTarget (lower = brighter)
-      strength: 1.0             # Neutral contrast, each sigmoid lifts the previous exposure
-    addToHighDynamicRange: true # Include in HDR
-  - sigmoid:
-      midpoint: 0.4
-      strength: 1.0
-    addToHighDynamicRange: true
-  - sigmoid:
-      midpoint: 0.4
-      strength: 1.0
-    addToHighDynamicRange: true
-  - sigmoid:
-      midpoint: 0.4
-      strength: 1.0
-    addToHighDynamicRange: true
-  - sigmoid:
-      midpoint: 0.4
-      strength: 1.0
-    addToHighDynamicRange: true
-  - sigmoid:
-      midpoint: 0.4
-      strength: 1.0
-    addToHighDynamicRange: true
-
-  # Step 10: HDR Combination - Merge multiple enhancement results
-  - highDynamicRange:
-      contrastWeight: 0.2       # Weight for contrast enhancement (0.0-1.0)
-      saturationWeight: 0.1     # Weight for color saturation (0.0-1.0)
-      exposureWeight: 1.0       # Weight for exposure blending (0.0-2.0)
-      skyTarget: 0.12           # Calculate the sigmoid midpoint so that the sky ends up here
-      darkObjectTarget: 0.25    # Calculate the autoStretch so that the object in the first (darkest) exposure has this brightness
-      finalSky: 0.02            # Spread the result so that the sky ends up here (nearly black)
-      finalObject: 0.85         # ... and the object here, using the full range
-      finalGamma: 1.35          # Darken the mid-tones (1.0 = linear spread, higher = more contrast)
-      finalShoulder: 0.0        # Roll the highlights off smoothly instead of clipping (0.0 = from the object level, off if removed)
-
-  # Saturation - The HDR combination averages the exposures, which reduces the colour
+  # Saturation - Narrowband colours are subtle after the stretch
   - saturation:
-      factor: 1.3               # Colour saturation (1.0 = unchanged)
+      factor: 2.0               # Colour saturation (1.0 = unchanged)
 
-  # Step 12: Noise Reduction - Clean up the final image
+  # Noise Reduction - The balancing amplifies the noise of the weaker OIII signal
   - reduceNoise:
       thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
       thresholds:               # Multiple scales for different noise types
-        - 0.01                  # Coarse noise threshold
-        - 0.001                 # Fine noise threshold
+        - 0.03                  # Coarse noise threshold
+        - 0.01                  # Medium noise threshold
+        - 0.003                 # Fine noise threshold
 
   branches:
     - name: "HOO"

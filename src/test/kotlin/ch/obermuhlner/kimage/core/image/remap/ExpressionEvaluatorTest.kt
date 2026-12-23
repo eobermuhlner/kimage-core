@@ -334,6 +334,12 @@ class ExpressionEvaluatorTest {
     }
 
     @Test
+    fun `p99 and p999 with one bare-variable argument create aggregates`() {
+        val compiled = compileExpression("p999(x) - p99(y)", setOf("x", "y"))
+        assertEquals(mapOf("p999" to setOf("x"), "p99" to setOf("y")), compiled.requiredAggregates)
+    }
+
+    @Test
     fun `existing two-arg min still works`() {
         assertEquals(0.3, eval("min(0.3, 0.7)"), 1e-9)
     }

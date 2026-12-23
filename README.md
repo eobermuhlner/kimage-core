@@ -1061,6 +1061,25 @@ enhance:
 
 Signal values are clamped to [0, 1] after the transform; output channel values are clamped again after mixing. `remapChannels` is most effective before stretching, while channel data is still linear.
 
+**Balance Ha and OIII before stretching.** On most OSC cameras Ha is several times stronger than OIII. If the weaker signal is not scaled up, the HOO result is a red image with noisy cyan stars, and a stretch that is bright enough for the OIII clips the Ha core. The `osc-narrowband-ha-oiii` workflow therefore matches the OIII signal to Ha on the linear data (background and bright pixels), stretches once with `targetStretch` and derives the other palettes (`Ha`, `Oiii`, `Sii ...`, `SHO ...`) from the balanced and stretched image:
+
+```yaml
+enhance:
+  steps:
+    - removeBackground: { method: Polynomial, degree: 2 }
+    - remapChannels:
+        signals:
+          ha:      { from: { red: 1.0 } }
+          oiiiRaw: { from: { green: 0.7, blue: 0.3 } }
+          oiii:
+            expression: "median(ha) + (oiiiRaw - median(oiiiRaw)) * (p999(ha) - median(ha)) / (p999(oiiiRaw) - median(oiiiRaw))"
+        red:   { ha: 1.0 }
+        green: { oiii: 1.0 }
+        blue:  { oiii: 1.0 }
+    - targetStretch: { look: Natural, targetBackground: 0.15, targetHighlight: 0.9 }
+    - saturation: { factor: 2.0 }
+```
+
 **Exposure-Bracket HDR**
 ```yaml
 sources:
@@ -1837,6 +1856,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
       - `max(name)` — image-wide maximum; e.g. `red / max(red)` normalizes to peak
       - `median(name)` — image-wide median; e.g. `ha - median(ha)` subtracts sky background
       - `avg(name)` — image-wide arithmetic mean
+      - `p99(name)`, `p999(name)` — image-wide 99th / 99.9th percentile, a robust measure of how bright the signal gets; e.g. `median(ha) + (oiiiRaw - median(oiiiRaw)) * (p999(ha) - median(ha)) / (p999(oiiiRaw) - median(oiiiRaw))` matches the strength of `oiiiRaw` to `ha`
       - Combining them: `(ha - min(ha)) / (max(ha) - min(ha))` produces a full linear stretch
       - The argument must be a bare name — `max(red + green)` is rejected at pipeline start with a descriptive error
     - Division by zero, `sqrt` of a negative, or `log(0)` silently produces `0.0` (no crash)

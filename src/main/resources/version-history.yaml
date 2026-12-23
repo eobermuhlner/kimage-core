@@ -4,6 +4,11 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.1.0"
+  changes:
+    - "remapChannels signals: expression has the new image-wide percentile functions p99(name) and p999(name), e.g. to match the strength of OIII to Ha. Nothing to change in existing configurations."
+    - "The osc-narrowband-ha-oiii workflow balances OIII to Ha on the linear data and stretches once with targetStretch instead of the HDR chain, which clipped the bright core and left a red image. Run init osc-narrowband-ha-oiii --force to get it, or copy the enhance steps."
+
 - version: "2.0.0"
   changes:
     - "The version of the configuration is checked. Missing versions and `version: 1` are treated as 1.0.0."
