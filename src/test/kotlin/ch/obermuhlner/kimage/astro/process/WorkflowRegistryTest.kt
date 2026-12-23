@@ -122,4 +122,19 @@ class WorkflowRegistryTest {
         val fromClasspath = WorkflowRegistry.loadFromClasspath("osc-broadband")
         assertEquals(fromClasspath, fromDisk)
     }
+
+    @Test
+    fun `workflows with branches write a separate output file for every branch`() {
+        val workflows = listOf("mono-rgb", "osc-broadband", "osc-narrowband-ha-oiii", "osc-narrowband-ha-oiii-sii", "osc-small-object", "starless")
+        val withBranches = workflows
+            .associateWith { Yaml().loadAs(WorkflowRegistry.loadFromClasspath(it), ProcessConfig::class.java) }
+            .filterValues { !it.enhance.branches.isNullOrEmpty() }
+
+        assertTrue("osc-broadband" in withBranches)
+        for ((name, config) in withBranches) {
+            assertTrue("{branchName}" in config.output.outputName, "$name: ${config.output.outputName}")
+            val branchNames = config.enhance.branches!!.map { it.name }
+            assertTrue(branchNames.size == branchNames.distinct().size, "$name: $branchNames")
+        }
+    }
 }

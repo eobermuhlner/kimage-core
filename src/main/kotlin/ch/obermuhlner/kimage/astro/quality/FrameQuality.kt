@@ -214,7 +214,7 @@ private const val SATURATION_FRACTION = 0.98
 private const val ISOLATION_BRIGHTNESS_RATIO = 0.1
 private val GAUSSIAN_FWHM = 2.0 * sqrt(2.0 * ln(2.0))
 
-private class Candidate(val x: Int, val y: Int, val amplitude: Double, val peak: Double)
+internal class Candidate(val x: Int, val y: Int, val amplitude: Double, val peak: Double)
 
 /**
  * @param isSample `null` if every pixel is a measurement, otherwise only the pixels marked `true` are real measurements
@@ -289,7 +289,7 @@ private fun List<Double>.medianOrNaN(): Double {
  * Smooth background (sigma clipped median of tiles, bilinearly interpolated) and noise (median of the tile noise).
  * Only the [isSample] pixels are used (interpolated pixels have less noise).
  */
-private class BackgroundModel(data: FloatArray, private val width: Int, private val height: Int, isSample: BooleanArray?) {
+internal class BackgroundModel(data: FloatArray, private val width: Int, private val height: Int, isSample: BooleanArray?) {
     val map: FloatArray
     val background: Double
     val noise: Double
@@ -368,19 +368,27 @@ private class BackgroundModel(data: FloatArray, private val width: Int, private 
 }
 
 /**
- * Detects local maxima at least [DETECTION_SIGMA] above the background.
+ * Detects local maxima at least [sigma] times the [noise] above the [background].
  * Hot pixels and cosmic rays are rejected: at least [MIN_BRIGHT_NEIGHBOURS] of the 4 direct neighbours of a star
  * must be brighter than [NEIGHBOUR_FRACTION] of its amplitude (and than the noise).
  * For a color filter array the 4 [diagonalNeighbours] are used, because they are measured green pixels.
  */
-private fun detectStars(data: FloatArray, width: Int, height: Int, background: FloatArray, noise: Double, diagonalNeighbours: Boolean): List<Candidate> {
+internal fun detectStars(
+    data: FloatArray,
+    width: Int,
+    height: Int,
+    background: FloatArray,
+    noise: Double,
+    diagonalNeighbours: Boolean,
+    sigma: Double = DETECTION_SIGMA,
+): List<Candidate> {
     val neighbourOffsets = if (diagonalNeighbours) {
         intArrayOf(-width - 1, -width + 1, width - 1, width + 1)
     } else {
         intArrayOf(-1, 1, -width, width)
     }
     val candidates = mutableListOf<Candidate>()
-    val detectionThreshold = DETECTION_SIGMA * noise
+    val detectionThreshold = sigma * noise
     for (y in 1 until height - 1) {
         for (x in 1 until width - 1) {
             val index = y * width + x

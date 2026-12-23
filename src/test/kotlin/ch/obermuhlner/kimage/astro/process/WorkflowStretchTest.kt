@@ -59,4 +59,30 @@ class WorkflowStretchTest {
         assertEquals(1.0, steps[balance].remapChannels!!.blue["oiii"])
         assertTrue(steps.single { it.type == EnhanceStepType.TargetStretch }.targetStretch!!.targetHighlight!! <= 0.9)
     }
+
+    @Test
+    fun `osc broadband workflows calibrate the star colors between background removal and the first stretch`() {
+        for (name in listOf("osc-broadband", "osc-small-object")) {
+            val config = Yaml().loadAs(WorkflowRegistry.loadFromClasspath(name), ProcessConfig::class.java)
+            val steps = config.enhance.steps.filter { it.enabled }
+            val types = steps.map { it.type }
+
+            val whitebalance = steps.single { it.type == EnhanceStepType.Whitebalance }.whitebalance!!
+            assertTrue(whitebalance.enabled, name)
+            assertEquals(WhitebalanceType.Stars, whitebalance.type, name)
+            val index = types.indexOf(EnhanceStepType.Whitebalance)
+            assertEquals(listOf(EnhanceStepType.RemoveBackground, EnhanceStepType.Whitebalance, EnhanceStepType.LinearPercentile),
+                types.subList(index - 1, index + 2), name)
+            assertEquals("2.2.0", config.version, name)
+        }
+    }
+
+    @Test
+    fun `workflows that are not for osc broadband data keep the local white balance`() {
+        for (name in listOf("mono-rgb", "starless")) {
+            val config = Yaml().loadAs(WorkflowRegistry.loadFromClasspath(name), ProcessConfig::class.java)
+            val whitebalance = config.enhance.steps.single { it.enabled && it.type == EnhanceStepType.Whitebalance }.whitebalance!!
+            assertEquals(WhitebalanceType.Local, whitebalance.type, name)
+        }
+    }
 }

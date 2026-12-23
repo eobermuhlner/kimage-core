@@ -53,4 +53,11 @@ class WorkflowUpdateTest {
             assertTrue(versions[workflow].orEmpty().size >= 2, workflow)
         }
     }
+
+    @Test
+    fun `the osc workflows with local white balance are known previous versions`() {
+        val versions = previousWorkflowVersions()
+        assertTrue("b75c5c60aa1f0ec4a54eff7346292bc3887777a9b65e7574f451bc433c5d666b" in versions["osc-broadband"].orEmpty())
+        assertTrue("3e81ccabf4f836dda5be8031991df26ea9b19aed827452ce42d2a21f95b37fc9" in versions["osc-small-object"].orEmpty())
+    }
 }

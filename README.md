@@ -243,7 +243,7 @@ Running `init osc-broadband` writes this pipeline (plus calibrate/align/stack se
 
 ```yaml
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
-version: "2.0.0"
+version: "2.2.0"
 
 quick: false                    # Set to true for testing (processes quickCount frames only)
 quickCount: 3
@@ -278,14 +278,11 @@ enhance:
       method: Polynomial
       degree: 2
 
-  # Step 3 — White balance: neutralise colour cast before stretching
+  # Step 3 — White balance: make the median star neutral, before stretching
   - whitebalance:
       enabled: true
-      type: Local               # Local (sample corners) or Global (whole image) or Custom
-      fixPoints:
-        type: FourCorners
-        borderDistance: 100     # how far from the edge to sample
-      localMedianRadius: 50
+      type: Stars               # Stars (neutral stars), Local (sample corners), Global (whole image) or Custom
+      minStars: 20              # fewer usable stars: warning, image unchanged
 
   # Step 4 — Linear percentile stretch: lift the black point gently
   - linearPercentile:
@@ -1510,7 +1507,7 @@ enhance:
     # White Balance Step
     - whitebalance:
         enabled: true
-        type: "Local"           # Global, Local, Custom
+        type: "Local"           # Global, Local, Custom, Stars (neutral stars, use it after removeBackground and before stretching)
         fixPoints:              # Fix points for local white balance
           type: "FourCorners"   # Grid, FourCorners, EightCorners, Custom
           borderDistance: 100   # Distance from image border
@@ -1518,10 +1515,13 @@ enhance:
           customPoints: []      # Custom point coordinates (for Custom type)
         localMedianRadius: 50   # Radius for local median calculation
         valueRangeMin: 0.0      # Minimum value range for white balance
-        valueRangeMax: 0.9      # Maximum value range for white balance
+        valueRangeMax: 0.9      # Maximum value range for white balance (for Stars: saturation limit, fraction of the channel maximum)
         customRed: 1.0          # Custom red multiplier (for Custom type)
         customGreen: 1.0        # Custom green multiplier (for Custom type)
         customBlue: 1.0         # Custom blue multiplier (for Custom type)
+        minStars: 20            # Fewer usable stars: warning, image unchanged (for Stars type, >= 1)
+        starSigma: 10.0         # Star detection limit in multiples of the background noise (for Stars type, > 0)
+        starApertureRadius: 3   # Half size of the square in which a star is measured, 3 = 7x7 pixels (for Stars type, 1-20)
     # Background Removal Step
     - removeBackground:
         fixPoints:              # Fix points for background sampling
@@ -1732,6 +1732,56 @@ The enhancement pipeline supports these step types (use exactly one per step):
   ```
 
 - **`whitebalance`** - Apply color correction
+
+  Selected with `type`:
+  - `Global` (default): makes the median of the whole image neutral, using the values between `valueRangeMin` and `valueRangeMax`.
+  - `Local`: makes the median around the `fixPoints` neutral, usually the sky in the corners.
+  - `Custom`: multiplies the channels by `customRed`, `customGreen` and `customBlue`.
+  - `Stars`: makes the median star neutral. The light above the sky level is multiplied in every channel, the sky keeps its level and color.
+
+  `Stars` needs a linear image without background gradients: use it after `removeBackground` and before the first stretch.
+
+  ```yaml
+  - removeBackground: { method: Polynomial, degree: 2 }
+  - whitebalance:
+      type: Stars
+      minStars: 20           # at least this many usable stars are required (>= 1)
+      starSigma: 10.0        # detection limit in multiples of the background noise (> 0); lower it to find fainter stars
+      starApertureRadius: 3  # half size of the measured square (1-20), 3 = 7x7 pixels; raise it for large stars (oversampled or drizzled images)
+      valueRangeMax: 0.9     # ignore stars with a pixel above this fraction of the channel maximum (saturated)
+  - linearPercentile: { minPercentile: 0.0001, maxPercentile: 0.9999 }
+  ```
+
+  The average star is assumed to be neutral: a hot star stays bluish and a cool star reddish, but the color of a field that is
+  dominated by a young blue cluster or by stars reddened by dust is pulled towards neutral.
+  Galaxies and nebulae are corrected with the same gains as the stars.
+
+  At most the 2000 brightest stars are measured. These stars are ignored:
+  - saturated stars (`valueRangeMax`), stars too close to the image border and stars without light in one of the channels
+  - faint stars (`starSigma`), because of their noise
+  - stars whose color is far from the median (more than 2.5 sigma), such as very red stars or blended objects
+
+  The sky level is measured in the darkest quarter of the image, so that a large nebula is not mistaken for sky.
+  Saturated star cores become white: the color fades out where all channels are above `valueRangeMax` times their maximum.
+
+  With fewer than `minStars` usable stars, or without red, green and blue channels, a warning is logged and processing continues with the unchanged image.
+  Lower `minStars` to calibrate with fewer stars at your own risk.
+
+  The log shows the number of used stars, their median color and the applied gains (the smallest gain is always 1):
+
+  ```
+  Star colours: 262 stars, median R/G 1.039, B/G 0.511 -> gains red 1.000, green 1.039, blue 2.036
+  ```
+
+  To process several images identically, use the logged gains as `customRed`, `customGreen` and `customBlue` of the type `Custom`.
+  `Custom` multiplies the whole value including the sky, which would color the sky. Remove the sky completely before with `offset: 0.0`
+  (as below), or add another `removeBackground` after the `Custom` step:
+
+  ```yaml
+  - removeBackground: { method: Polynomial, degree: 2, offset: 0.0 }
+  - whitebalance: { type: Custom, customRed: 1.0, customGreen: 1.039, customBlue: 2.036 }
+  ```
+
 - **`removeGreenNoise`** - Remove the green cast and green noise of color cameras (SCNR, average neutral): green above the average of red and blue is reduced to that average. Parameter: `amount` (0.0–1.0, default 1.0). Apply after white balance, usually after stretching. Requires a color image. It also affects really green-dominated pixels, such as the OIII signal of some narrowband palettes.
 - **`saturation`** - Change the color saturation while keeping luminance and hue. Parameter: `factor` (0.0 = gray, 1.0 = unchanged, default 1.0; try 1.2–1.8). Colors that would clip are only saturated up to the limit. Apply after stretching. Requires a color image.
 

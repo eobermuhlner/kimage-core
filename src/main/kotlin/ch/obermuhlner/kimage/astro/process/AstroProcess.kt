@@ -9,6 +9,8 @@ import ch.obermuhlner.kimage.astro.annotate.WCSConverter
 import ch.obermuhlner.kimage.astro.annotate.WCSParser
 import ch.obermuhlner.kimage.astro.background.*
 import ch.obermuhlner.kimage.astro.background.removePolynomialBackground
+import ch.obermuhlner.kimage.astro.color.StarColorSettings
+import ch.obermuhlner.kimage.astro.color.calibrateStarColors
 import ch.obermuhlner.kimage.astro.color.adjustSaturation
 import ch.obermuhlner.kimage.astro.color.removeGreenNoise
 import ch.obermuhlner.kimage.astro.color.StretchLook
@@ -612,13 +614,18 @@ data class WhitebalanceConfig(
     var valueRangeMax: Double = 0.9,
     var customRed: Double = 1.0,
     var customGreen: Double = 1.0,
-    var customBlue: Double = 1.0
+    var customBlue: Double = 1.0,
+    /** Only for type Stars, see [StarColorSettings]. */
+    var minStars: Int = 20,
+    var starSigma: Double = 10.0,
+    var starApertureRadius: Int = 3,
 )
 
 enum class WhitebalanceType {
     Global,
     Local,
-    Custom
+    Custom,
+    Stars
 }
 
 data class AutoStretchConfig(
@@ -2290,25 +2297,28 @@ class AstroProcess(val config: ProcessConfig) {
                     }
 
                     EnhanceStepType.Whitebalance -> {
+                        val whitebalance = enhanceStepConfig.whitebalance!!
                         // The applyWhitebalance* functions work in place: never modify the step input,
                         // it may be shared with other branches, the source registry or highDynamicRange.
-                        val result = copyImage(it)
-                        when (enhanceStepConfig.whitebalance!!.type) {
-                            WhitebalanceType.Global -> result.applyWhitebalanceGlobal(
-                                enhanceStepConfig.whitebalance!!.valueRangeMin,
-                                enhanceStepConfig.whitebalance!!.valueRangeMax
-                            )
-                            WhitebalanceType.Local -> result.applyWhitebalanceLocal(
-                                getFixPoints(result, enhanceStepConfig.whitebalance!!.fixPoints),
-                                enhanceStepConfig.whitebalance!!.localMedianRadius
-                            )
-                            WhitebalanceType.Custom -> result.applyWhitebalanceCustom(
-                                enhanceStepConfig.whitebalance!!.customRed,
-                                enhanceStepConfig.whitebalance!!.customGreen,
-                                enhanceStepConfig.whitebalance!!.customBlue
+                        when (whitebalance.type) {
+                            WhitebalanceType.Global -> copyImage(it).also { result ->
+                                result.applyWhitebalanceGlobal(whitebalance.valueRangeMin, whitebalance.valueRangeMax)
+                            }
+                            WhitebalanceType.Local -> copyImage(it).also { result ->
+                                result.applyWhitebalanceLocal(getFixPoints(result, whitebalance.fixPoints), whitebalance.localMedianRadius)
+                            }
+                            WhitebalanceType.Custom -> copyImage(it).also { result ->
+                                result.applyWhitebalanceCustom(whitebalance.customRed, whitebalance.customGreen, whitebalance.customBlue)
+                            }
+                            WhitebalanceType.Stars -> it.calibrateStarColors(
+                                StarColorSettings(
+                                    minStars = whitebalance.minStars,
+                                    starSigma = whitebalance.starSigma,
+                                    apertureRadius = whitebalance.starApertureRadius,
+                                    saturationLimit = whitebalance.valueRangeMax,
+                                )
                             )
                         }
-                        result
                     }
 
                     EnhanceStepType.RemoveGreenNoise -> {

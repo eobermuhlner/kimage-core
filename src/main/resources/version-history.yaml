@@ -4,6 +4,13 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.2.0"
+  changes:
+    - "enhance.steps.whitebalance.type has the new value Stars, which makes the median star neutral; set it after removeBackground and before the stretch to use it."
+    - "enhance.steps.whitebalance.minStars (20), starSigma (10.0) and starApertureRadius (3) are new and only used by type Stars; nothing to change in existing configurations."
+    - "The osc-broadband and osc-small-object workflows use whitebalance type Stars instead of Local; run init with --force to get it, or copy the whitebalance step."
+    - "The osc-broadband workflow writes a separate output file for every branch instead of overwriting the same file; add _{branchName} to output.outputName in existing configurations to get this too."
+
 - version: "2.1.0"
   changes:
     - "remapChannels signals: expression has the new image-wide percentile functions p99(name) and p999(name), e.g. to match the strength of OIII to Ha. Nothing to change in existing configurations."

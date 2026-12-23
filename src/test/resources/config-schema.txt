@@ -1,4 +1,4 @@
-version 2.1.0
+version 2.2.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01
@@ -360,6 +360,9 @@ WhitebalanceConfig.customRed: double = 1.0
 WhitebalanceConfig.enabled: boolean = true
 WhitebalanceConfig.fixPoints: FixPointsConfig = FixPointsConfig(type=FourCorners, borderDistance=100, gridSize=2, customPoints=[])
 WhitebalanceConfig.localMedianRadius: int = 50
+WhitebalanceConfig.minStars: int = 20
+WhitebalanceConfig.starApertureRadius: int = 3
+WhitebalanceConfig.starSigma: double = 10.0
 WhitebalanceConfig.type: WhitebalanceType = Global
 WhitebalanceConfig.valueRangeMax: double = 0.9
 WhitebalanceConfig.valueRangeMin: double = 0.0
@@ -392,4 +395,4 @@ enum StarImageAlgorithm: Copy, Subtract, SoftMaskedMultiply
 enum StarMaskAlgorithm: FwhmEllipse, WhiteTopHat, GaussianBlurDiff, DifferenceOfGaussians, RegionGrowing, GaussianPsfFit, AdaptiveLocalThreshold, LuminancePercentile
 enum StretchLook: Natural, FaintDetail
 enum Thresholding: Hard, Soft, Sigmoid, SigmoidLike
-enum WhitebalanceType: Global, Local, Custom
+enum WhitebalanceType: Global, Local, Custom, Stars
