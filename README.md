@@ -369,6 +369,17 @@ output:
 | **Target name** | Reads `OBJECT` FITS header from the first light frame | `annotate.decorate.title` |
 | **File name tokens** | All light frames have ASIAIR names (`Light_M 42_180.0s_Bin1_533MC_gain100_20261217-002810_144deg_-10.0C_0001`, rotation optional) | `format.filenameTokens.enabled`, `names` |
 
+**Standard layout.** `init` is built for this layout and recognizes only small variations of it:
+
+```
+<session>/
+  bias/  dark/  darkflat/  flat/      shared by all targets of the session (optional)
+  <target>/                           working directory: run init and process here
+    Light_*.fit                       light frames (or in a light/ subdirectory)
+```
+
+The calibration directories may also be inside the target directory, or up to two levels above it (the nearest one wins). Aliases are the plural names and different case (`Flats`, `darks`). Anything else (dated folders such as `2024-08-10 Flat`, `Flat_OFF`) is not guessed: set `calibrate.*Directory` in the configuration yourself.
+
 With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{stackedCount}x_{calibration}`.
 
 **Dual-band filter hint.** `init` cannot read the filter from the files, so it also looks at the stars of the first light frame (debayered, not calibrated). With a dual-band (Ha/OIII) filter, blue and green record the same line, so the blue/green ratio is almost the same for every star while the red/green ratio still changes from star to star. Broadband stars change both. If the stars look like that and you chose a workflow that is not a narrowband one, `init` prints a hint to use `init osc-narrowband-ha-oiii --force` instead. It is only a hint, `init` never switches the workflow by itself, and it can be wrong (it needs at least 30 usable stars). Any problem reading the frame is ignored.

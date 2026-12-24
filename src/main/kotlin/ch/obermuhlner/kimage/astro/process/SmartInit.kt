@@ -69,15 +69,23 @@ internal fun detectLightFiles(workingDir: File): Pair<List<File>, String> {
     return emptyList<File>() to "."
 }
 
+/** How many directories above the working directory are searched for calibration directories. */
+private const val CALIBRATION_PARENT_LEVELS = 2
+
+/**
+ * Name of the calibration directory with one of the [aliases] in the working directory or, if there is none,
+ * in the nearest of its parent directories (`process` searches the parent directories as well, by name).
+ */
 internal fun findCalibrationDir(workingDir: File, aliases: List<String>): String? {
     val lowerAliases = aliases.map { it.lowercase() }.toSet()
-    val exactMatch = workingDir.listFiles()
-        ?.firstOrNull { it.isDirectory && it.name in aliases }
-        ?.name
-    if (exactMatch != null) return exactMatch
-    return workingDir.listFiles()
-        ?.firstOrNull { it.isDirectory && it.name.lowercase() in lowerAliases }
-        ?.name
+    val directories = generateSequence(workingDir.absoluteFile.normalize()) { it.parentFile }.take(1 + CALIBRATION_PARENT_LEVELS)
+    for (directory in directories) {
+        val subdirectories = directory.listFiles()?.filter { it.isDirectory }.orEmpty()
+        val match = subdirectories.firstOrNull { it.name in aliases }
+            ?: subdirectories.firstOrNull { it.name.lowercase() in lowerAliases }
+        if (match != null) return match.name
+    }
+    return null
 }
 
 data class FitsHeaderInfo(
