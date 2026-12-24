@@ -174,35 +174,28 @@ private fun interpolate(
     y: Int,
     fixPointValues: List<PointXYValue>,
     power: Double = 2.0,
-    radius: Double = 100.0,
     epsilon: Double = 1e-10,
 ): Double {
     require(fixPointValues.isNotEmpty()) { "fixPoints must not be empty" }
 
-    val distances = fixPointValues.map {
-        val dX = (x - it.point.x).toDouble()
-        val dY = (y - it.point.y).toDouble()
-        sqrt(dX * dX + dY * dY)
-    }
-
-    val weights = DoubleArray(fixPointValues.size)
+    // Shepard inverse distance weighting: exact at the fix points and smooth in between.
+    // (A kernel with a fixed radius in pixels made the nearest fix point win everywhere on large images,
+    // which turned a few fix points into flat regions with seams between them.)
+    var weightedSum = 0.0
     var totalWeight = 0.0
 
-    for (i in fixPointValues.indices) {
-        val distance = distances[i]
-        //val weight = 1.0 / (distance + epsilon).pow(power)
-        val weight = exp(-(((distance + epsilon) / radius).pow(power)))
-        weights[i] = weight
+    for (fixPointValue in fixPointValues) {
+        val dX = (x - fixPointValue.point.x).toDouble()
+        val dY = (y - fixPointValue.point.y).toDouble()
+        val distance = sqrt(dX * dX + dY * dY)
+        if (distance < epsilon) {
+            return fixPointValue.value
+        }
+
+        val weight = 1.0 / distance.pow(power)
+        weightedSum += fixPointValue.value * weight
         totalWeight += weight
     }
 
-    // Compute the interpolated value by weighting the k nearest fix values
-    var interpolatedValue = 0.0
-    for (i in fixPointValues.indices) {
-        val fixValue = fixPointValues[i].value
-        val normalizedWeight = weights[i] / totalWeight
-        interpolatedValue += fixValue * normalizedWeight
-    }
-
-    return interpolatedValue
+    return weightedSum / totalWeight
 }

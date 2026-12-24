@@ -1858,7 +1858,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`removeBackground`** - Remove background gradients
 
   Two methods, selected with `method`:
-  - `Interpolate` (default): interpolates between the `fixPoints`, controlled by `power`.
+  - `Interpolate` (default): interpolates smoothly between the `fixPoints` (inverse distance weighting, exact at each fix point), controlled by `power`: a lower `power` gives a smoother background, a higher `power` follows the nearest fix point more closely. With only the four corners the background is a smooth gradient; use `Polynomial` or more fix points for more complex gradients.
   - `Polynomial`: fits a smooth surface to a grid of sky samples, separately per channel. Samples that hit large stars or nebulae are excluded from the fit. Usually the better choice for light pollution gradients. Apply it to the linear image, before stretching.
 
     ```yaml
