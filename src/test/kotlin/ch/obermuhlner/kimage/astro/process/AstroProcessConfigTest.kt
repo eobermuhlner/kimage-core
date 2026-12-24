@@ -132,7 +132,7 @@ class AstroProcessConfigTest {
 
     @Test
     fun `StarImageAlgorithm has expected values`() {
-        assertEquals(3, StarImageAlgorithm.values().size)
+        assertEquals(4, StarImageAlgorithm.values().size)
         assertEquals(StarImageAlgorithm.Copy, StarImageAlgorithm.valueOf("Copy"))
         assertEquals(StarImageAlgorithm.Subtract, StarImageAlgorithm.valueOf("Subtract"))
         assertEquals(StarImageAlgorithm.SoftMaskedMultiply, StarImageAlgorithm.valueOf("SoftMaskedMultiply"))
@@ -140,7 +140,7 @@ class AstroProcessConfigTest {
 
     @Test
     fun `MergeAlgorithm has expected values`() {
-        assertEquals(2, MergeAlgorithm.values().size)
+        assertEquals(3, MergeAlgorithm.values().size)
         assertEquals(MergeAlgorithm.LinearSoftBlend, MergeAlgorithm.valueOf("LinearSoftBlend"))
         assertEquals(MergeAlgorithm.AdditiveMerge, MergeAlgorithm.valueOf("AdditiveMerge"))
     }
@@ -153,6 +153,19 @@ class AstroProcessConfigTest {
         assertEquals(InpaintAlgorithm.Erosion, config.inpaint)
         assertEquals(StarImageAlgorithm.Subtract, config.starImageAlgorithm)
         assertEquals(MergeAlgorithm.AdditiveMerge, config.mergeAlgorithm)
+    }
+
+    @Test
+    fun `ExtractStarsConfig starnet settings are optional`() {
+        val config = ExtractStarsConfig()
+        org.junit.jupiter.api.Assertions.assertNull(config.starnetExecutable)
+        assertEquals(256, config.starnetStride)
+        org.junit.jupiter.api.Assertions.assertNull(config.starnetStretch)
+        org.junit.jupiter.api.Assertions.assertNull(config.starsOutputName)
+        assertEquals(MergeAlgorithm.None, MergeAlgorithm.valueOf("None"))
+        assertEquals(MergeMethod.Screen, MergeMethod.valueOf("Screen"))
+        assertEquals(MergeMethod.Add, MergeMethod.valueOf("Add"))
+        assertEquals(StarImageAlgorithm.StarNet, StarImageAlgorithm.valueOf("StarNet"))
     }
 
     @Test

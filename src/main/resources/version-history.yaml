@@ -4,6 +4,13 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.6.0"
+  changes:
+    - "enhance extractStars.starImageAlgorithm has the new value StarNet that separates stars and background with the external StarNet++ program, configured with the optional extractStars.starnetExecutable (default: starnet++ on the PATH) and extractStars.starnetStride (default 256); nothing to change in existing configurations."
+    - "enhance extractStars.starnetStretch is new (default: not set): stretches a linear image temporarily for StarNet++ and undoes the stretch on the result, set it to for example 0.25 when extractStars runs before the stretch."
+    - "enhance extractStars.mergeAlgorithm has the new value None (return the starless image only) and extractStars.starsOutputName is new (store the processed stars under a name); with mergeWith the same stars can be put on top of several branches. enhance mergeWith.method has the new values Screen and Add; nothing to change in existing configurations."
+    - "The new workflow templates osc-narrowband-ha-oiii-starnet and osc-narrowband-ha-oiii-sii-starnet (init <name>) separate the stars with StarNet++, and a run that uses StarNet++ now fails at the start if it is not installed; nothing to change in existing configurations."
+
 - version: "2.5.0"
   changes:
     - "enhance removeBackground with method Interpolate now interpolates smoothly between the fixPoints (inverse distance weighting) instead of creating flat regions with visible seams between them on large images; the result is different for all images that use it, nothing to change unless you relied on the old look (lower removeBackground.power for a smoother background, raise it to follow the nearest fix point more closely)."

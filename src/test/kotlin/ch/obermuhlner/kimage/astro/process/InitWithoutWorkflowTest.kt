@@ -50,7 +50,7 @@ class InitWithoutWorkflowTest {
         val output = logs.joinToString("\n")
         listOf(
             "mono-rgb", "osc-broadband", "osc-narrowband-ha-oiii",
-            "osc-narrowband-ha-oiii-sii", "osc-small-object", "starless"
+            "osc-narrowband-ha-oiii-sii", "osc-narrowband-ha-oiii-sii-starnet", "osc-narrowband-ha-oiii-starnet", "osc-small-object", "starless"
         ).forEach { name -> assertTrue(output.contains(name), "Expected '$name' in output:\n$output") }
         assertTrue(output.contains(workflowsDir.toString()), "Expected templates directory in output:\n$output")
     }

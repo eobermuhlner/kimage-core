@@ -12,6 +12,8 @@ class PreviewDefaultsTest {
         "osc-broadband",
         "osc-narrowband-ha-oiii",
         "osc-narrowband-ha-oiii-sii",
+        "osc-narrowband-ha-oiii-sii-starnet",
+        "osc-narrowband-ha-oiii-starnet",
         "osc-small-object",
         "starless",
     )

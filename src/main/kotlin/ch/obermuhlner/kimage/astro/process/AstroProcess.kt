@@ -22,6 +22,9 @@ import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionMode
 import ch.obermuhlner.kimage.astro.cosmetic.cosmeticCorrect
 import ch.obermuhlner.kimage.astro.platesolve.AstapPlateSolver
 import ch.obermuhlner.kimage.astro.platesolve.PlateSolver
+import ch.obermuhlner.kimage.astro.starremoval.CommandRunner
+import ch.obermuhlner.kimage.astro.starremoval.ProcessCommandRunner
+import ch.obermuhlner.kimage.astro.starremoval.StarNetStarRemover
 import ch.obermuhlner.kimage.astro.annotate.PixelTransform
 import ch.obermuhlner.kimage.astro.quality.FrameQuality
 import ch.obermuhlner.kimage.astro.quality.FrameWeighting
@@ -786,9 +789,20 @@ data class SourceConfig(
     var stack: StackConfig = StackConfig(),
 )
 
-enum class StarImageAlgorithm { Copy, Subtract, SoftMaskedMultiply }
+enum class StarImageAlgorithm {
+    Copy,
+    Subtract,
+    SoftMaskedMultiply,
+    /** Separate stars and background with the external StarNet++ program (see `starnetExecutable`). */
+    StarNet,
+}
 
-enum class MergeAlgorithm { LinearSoftBlend, AdditiveMerge }
+enum class MergeAlgorithm {
+    LinearSoftBlend,
+    AdditiveMerge,
+    /** Do not merge: the step returns the processed background only, the stars are available via `starsOutputName`. */
+    None,
+}
 
 data class ExtractStarsConfig(
     var factor: Double = 2.0,
@@ -818,6 +832,14 @@ data class ExtractStarsConfig(
     var percentile: Double = 0.98,
     // RegionGrowing: fraction of (peak - background) used as growth stop threshold
     var growthFactor: Double = 0.5,
+    // StarNet: path of the StarNet++ executable, null to find `starnet++` on the PATH
+    var starnetExecutable: String? = null,
+    // StarNet: tile stride passed to StarNet++
+    var starnetStride: Int = 256,
+    // StarNet: stretch a linear image so that its median becomes this value before StarNet++ sees it (undone on the result), null = no stretch
+    var starnetStretch: Double? = null,
+    // name under which the processed stars image is stored, to be merged into other branches with `mergeWith`
+    var starsOutputName: String? = null,
 )
 
 data class RemoveStarsConfig(
@@ -845,7 +867,13 @@ data class CompositeChannelsConfig(
     var blue: String = "",
 )
 
-enum class MergeMethod { Hdr }
+enum class MergeMethod {
+    Hdr,
+    /** Screen blend `1-(1-a)(1-b)`, adds the image without clipping, for stars on a background. */
+    Screen,
+    /** Adds the image and clips at 1. */
+    Add,
+}
 
 data class MergeWithConfig(
     var image: String = "",
@@ -1101,6 +1129,39 @@ class AstroProcess(val config: ProcessConfig) {
 
     /** Provides the memory available to the program, replaced in tests. */
     internal var maxMemoryProvider: () -> Long = { Runtime.getRuntime().maxMemory() }
+
+    /** Runs the external StarNet++ program, replaced in tests. */
+    internal var starNetRunner: CommandRunner = ProcessCommandRunner
+
+    /** Fails at the start of a run, not hours later in the enhance stage, if a step needs StarNet++ and it is not installed. */
+    private fun requireStarNetAvailable() {
+        val extractSteps = mutableListOf<ExtractStarsConfig>()
+        collectExtractStars(config.enhance.steps, config.enhance.branches, extractSteps)
+        for (cfg in extractSteps.filter { it.starImageAlgorithm == StarImageAlgorithm.StarNet }) {
+            StarNetStarRemover(cfg.starnetExecutable ?: StarNetStarRemover.DEFAULT_EXECUTABLE, cfg.starnetStride, starNetRunner).requireAvailable()
+        }
+    }
+
+    private fun collectExtractStars(steps: List<EnhanceStepConfig>, branches: List<BranchConfig>?, found: MutableList<ExtractStarsConfig>) {
+        fun branch(b: BranchConfig?) {
+            if (b != null) collectExtractStars(b.steps, b.branches, found)
+        }
+        for (step in steps.filter { it.enabled }) {
+            step.extractStars?.let {
+                found += it
+                branch(it.starsBranch)
+                branch(it.backgroundBranch)
+            }
+            step.decompose?.let {
+                listOf(it.luminance, it.color, it.red, it.green, it.blue, it.hue, it.saturation, it.brightness).forEach(::branch)
+            }
+            step.maskedProcess?.let {
+                branch(it.insideMask)
+                branch(it.outsideMask)
+            }
+        }
+        branches?.forEach { branch(it) }
+    }
 
     private fun requirePerformanceConfig() {
         require(config.performance.threads >= 0) {
@@ -1416,6 +1477,7 @@ class AstroProcess(val config: ProcessConfig) {
 
     private fun processAstroSteps() {
         requirePerformanceConfig()
+        requireStarNetAvailable()
         val infoTokens = mutableMapOf<String, String>()
         var dirty = false
         val currentDir = workingDirectory
@@ -2072,6 +2134,7 @@ class AstroProcess(val config: ProcessConfig) {
     fun processAstroFromStacked(stackedName: String? = null) {
         Log.withFile(workingDirectory.resolve("astro-process/logs")) {
             Log.info(Yaml().dumpAsMap(config))
+            requireStarNetAvailable()
             check(!config.stack.perFrame) { "--from-stacked cannot be used with stack.perFrame, there is no stacked result" }
 
             val stackedDirectory = workingDirectory.resolve(config.stack.stackedOutputDirectory)
@@ -2590,9 +2653,17 @@ class AstroProcess(val config: ProcessConfig) {
 
                     EnhanceStepType.MergeWith -> {
                         val cfg = enhanceStepConfig.mergeWith!!
-                        val otherImage = sourceRegistry[cfg.image] ?: error("Source '${cfg.image}' not found in registry")
+                        val otherImage = registeredImage(cfg.image, sourceRegistry, enhanceConfig, formatConfig)
                         when (cfg.method) {
                             MergeMethod.Hdr -> highDynamicRange(listOf({ it }, { otherImage }))
+                            MergeMethod.Screen -> {
+                                require(it.width == otherImage.width && it.height == otherImage.height) { "Source '${cfg.image}' has the size ${otherImage.width}x${otherImage.height}, but the image is ${it.width}x${it.height}" }
+                                (it + otherImage - it * otherImage).onEach { v -> clamp(v, 0.0, 1.0) }
+                            }
+                            MergeMethod.Add -> {
+                                require(it.width == otherImage.width && it.height == otherImage.height) { "Source '${cfg.image}' has the size ${otherImage.width}x${otherImage.height}, but the image is ${it.width}x${it.height}" }
+                                (it + otherImage).onEach { v -> clamp(v, 0.0, 1.0) }
+                            }
                         }
                     }
 
@@ -2773,6 +2844,19 @@ class AstroProcess(val config: ProcessConfig) {
         }
     }
 
+    /** File that keeps a registered image, so that it is available again when a later run skips the cached step that created it. */
+    private fun registryFile(enhanceConfig: EnhanceConfig, formatConfig: FormatConfig, name: String): File =
+        workingDirectory.resolve(enhanceConfig.enhancedOutputDirectory).resolve("registry").resolve("$name.${formatConfig.outputImageExtension}")
+
+    private fun registeredImage(name: String, sourceRegistry: MutableMap<String, Image>, enhanceConfig: EnhanceConfig, formatConfig: FormatConfig): Image {
+        sourceRegistry[name]?.let { return it }
+        val file = registryFile(enhanceConfig, formatConfig, name)
+        if (file.exists()) {
+            return ImageReader.read(file).also { sourceRegistry[name] = it }
+        }
+        error("Source '$name' not found in registry")
+    }
+
     private fun processExtractStars(
         image: Image,
         cfg: ExtractStarsConfig,
@@ -2789,6 +2873,11 @@ class AstroProcess(val config: ProcessConfig) {
         val starMaskMatrix by lazy { buildStarMask(image, { stars }, cfg) }
 
         val (starImage, backgroundImage) = when (cfg.starImageAlgorithm) {
+            StarImageAlgorithm.StarNet -> {
+                val remover = StarNetStarRemover(cfg.starnetExecutable ?: StarNetStarRemover.DEFAULT_EXECUTABLE, cfg.starnetStride, starNetRunner)
+                val starless = elapsed("  Removing stars with StarNet++") { remover.removeStars(image, cfg.starnetStretch) }.onEach { clamp(it, 0.0, 1.0) }
+                (image - starless).onEach { clamp(it, 0.0, 1.0) } to starless
+            }
             StarImageAlgorithm.Copy -> {
                 val s = copyOnlyStars(image, stars, cfg.factor)
                 s to (image - s)
@@ -2820,9 +2909,17 @@ class AstroProcess(val config: ProcessConfig) {
         val processedStars = processEnhanceSteps(starImage, dirty, cfg.starsBranch.steps, formatConfig, enhanceConfig, starsCacheDir, sourceRegistry).image
         val processedBackground = processEnhanceSteps(backgroundImage, dirty, cfg.backgroundBranch.steps, formatConfig, enhanceConfig, backgroundCacheDir, sourceRegistry).image
 
+        if (cfg.starsOutputName != null) {
+            sourceRegistry[cfg.starsOutputName!!] = processedStars
+            val file = registryFile(enhanceConfig, formatConfig, cfg.starsOutputName!!)
+            file.parentFile.mkdirs()
+            ImageWriter.write(processedStars, file)
+        }
+
         return when (cfg.mergeAlgorithm) {
             MergeAlgorithm.LinearSoftBlend -> blendWithMask(processedStars, processedBackground, starMaskMatrix)
             MergeAlgorithm.AdditiveMerge -> (processedBackground + processedStars).onEach { clamp(it, 0.0, 1.0) }
+            MergeAlgorithm.None -> processedBackground
         }
     }
 

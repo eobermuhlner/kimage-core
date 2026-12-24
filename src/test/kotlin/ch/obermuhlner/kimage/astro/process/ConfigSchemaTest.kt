@@ -47,7 +47,7 @@ class ConfigSchemaTest {
             "ProcessConfig.quick: boolean = false",
             "SigmoidConfig.midpoint: double = 0.5",
             "MarkerConfig.size: int = 100",
-            "enum MergeMethod: Hdr",
+            "enum MergeMethod: Hdr, Screen, Add",
         )) {
             assertTrue(line in schema, "$line missing in\n${schema.joinToString("\n")}")
         }

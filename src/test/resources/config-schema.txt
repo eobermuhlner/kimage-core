@@ -1,4 +1,4 @@
-version 2.5.0
+version 2.6.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01
@@ -181,7 +181,11 @@ ExtractStarsConfig.softMaskBlurRadius: int = 5
 ExtractStarsConfig.starImageAlgorithm: StarImageAlgorithm = Subtract
 ExtractStarsConfig.starMaskAlgorithm: StarMaskAlgorithm = FwhmEllipse
 ExtractStarsConfig.starThreshold: double = 0.1
+ExtractStarsConfig.starnetExecutable: String = null
+ExtractStarsConfig.starnetStretch: Double = null
+ExtractStarsConfig.starnetStride: int = 256
 ExtractStarsConfig.starsBranch: BranchConfig = BranchConfig(name=stars, steps=[], outputName=null, branches=null)
+ExtractStarsConfig.starsOutputName: String = null
 ExtractStarsConfig.windowRadius: int = 10
 FilenameTokensConfig.enabled: boolean = false
 FilenameTokensConfig.names: List<String> = []
@@ -386,14 +390,14 @@ enum InpaintAlgorithm: None, Annulus, Erosion, Polynomial, RBF, Telea
 enum MarkerLabelStyle: Index, Name, None
 enum MarkerStyle: Square, Rectangle, Circle, Oval, None
 enum MaskSource: Stars, Luminance, File, Platesolve
-enum MergeAlgorithm: LinearSoftBlend, AdditiveMerge
-enum MergeMethod: Hdr
+enum MergeAlgorithm: LinearSoftBlend, AdditiveMerge, None
+enum MergeMethod: Hdr, Screen, Add
 enum NoiseReductionAlgorithm: MultiScaleMedianOverAllChannels, MultiScaleMedianOverGrayChannel
 enum PlatesolveType: Astap, Internal, Custom
 enum Scaling: Nearest, Bilinear, Bicubic
 enum StackAlgorithm: Median, Average, Max, Min, SigmaClipMedian, SigmaClipAverage, SigmaWinsorizeMedian, SigmaWinsorizeAverage, SmartMax, WinsorizedSigmaClipMedian, WinsorizedSigmaClipAverage, SigmaClipWeightedMedian, Drizzle
 enum StackPrecision: Float, Double
-enum StarImageAlgorithm: Copy, Subtract, SoftMaskedMultiply
+enum StarImageAlgorithm: Copy, Subtract, SoftMaskedMultiply, StarNet
 enum StarMaskAlgorithm: FwhmEllipse, WhiteTopHat, GaussianBlurDiff, DifferenceOfGaussians, RegionGrowing, GaussianPsfFit, AdaptiveLocalThreshold, LuminancePercentile
 enum StretchLook: Natural, FaintDetail
 enum Thresholding: Hard, Soft, Sigmoid, SigmoidLike

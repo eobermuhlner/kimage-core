@@ -166,13 +166,15 @@ a declined confirmation, or any failed file.
 
 ### Workflow Templates
 
-Six built-in workflow templates are available:
+Eight built-in workflow templates are available:
 
 | Workflow name | Best for |
 |---|---|
 | `osc-broadband` | OSC camera, broadband RGB targets (galaxies, nebulae) — **default** |
 | `osc-narrowband-ha-oiii` | OSC camera, two-band narrowband (HOO palette) |
 | `osc-narrowband-ha-oiii-sii` | OSC camera, three-band narrowband (SHO palette) |
+| `osc-narrowband-ha-oiii-starnet` | Like `osc-narrowband-ha-oiii`, but the stars are separated with StarNet++ (must be installed): small neutral stars, a stretch tuned to the nebula only, and a starless HOO output |
+| `osc-narrowband-ha-oiii-sii-starnet` | Like `osc-narrowband-ha-oiii-sii`, but the stars are separated with StarNet++ (must be installed): small neutral stars on a stretch tuned to the nebula only, and a starless SHO output |
 | `osc-small-object` | OSC camera, small objects — includes crop and drizzle steps |
 | `starless` | Separate star/nebulosity processing with recombination |
 | `mono-rgb` | Mono camera, pre-debayered RGB or luminance frames |
@@ -192,6 +194,8 @@ Templates are extracted to a per-user directory on first use so you can inspect 
 | Galaxies, star clusters, emission nebulae under dark skies | `osc-broadband` ← default |
 | Narrowband with Ha + OIII filters (HOO palette) | `osc-narrowband-ha-oiii` |
 | Narrowband with Ha + OIII + SII filters (SHO palette) | `osc-narrowband-ha-oiii-sii` |
+| Narrowband with Ha + OIII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-starnet` |
+| Narrowband with Ha + OIII + SII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-sii-starnet` |
 | A small/compact target and want 2× resolution via drizzle | `osc-small-object` |
 | Any target where you want to process stars and nebulosity independently | `starless` |
 
@@ -871,7 +875,7 @@ enhance:
         factor: 2.0                              # FwhmEllipse / GaussianPsfFit: radius multiplier × FWHM
         softMaskBlurRadius: 5                    # Gaussian feather radius applied to all mask algorithms
         inpaint: Erosion                         # Background fill: None | Annulus | Erosion | Polynomial | RBF | Telea
-        starImageAlgorithm: Subtract             # Star image creation: Copy | Subtract | SoftMaskedMultiply
+        starImageAlgorithm: Subtract             # Star image creation: Copy | Subtract | SoftMaskedMultiply | StarNet
         mergeAlgorithm: AdditiveMerge            # Branch merge: LinearSoftBlend | AdditiveMerge
         starThreshold: 0.2                       # findStars threshold (FwhmEllipse / GaussianPsfFit / RegionGrowing)
         channel: Gray                            # Channel for star detection / mask computation
@@ -915,6 +919,52 @@ enhance:
 | `Copy` | Legacy method: copy star pixels only (hard edges, zero elsewhere) |
 | `Subtract` | Subtract inpainted background from original (default) |
 | `SoftMaskedMultiply` | Multiply original by soft star mask (feathered edges) |
+| `StarNet` | Remove the stars with the external [StarNet++](https://www.starnetastro.com/) program: the background is the starless image, the star image is `original − starless`. Needs no star mask or `findStars`. Params: `starnetExecutable`, `starnetStride` |
+
+**Using StarNet++:** install the StarNet++ command line version (v2, 16 bit TIFF, needs a CPU with AVX) and make `starnet++` available on the `PATH`, or set `starnetExecutable` to the full path of the executable (for example `C:/Apps/StarNetv2CLI_Win/starnet++.exe`). StarNet++ loads its network weights from the directory of its executable, so `kimage` starts it there. The run fails at the start (before calibrating) with an error if a step needs StarNet++ and it is not found. StarNet++ works best on a stretched (non-linear) image: either place `extractStars` after the stretch, or use it on linear data with `starnetStretch` (see below). `starnetStride` (default 256) is the tile stride; a smaller value is slower but reduces tile seams.
+
+**StarNet++ on linear data:** StarNet++ removes too much from a linear image (dark rings and holes in the star cores). Set `starnetStretch` (for example `0.25`) to stretch the image temporarily so that its median becomes that value; the stretch is undone on the starless result, so the split stays linear and `star image = original − starless` is exact. An image that is already brighter than that is not stretched. Default: no stretch. `starMaskAlgorithm` is only used if `mergeAlgorithm` is `LinearSoftBlend`.
+
+```yaml
+    - extractStars:
+        starImageAlgorithm: StarNet
+        # starnetExecutable: C:/Apps/StarNetv2CLI_Win/starnet++.exe   # optional, default: starnet++ on the PATH
+        starsBranch:
+          steps:
+            - saturation: { factor: 0.5 }
+```
+
+**Same stars on every palette, and starless outputs.** `extractStars` can run once in the common steps and keep the stars aside: with `mergeAlgorithm: None` it returns only the processed starless image, and `starsOutputName` stores the processed stars under a name. The branches then work on the starless image only (so palette formulas never touch the stars), and a `mergeWith` step puts the stars back at the end. Nested branches give both a starless and a with-stars output of every palette. StarNet++ runs once. The stars are also written to `astro-process/enhanced/registry/<name>`, so a resumed run finds them again.
+
+```yaml
+enhance:
+  steps:
+    - removeBackground: { method: Polynomial, degree: 2 }   # linear steps first
+    - extractStars:
+        starImageAlgorithm: StarNet
+        starnetStretch: 0.25               # StarNet++ needs a stretched image, the result is linear again
+        mergeAlgorithm: None               # return the starless image
+        starsOutputName: stars
+        starsBranch:
+          steps:
+            - arcsinh: { beta: 1500 }      # gentle stretch: small stars, not overblown
+            - saturation: { factor: 0.3 } # dual-band star colours carry little information, desaturate them
+        backgroundBranch:
+          steps:
+            - targetStretch: { targetBackground: 0.15, targetHighlight: 0.9 }
+            - reduceNoise: { thresholds: [0.03, 0.01, 0.003] }
+  branches:
+    - name: HOO
+      steps:
+        - remapChannels: { red: { red: 1.0 }, green: { green: 0.5, blue: 0.5 }, blue: { green: 0.5, blue: 0.5 } }
+      branches:
+        - name: starless                    # output: HOO_starless
+          outputName: HOO_starless
+        - name: stars                       # output: HOO
+          outputName: HOO
+          steps:
+            - mergeWith: { image: stars, method: Screen }
+```
 
 **`mergeAlgorithm` options:**
 
@@ -922,6 +972,7 @@ enhance:
 |---|---|
 | `LinearSoftBlend` | Blend branches using soft star mask (default) |
 | `AdditiveMerge` | Add processed background + stars (no mask needed, faster) |
+| `None` | Do not merge: the step returns the processed background (the starless image) only. Use it with `starsOutputName` to put the stars back later |
 
 Star positions are read from `astro-process/aligned/stars.yaml` (written after alignment). If that file does not exist, `findStars` runs on the stacked image.
 
@@ -1943,7 +1994,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_highdynamicrange_after.png)
 
-- **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply`, default `Subtract`), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge`, default `AdditiveMerge`). `inpaint: None` uses the legacy copy-and-subtract method.
+- **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply` | `StarNet`, default `Subtract`; `StarNet` runs the external StarNet++ program, configured by `starnetExecutable` (default: `starnet++` on the PATH) and `starnetStride` (default 256)), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge`, default `AdditiveMerge`). `inpaint: None` uses the legacy copy-and-subtract method.
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_extractstars_after.png)
 
@@ -2033,7 +2084,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
   `min(ha)` and `max(ha)` each scan all pixels of the `ha` signal once before the per-pixel loop begins, so every output pixel sees the same globally computed scalar. Aggregate functions work on computed (expression) signals too — `max(ha-norm)` would scan the fully-evaluated `ha-norm` matrix.
 
   > **Note:** Expression signals are most meaningful when the data is still linear (before stretching). Ratio formulas such as `ha / oiii` behave very differently on stretched vs. linear data — apply `remapChannels` early in the enhance step list, before any `sigmoid` or `autoStretch` step.
-- **`mergeWith`** - HDR-blend a named source into the current image
+- **`mergeWith`** - Merge a named source (a `sources` entry or the stars stored by `extractStars.starsOutputName`) into the current image. `method`: `Hdr` (HDR-blend, default), `Screen` (`1-(1-a)(1-b)`, adds without clipping) or `Add` (sum, clipped at 1)
 - **`stackSources`** - Combine named sources using any stack algorithm
 - **`maskedProcess`** - Apply different steps inside/outside a spatial mask
 - **`quantize`** - Reduce image to a fixed number of intensity levels per channel (posterization)

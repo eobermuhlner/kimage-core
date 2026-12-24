@@ -87,8 +87,9 @@ abstract class AbstractAstroProcessIntegrationTest : AbstractImageProcessingTest
         ))
     }
 
-    fun assertAstroProcess(processConfig: ProcessConfig) {
+    fun assertAstroProcess(processConfig: ProcessConfig, configureProcess: (AstroProcess) -> Unit = {}) {
         val process = AstroProcess(processConfig)
+        configureProcess(process)
         process.workingDirectory = testDir
         process.processAstro()
 
