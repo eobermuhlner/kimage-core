@@ -1,4 +1,4 @@
-version 2.3.0
+version 2.4.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01
@@ -252,6 +252,7 @@ NormalizeBackgroundConfig.outputDirectory: String = astro-process/normalized
 OutputFormatConfig.outputDirectory: String = astro-process/output
 OutputFormatConfig.outputImageExtensions: List<String> = [tif, jpg, png]
 OutputFormatConfig.outputName: String = {firstInput}_{calibration}_{stackedCount}x
+PerformanceConfig.threads: int = 0
 PlatesolveConfig.enabled: boolean = false
 PlatesolveConfig.executable: String = null
 PlatesolveConfig.platesolveType: PlatesolveType = Astap
@@ -270,6 +271,7 @@ ProcessConfig.enhance: EnhanceConfig = EnhanceConfig(measure=RectangleConfig(ena
 ProcessConfig.format: FormatConfig = FormatConfig(inputImageExtension=fit, inputDirectory=., filenameTokens=FilenameTokensConfig(enabled=false, separator=_, names=[]), debayer=DebayerConfig(enabled=true, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), outputImageExtension=tif, minExposureSeconds=null, maxExposureSeconds=null)
 ProcessConfig.normalizeBackground: NormalizeBackgroundConfig = NormalizeBackgroundConfig(enabled=true, normalize=BackgroundNormalizeConfig(enabled=true, offset=0.01), neutralize=BackgroundNeutralizeConfig(enabled=false, offset=0.01), outputDirectory=astro-process/normalized)
 ProcessConfig.output: OutputFormatConfig = OutputFormatConfig(outputName={firstInput}_{calibration}_{stackedCount}x, outputImageExtensions=[tif, jpg, png], outputDirectory=astro-process/output)
+ProcessConfig.performance: PerformanceConfig = PerformanceConfig(threads=0)
 ProcessConfig.platesolve: PlatesolveConfig = PlatesolveConfig(enabled=false, platesolveType=Astap, executable=null)
 ProcessConfig.quick: boolean = false
 ProcessConfig.quickCount: int = 3

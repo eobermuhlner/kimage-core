@@ -90,6 +90,16 @@ Every line in the file starts with a timestamp (`yyyy-MM-dd HH:mm:ss.SSS`).
 Errors that abort processing are logged with their stack trace.
 Each run creates a new file; old log files are never deleted automatically.
 
+The stages that process many frames (calibrate lights, normalize background, align) work on several frames at the same
+time (see [Performance Configuration](#performance-configuration)). To keep the log readable, all lines of one frame are
+written together as one block that starts with a marker line `--- <frame file name> ---` and is written when the frame is
+finished, so blocks of different frames never interleave. The order of the blocks is the order in which the frames finish,
+not the file name order. The line `Processing frames with N threads (...)` at the start of each stage tells how many frames
+run at the same time and why (`requested`, `limited by cores` or `limited by memory`).
+With `performance.threads: 1` the frames are processed one after the other and the log has the old structure without
+block markers. The normalize stage writes two blocks per frame (minimum background pass and normalization), because the
+two passes run one after the other over all frames.
+
 ## `archive` Command
 
 `archive` frees disk space for a finished target. Run it in the target's working directory (it reads `kimage-astro-process.yaml`
@@ -353,7 +363,7 @@ output:
 |---|---|---|
 | **Input file extension** | Counts image files by extension; picks the most common | `format.inputImageExtension` |
 | **Light frame subdirectory** | Looks for a `light/` or `lights/` folder (any case) | `format.inputDirectory` |
-| **Calibration directories** | Checks for `bias/biases/`, `dark/darks/`, `flat/flats/`, `darkflat/darkflats/dark_flat/` (case-insensitive) | `calibrate.*Directory` |
+| **Calibration directories** | Checks for `bias/biases/`, `dark/darks/`, `flat/flats/`, `darkflat/darkflats/dark_flat/` (case-insensitive) in the working directory and, if not found there, in its two parent directories | `calibrate.*Directory` |
 | **Bayer pattern** | Reads `BAYERPAT` FITS header from the first light frame | `format.debayer.bayerPattern` |
 | **Debayer on/off** | Disabled for TIFF/PNG/JPEG (already RGB); disabled for 3-channel FITS | `format.debayer.enabled` |
 | **Target name** | Reads `OBJECT` FITS header from the first light frame | `annotate.decorate.title` |
@@ -624,6 +634,20 @@ Typical range is 0.05 (dark/subtle) to 0.3 (bright). The subsequent `sigmoid` st
 
 - Enable quick mode: `quick: true, quickCount: 3`
 - Reduce `maxStars` to 50
+- Calibration, background normalization, alignment and the star quality analysis process several frames at the same time.
+  Check the line `Processing frames with N threads (...)` in the log: if it says `limited by memory` give the program
+  more memory (see below) to use more cores. If the disk is slow, more threads do not help.
+
+**Problem: `WARNING: Processing frames with N threads (limited by memory, M wanted)`**
+
+Every frame in flight needs several copies of the image in memory (alignment needs the most, 24 copies counted: 17 measured plus headroom for the garbage collector, because the
+star finding auto stretch boxes every pixel). The default heap of the JVM is a quarter of the physical memory. Raise it with
+the environment variable `JAVA_OPTS` of the start script (`KIMAGE_ASTRO_PROCESS_OPTS` works too):
+```sh
+JAVA_OPTS=-Xmx24g kimage-astro-process process
+```
+Use `performance.threads: 1` to go back to one frame at a time if the machine runs out of memory anyway.
+The enhancement of `stack.perFrame` (one enhancement per aligned frame) is not parallelised, only the calibrate, normalize and align stages before it.
 
 **Problem: Stacking runs out of disk space in system temp**
 
@@ -1143,6 +1167,8 @@ For power users, the software also supports:
 version: "2.0.0"            # Version of kimage-astro-process this file was written for (see below)
 quick: false                 # Enable quick mode (process limited images)
 quickCount: 3               # Number of images to process in quick mode
+performance:
+  threads: 0                # Frames processed at the same time (0 = automatic)
 ```
 
 #### Configuration Version
@@ -1162,6 +1188,32 @@ printed version. The check does not look at which settings the file uses, so som
 
 The major version is increased if a key is removed, renamed or changes its meaning, or if a default value changes.
 The changes of all versions are listed in `src/main/resources/version-history.yaml`.
+
+### Performance Configuration
+```yaml
+performance:
+  threads: 0                # 0 = automatic, 1 = one frame at a time, n = n frames at the same time
+```
+
+`threads` is the number of frames processed at the same time in the stages calibrate lights, normalize background (both
+passes), align and in the star quality analysis (used by `stars`, frame rejection, frame weighting and `align.reference: Best`).
+The master frames, the stacking and the enhancement steps are not affected. The results are identical for every number of
+threads. Range: `0` or greater.
+
+- `0` (default, also if the section is missing) uses one thread per processor core, but never more than the memory allows.
+- `1` processes one frame at a time (the behaviour before version 2.4.0).
+- `n` requests `n` threads; this is also reduced if the memory is too small.
+
+Every frame in flight needs several copies of the image in memory. The program estimates this from the size of the first
+frame and the heap size (`Runtime.maxMemory()`). If the heap is too small the number of threads is reduced and the log
+contains a line `WARNING: Processing frames with N threads (limited by memory, M wanted)`; the run never fails because of this decision.
+The log states the number of threads and what limited it.
+
+The installed start script sets no `-Xmx`, so the JVM default of a quarter of the physical memory applies.
+Give the program more memory with the environment variable `JAVA_OPTS` (`KIMAGE_ASTRO_PROCESS_OPTS` works too), for example:
+```sh
+JAVA_OPTS=-Xmx24g kimage-astro-process process
+```
 
 ### Target Configuration
 ```yaml

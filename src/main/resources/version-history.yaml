@@ -4,6 +4,15 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.4.0"
+  changes:
+    - "performance.threads is new: number of frames processed at the same time in the calibrate, normalize and align stages and the star quality analysis (0 = automatic from the cores and the memory, 1 = one frame at a time, the log then has no per-frame blocks); nothing to change in existing configurations."
+    - "The star quality analysis (used by the stars command, frame rejection, weighting and the Best reference) now uses all cores instead of at most 4, limited by the memory; set performance.threads to 1 to get the old behaviour."
+
+- version: "2.3.1"
+  changes:
+    - "init now also finds the calibration directories (calibrate.biasDirectory, darkDirectory, flatDirectory, darkflatDirectory) in the two parent directories of the working directory, like process does; run init again with --force if your calibration frames were not used."
+
 - version: "2.3.0"
   changes:
     - "process now stops with an error message and exit code 1 if it finds no light frames; check format.inputImageExtension and format.inputDirectory, or run init in the directory with the light frames."

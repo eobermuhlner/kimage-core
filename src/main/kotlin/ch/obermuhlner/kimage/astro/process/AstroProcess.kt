@@ -47,6 +47,9 @@ import ch.obermuhlner.kimage.core.image.hdr.highDynamicRange
 import ch.obermuhlner.kimage.core.image.histogram.histogramImage
 import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.io.ImageWriter
+import ch.obermuhlner.kimage.core.image.io.deleteTemporaryFiles
+import ch.obermuhlner.kimage.core.image.io.writeAtomically
+import ch.obermuhlner.kimage.core.image.io.writeImageAtomically
 import ch.obermuhlner.kimage.core.image.io.imageExtension
 import ch.obermuhlner.kimage.core.image.io.imageNameWithoutExtension
 import ch.obermuhlner.kimage.core.image.lrgb.replaceBrightness
@@ -70,12 +73,43 @@ import ch.obermuhlner.kimage.core.matrix.FloatMatrix
 import ch.obermuhlner.kimage.core.matrix.values.values
 import ch.obermuhlner.kimage.util.Log
 import ch.obermuhlner.kimage.util.elapsed
+import ch.obermuhlner.kimage.util.frameBytes
+import ch.obermuhlner.kimage.util.frameThreadLimit
+import ch.obermuhlner.kimage.util.parallelMapOrdered
+import ch.obermuhlner.kimage.util.ThreadLimitReason
 import org.yaml.snakeyaml.Yaml
 import java.io.File
 import java.nio.file.Paths
 import java.util.*
 import kotlin.math.*
 import ch.obermuhlner.kimage.core.image.stack.StackConfig as CoreStackConfig
+
+/** Safety margin of the heap not available for frames in flight. */
+private const val MEMORY_MARGIN_BYTES = 256L * 1024 * 1024
+
+/** Copies of a frame in memory while its star quality is analyzed (measured, see requirements.md). */
+private const val COPIES_ANALYZE = 16
+private const val COPIES_CALIBRATE = 6
+private const val COPIES_NORMALIZE = 4
+private const val COPIES_ALIGN = 24
+
+/** Channels of a frame while it is processed: a single channel mosaic that is debayered becomes a colour image with three channels. */
+internal fun channelsInFlight(readChannels: Int, debayerEnabled: Boolean): Int =
+    if (debayerEnabled && readChannels == 1) 3 else readChannels
+
+/** Result of calibrating one light frame: the calibrated [file] and whether it was (re)created in this run. */
+private data class CalibratedFrame(val file: File, val wasProcessed: Boolean)
+private data class NormalizedFrame(val file: File, val wasProcessed: Boolean)
+
+/**
+ * Result of aligning one frame, computed by a worker and merged in frame order by the calling thread.
+ *
+ * @param outputFile the aligned file to stack, or null if the frame is not stacked
+ * @param reportRow the row for the alignment report, or null if the frame was already aligned in an earlier run
+ * @param failed the frame could not be aligned (or was skipped because of an earlier failure)
+ * @param aligned the frame was aligned and written in this run
+ */
+private data class AlignFrameResult(val outputFile: File?, val reportRow: AlignReportRow?, val failed: Boolean, val aligned: Boolean)
 
 data class ProcessConfig(
     var description: String? = null,
@@ -94,6 +128,12 @@ data class ProcessConfig(
     var annotate: AnnotateConfig = AnnotateConfig(),
     var output: OutputFormatConfig = OutputFormatConfig(),
     var sources: MutableList<SourceConfig>? = null,
+    var performance: PerformanceConfig = PerformanceConfig(),
+)
+
+data class PerformanceConfig(
+    /** Number of frames processed at the same time: 0 = automatic from cores and memory, 1 = one frame at a time. */
+    var threads: Int = 0,
 )
 
 data class TargetConfig(
@@ -1059,19 +1099,241 @@ class AstroProcess(val config: ProcessConfig) {
         return ImageAnalysis(files.zip(qualities), selection.best, selection.rejected)
     }
 
-    /** Analyzes the frames with a few threads (each frame needs a lot of memory). */
-    private fun analyzeFrames(files: List<File>, cfaPattern: BayerPattern?): List<FrameQuality> {
-        if (files.isEmpty()) return emptyList()
-        val threads = min(4, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
-        val executor = java.util.concurrent.Executors.newFixedThreadPool(threads)
-        try {
-            val futures = files.map { file ->
-                executor.submit<FrameQuality> { analyzeFrameQuality(ImageReader.read(file), cfaPattern) }
-            }
-            return futures.map { it.get() }
-        } finally {
-            executor.shutdown()
+    /** Provides the memory available to the program, replaced in tests. */
+    internal var maxMemoryProvider: () -> Long = { Runtime.getRuntime().maxMemory() }
+
+    private fun requirePerformanceConfig() {
+        require(config.performance.threads >= 0) {
+            "performance.threads must be 0 (automatic) or greater, but is ${config.performance.threads}"
         }
+    }
+
+    /**
+     * Calculates the number of frames to process at the same time for a stage and logs it.
+     *
+     * @param copies estimated number of copies of the frame in memory, see the constants `COPIES_*`
+     */
+    private fun logFrameThreads(firstFrame: File, copies: Int, reservedBytes: Long = 0, debayerEnabled: Boolean = false): Int {
+        val image = ImageReader.read(firstFrame)
+        val bytes = frameBytes(image.width, image.height, channelsInFlight(image.channels.size, debayerEnabled), copies)
+        val limit = frameThreadLimit(config.performance.threads, Runtime.getRuntime().availableProcessors(), maxMemoryProvider(), reservedBytes + MEMORY_MARGIN_BYTES, bytes)
+        val unit = if (limit.threads == 1) "thread" else "threads"
+        when (limit.reason) {
+            ThreadLimitReason.Requested -> Log.info("Processing frames with ${limit.threads} $unit (requested)")
+            ThreadLimitReason.Cores -> Log.info("Processing frames with ${limit.threads} $unit (limited by cores)")
+            ThreadLimitReason.Memory -> Log.warn("Processing frames with ${limit.threads} $unit (limited by memory, ${limit.wanted} wanted); give the program more memory with JAVA_OPTS=-Xmx...")
+        }
+        return limit.threads
+    }
+
+    /** Memory of the shared master frames, which stay in memory during the frame stages. */
+    private fun masterFramesBytes(vararg masters: Image?): Long =
+        masters.filterNotNull().sumOf { frameBytes(it.width, it.height, it.channels.size, 1) }
+
+    /** Aligns one frame. Touches only the files of its own frame and returns an immutable result. */
+    private fun alignFrame(
+        calibratedFile: File,
+        referenceCalibratedFile: File,
+        usedReferenceStars: List<Star>,
+        referenceImageWidth: Int,
+        referenceImageHeight: Int,
+        failedMarkerFile: File,
+        previousFailures: Set<String>,
+        previousReport: Map<String, AlignReportRow>,
+        alignedOutputDir: File,
+        unchanged: Boolean,
+    ): AlignFrameResult {
+        val frameName = calibratedFile.nameWithoutExtension
+        val outputFile = alignedOutputDir.resolve("$frameName.${config.format.outputImageExtension}")
+        if (outputFile.exists() && unchanged) {
+            return AlignFrameResult(outputFile, null, failed = false, aligned = false)
+        }
+        if (frameName in previousFailures && unchanged) {
+            Log.info("Skipping $calibratedFile: alignment failed in an earlier run (delete ${failedMarkerFile.name} to try again)")
+            val earlier = previousReport[frameName]
+            val row = (earlier ?: AlignReportRow(frameName, "skipped"))
+                .copy(status = "skipped", reason = earlier?.reason?.takeIf { it.isNotBlank() } ?: "alignment failed in an earlier run")
+            return AlignFrameResult(null, row, failed = true, aligned = false)
+        }
+
+        Log.info()
+        Log.info("Loading $calibratedFile")
+        val light = ImageReader.read(calibratedFile)
+
+        var failureStatus = "failed"
+        var failureReason = "no transformation found"
+        var row: AlignReportRow? = null
+        val alignedImage = if (calibratedFile == referenceCalibratedFile) {
+            saveTransformMatrix(DoubleMatrix.identity(3), transformFileFor(outputFile))
+            row = AlignReportRow(frameName, "reference", rotation = 0.0, scaleX = 1.0, scaleY = 1.0, translationX = 0.0, translationY = 0.0)
+            ImageReader.read(referenceCalibratedFile)
+        } else {
+            val imageStars = elapsed("Finding image stars") {
+                deduplicateStars(findStars(prepareImageForStarFinding(light), config.align.starThreshold), config.align.starSeparation).take(config.align.maxStars)
+            }
+            val transform = elapsed("Calculating transformation matrix") {
+                calculateTransformationMatrix(
+                    usedReferenceStars,
+                    imageStars,
+                    referenceImageWidth,
+                    referenceImageHeight,
+                    positionTolerance = config.align.positionTolerance,
+                    minScale = 1.0 - config.align.maxScaleDeviation,
+                    maxScale = 1.0 + config.align.maxScaleDeviation,
+                )
+            }
+            if (transform != null) {
+                val components = decomposeTransformationMatrix(transform)
+                val quality = alignmentMatchQuality(transform, usedReferenceStars, imageStars, referenceImageWidth, referenceImageHeight, config.align.positionTolerance)
+                val matchRow = AlignReportRow(
+                    frameName, "aligned", quality.matched, quality.candidates, quality.fraction,
+                    Math.toDegrees(components.rotation), components.scaleX, components.scaleY, components.translationX, components.translationY,
+                )
+                Log.info(message = formatTransformation(components))
+                Log.info("Matched ${quality.matched} of ${quality.candidates} stars (fraction %.2f)".format(quality.fraction))
+                if (quality.fraction < config.align.minMatchFraction) {
+                    failureStatus = "rejected"
+                    failureReason = "match fraction %.2f < %.2f (%d of %d stars)".format(Locale.ROOT, quality.fraction, config.align.minMatchFraction, quality.matched, quality.candidates)
+                    row = matchRow.copy(status = "rejected", reason = failureReason)
+                    null
+                } else {
+                    row = matchRow
+                    saveTransformMatrix(transform, transformFileFor(outputFile))
+
+                    elapsed("Applying transformation to image") {
+                        applyTransformationToImage(light, transform)
+                    }
+                }
+            } else {
+                null
+            }
+        }
+
+        if (alignedImage != null) {
+            Log.info("Saving $outputFile")
+            writeImageAtomically(alignedImage, outputFile)
+
+            if (config.align.autoStretchPreview.enabled) {
+                val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
+                if (previewFile.exists()) {
+                    Log.info("Aligned preview already exists: $previewFile")
+                } else {
+                    Log.info("Saving aligned preview $previewFile")
+                    val previewImage = alignedImage.stretchAutoSTF(
+                        config.align.autoStretchPreview.shadowClipping,
+                        config.align.autoStretchPreview.targetBackground,
+                        config.align.autoStretchPreview.perChannel,
+                    )
+                    writeImageAtomically(previewImage, previewFile)
+                }
+            } else {
+                Log.info("Skipping aligned preview (autoStretchPreview disabled)")
+            }
+
+            return AlignFrameResult(outputFile, row, failed = false, aligned = true)
+        }
+
+        Log.info(if (failureStatus == "rejected") "Failed to align $calibratedFile: $failureReason" else "Failed to align $calibratedFile")
+        // a result of an earlier version must not be stacked
+        listOf(outputFile, transformFileFor(outputFile), outputFile.resolveSibling("${outputFile.nameWithoutExtension}_preview.jpg"))
+            .filter { it.exists() }
+            .forEach { it.delete() }
+        return AlignFrameResult(null, row ?: AlignReportRow(frameName, failureStatus, reason = failureReason), failed = true, aligned = false)
+    }
+
+    /** Neutralizes and normalizes the background of one calibrated frame. Touches only its own output file. */
+    private fun normalizeBackgroundFrame(calibratedFile: File, outputFile: File, minBackground: Map<Channel, Double>) {
+        Log.info()
+        Log.info("Loading calibrated $calibratedFile")
+        val light = elapsed("Reading calibrated frame") { ImageReader.read(calibratedFile) }
+
+        if (config.normalizeBackground.neutralize.enabled) {
+            val cfg = config.normalizeBackground.neutralize
+            elapsed("Neutralizing background of $calibratedFile") {
+                for (channel in light.channels) {
+                    val median = light[channel].values().median()
+                    light[channel].applyEach { v -> v - median + cfg.offset }
+                }
+            }
+        }
+
+        if (config.normalizeBackground.normalize.enabled) {
+            elapsed("Normalizing background of $calibratedFile") {
+                for (channel in light.channels) {
+                    val lowestBackground = minBackground[channel]
+                    if (lowestBackground != null) {
+                        val background = light[channel].values().median()
+                        val delta = background - lowestBackground - config.normalizeBackground.normalize.offset
+                        light[channel].applyEach { v -> v - delta }
+                    }
+                }
+            }
+        }
+
+        light.applyEach { v -> clamp(v, 0.0, 1.0) }
+
+        Log.info("Saving $outputFile")
+        elapsed("Writing normalized frame") { writeImageAtomically(light, outputFile) }
+    }
+
+    /** Reads, calibrates and writes one light frame. Touches only its own files and reads the master frames. */
+    private fun calibrateLightFrame(inputFile: File, outputFile: File, bias: Image?, dark: Image?, flat: Image?) {
+        Log.info()
+        Log.info("Loading $inputFile")
+        var light = elapsed("Reading light frame $inputFile") { ImageReader.read(inputFile) }
+
+        if (config.format.debayer.enabled && config.calibrate.debayer.enabled) {
+            light = elapsed("Debayering light frame $inputFile") {
+                debayerImageIfConfigured(light, config.format.debayer)
+            }
+        }
+
+        elapsed("Calibrating light frame $inputFile") {
+            light = calibrateLight(
+                light,
+                bias,
+                if (config.calibrate.darkskip) null else dark,
+                flat,
+                config.calibrate.darkScalingFactor,
+                config.calibrate.pedestal,
+            )
+
+            if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) {
+                light = elapsed("Debayering light frame $inputFile") {
+                    debayerImageIfConfigured(light, config.format.debayer)
+                }
+            }
+
+            light.applyEach { v -> clamp(v, 0.0, 1.0) }
+        }
+
+        Log.info("Saving $outputFile")
+        elapsed("Writing calibrated light frame") { writeImageAtomically(light, outputFile) }
+
+        if (config.calibrate.autoStretchPreview.enabled) {
+            val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
+            if (previewExists(outputFile.parentFile, outputFile.nameWithoutExtension)) {
+                Log.info("Calibrated preview already exists: $previewFile")
+            } else {
+                Log.info("Saving calibrated preview $previewFile")
+                val previewImage = light.stretchAutoSTF(
+                    config.calibrate.autoStretchPreview.shadowClipping,
+                    config.calibrate.autoStretchPreview.targetBackground,
+                    config.calibrate.autoStretchPreview.perChannel,
+                )
+                writeImageAtomically(previewImage, previewFile)
+            }
+        } else {
+            Log.info("Skipping calibrated preview (autoStretchPreview disabled)")
+        }
+    }
+
+    /** Analyzes the frames in parallel (each frame needs a lot of memory, see [logFrameThreads]). */
+    private fun analyzeFrames(files: List<File>, cfaPattern: BayerPattern?): List<FrameQuality> {
+        requirePerformanceConfig()
+        if (files.isEmpty()) return emptyList()
+        val threads = logFrameThreads(files.first(), COPIES_ANALYZE)
+        return files.parallelMapOrdered(threads) { _, file -> analyzeFrameQuality(ImageReader.read(file), cfaPattern) }
     }
 
     private val frameQualityColumns = listOf("name", "size", "lastModified", "cfa", "starCount", "measuredStarCount", "fwhm", "roundness", "background", "noise", "snr")
@@ -1153,6 +1415,7 @@ class AstroProcess(val config: ProcessConfig) {
     }
 
     private fun processAstroSteps() {
+        requirePerformanceConfig()
         val infoTokens = mutableMapOf<String, String>()
         var dirty = false
         val currentDir = workingDirectory
@@ -1276,6 +1539,7 @@ class AstroProcess(val config: ProcessConfig) {
         val files = currentDir.listFiles() ?: return
 
         currentDir.resolve(config.calibrate.calibratedOutputDirectory).mkdirs()
+        deleteTemporaryFiles(currentDir.resolve(config.calibrate.calibratedOutputDirectory))
         currentDir.resolve(config.align.alignedOutputDirectory).mkdirs()
         currentDir.resolve(config.stack.stackedOutputDirectory).mkdirs()
 
@@ -1314,79 +1578,42 @@ class AstroProcess(val config: ProcessConfig) {
         Log.info()
         Log.info("### Calibrating ${inputFiles.size} images ...")
 
-        var dirtyCalibrated = false
-        val dirtyCalibratedFiles = mutableSetOf<File>()
-        val calibratedFiles = elapsed("Calibrating ${inputFiles.size} light frames") {
-            inputFiles.map { inputFile ->
+        requirePerformanceConfig()
+        val calibrateThreads = logFrameThreads(inputFiles.first(), COPIES_CALIBRATE, reservedBytes = masterFramesBytes(bias, dark, flat), debayerEnabled = config.format.debayer.enabled)
+        val dirtyAtCalibrate = dirty
+        val calibratedFrames = elapsed("Calibrating ${inputFiles.size} light frames") {
+            inputFiles.parallelMapOrdered(calibrateThreads) { _, inputFile ->
                 val outputFile = currentDir.resolve(config.calibrate.calibratedOutputDirectory)
                     .resolve("${inputFile.imageNameWithoutExtension}.${config.format.outputImageExtension}")
-                if (outputFile.exists() && !dirty) {
-                    return@map outputFile
+                if (outputFile.exists() && !dirtyAtCalibrate) {
+                    return@parallelMapOrdered CalibratedFrame(outputFile, wasProcessed = false)
                 }
-                dirtyCalibrated = true
-                dirtyCalibratedFiles.add(outputFile)
 
-                Log.info()
-                Log.info("Loading $inputFile")
-                var light = elapsed("Reading light frame $inputFile") { ImageReader.read(inputFile) }
-
-                if (config.format.debayer.enabled && config.calibrate.debayer.enabled) {
-                    light = elapsed("Debayering light frame $inputFile") {
-                        debayerImageIfConfigured(light, config.format.debayer)
+                try {
+                    Log.buffered(inputFile.name, enabled = calibrateThreads > 1) {
+                        calibrateLightFrame(inputFile, outputFile, bias, dark, flat)
                     }
+                } catch (e: Exception) {
+                    throw IllegalStateException("Failed to process frame ${inputFile.name}: ${e.message ?: e.javaClass.name}", e)
                 }
-
-                elapsed("Calibrating light frame $inputFile") {
-                    light = calibrateLight(
-                        light,
-                        bias,
-                        if (config.calibrate.darkskip) null else dark,
-                        flat,
-                        config.calibrate.darkScalingFactor,
-                        config.calibrate.pedestal,
-                    )
-
-                    if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) {
-                        light = elapsed("Debayering light frame $inputFile") {
-                            debayerImageIfConfigured(light, config.format.debayer)
-                        }
-                    }
-
-                    light.applyEach { v -> clamp(v, 0.0, 1.0) }
-                }
-
-                Log.info("Saving $outputFile")
-                elapsed("Writing calibrated light frame") { ImageWriter.write(light, outputFile) }
-
-                if (config.calibrate.autoStretchPreview.enabled) {
-                    val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
-                    if (previewExists(outputFile.parentFile, outputFile.nameWithoutExtension)) {
-                        Log.info("Calibrated preview already exists: $previewFile")
-                    } else {
-                        Log.info("Saving calibrated preview $previewFile")
-                        val previewImage = light.stretchAutoSTF(
-                            config.calibrate.autoStretchPreview.shadowClipping,
-                            config.calibrate.autoStretchPreview.targetBackground,
-                            config.calibrate.autoStretchPreview.perChannel,
-                        )
-                        ImageWriter.write(previewImage, previewFile)
-                    }
-                } else {
-                    Log.info("Skipping calibrated preview (autoStretchPreview disabled)")
-                }
-
-                outputFile
+                CalibratedFrame(outputFile, wasProcessed = true)
             }
         }
+        val calibratedFiles = calibratedFrames.map { it.file }
+        val dirtyCalibratedFiles = calibratedFrames.filter { it.wasProcessed }.map { it.file }.toSet()
+        val dirtyCalibrated = dirtyCalibratedFiles.isNotEmpty()
 
         Log.info()
         Log.info("### Normalizing backgrounds for ${calibratedFiles.size} images ...")
 
-        var dirtyNormalized = false
-        val dirtyNormalizedFiles = mutableSetOf<File>()
-        val preAlignFiles = if (config.normalizeBackground.enabled) {
+        val preAlignFiles: List<File>
+        val dirtyNormalizedFiles: Set<File>
+        if (config.normalizeBackground.enabled) {
             val normalizedOutputDir = currentDir.resolve(config.normalizeBackground.outputDirectory)
             normalizedOutputDir.mkdirs()
+            deleteTemporaryFiles(normalizedOutputDir)
+            val normalizeThreads = logFrameThreads(calibratedFiles.first(), COPIES_NORMALIZE)
+            val dirtyAtNormalize = dirty
 
             val minBackground: Map<Channel, Double> = if (config.normalizeBackground.normalize.enabled) {
                 val minBackgroundFile = normalizedOutputDir.resolve("minBackground.yaml")
@@ -1397,18 +1624,32 @@ class AstroProcess(val config: ProcessConfig) {
                 } else {
                     val minBg = mutableMapOf<Channel, Double>()
                     elapsed("Computing minimum background from ${calibratedFiles.size} calibrated frames") {
-                        calibratedFiles.forEach { calibratedFile ->
+                        val frameBackgrounds = calibratedFiles.parallelMapOrdered(normalizeThreads) { _, calibratedFile ->
                             val normalizedFile = normalizedOutputDir
                                 .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
-                            if (!normalizedFile.exists() || dirty) {
-                                val light = elapsed("Reading calibrated frame $calibratedFile") {
-                                    ImageReader.read(calibratedFile)
+                            if (!normalizedFile.exists() || dirtyAtNormalize) {
+                                try {
+                                    Log.buffered(calibratedFile.name, enabled = normalizeThreads > 1) {
+                                        val light = elapsed("Reading calibrated frame $calibratedFile") {
+                                            ImageReader.read(calibratedFile)
+                                        }
+                                        light.channels.map { channel ->
+                                            val median = light[channel].values().median()
+                                            Log.info("Background $channel: $median")
+                                            channel to median
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    throw IllegalStateException("Failed to process frame ${calibratedFile.name}: ${e.message ?: e.javaClass.name}", e)
                                 }
-                                for (channel in light.channels) {
-                                    val median = light[channel].values().median()
-                                    Log.info("Background $channel: $median")
-                                    minBg[channel] = minBg[channel]?.let { min(it, median) } ?: median
-                                }
+                            } else {
+                                emptyList()
+                            }
+                        }
+                        // exact min reduction on the calling thread in input order
+                        for (medians in frameBackgrounds) {
+                            for ((channel, median) in medians) {
+                                minBg[channel] = minBg[channel]?.let { min(it, median) } ?: median
                             }
                         }
                     }
@@ -1420,58 +1661,36 @@ class AstroProcess(val config: ProcessConfig) {
                 emptyMap()
             }
 
-            calibratedFiles.map { calibratedFile ->
+            val normalizedFrames = calibratedFiles.parallelMapOrdered(normalizeThreads) { _, calibratedFile ->
                 val outputFile = normalizedOutputDir
                     .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
-                if (outputFile.exists() && !dirty && !dirtyCalibratedFiles.contains(calibratedFile)) {
-                    return@map outputFile
+                if (outputFile.exists() && !dirtyAtNormalize && !dirtyCalibratedFiles.contains(calibratedFile)) {
+                    return@parallelMapOrdered NormalizedFrame(outputFile, wasProcessed = false)
                 }
-                dirtyNormalized = true
-                dirtyNormalizedFiles.add(outputFile)
 
-                Log.info()
-                Log.info("Loading calibrated $calibratedFile")
-                var light = elapsed("Reading calibrated frame") { ImageReader.read(calibratedFile) }
-
-                if (config.normalizeBackground.neutralize.enabled) {
-                    val cfg = config.normalizeBackground.neutralize
-                    elapsed("Neutralizing background of $calibratedFile") {
-                        for (channel in light.channels) {
-                            val median = light[channel].values().median()
-                            light[channel].applyEach { v -> v - median + cfg.offset }
-                        }
+                try {
+                    Log.buffered(calibratedFile.name, enabled = normalizeThreads > 1) {
+                        normalizeBackgroundFrame(calibratedFile, outputFile, minBackground)
                     }
+                } catch (e: Exception) {
+                    throw IllegalStateException("Failed to process frame ${calibratedFile.name}: ${e.message ?: e.javaClass.name}", e)
                 }
-
-                if (config.normalizeBackground.normalize.enabled) {
-                    elapsed("Normalizing background of $calibratedFile") {
-                        for (channel in light.channels) {
-                            val lowestBackground = minBackground[channel]
-                            if (lowestBackground != null) {
-                                val background = light[channel].values().median()
-                                val delta = background - lowestBackground - config.normalizeBackground.normalize.offset
-                                light[channel].applyEach { v -> v - delta }
-                            }
-                        }
-                    }
-                }
-
-                light.applyEach { v -> clamp(v, 0.0, 1.0) }
-
-                Log.info("Saving $outputFile")
-                elapsed("Writing normalized frame") { ImageWriter.write(light, outputFile) }
-                outputFile
+                NormalizedFrame(outputFile, wasProcessed = true)
             }
+            preAlignFiles = normalizedFrames.map { it.file }
+            dirtyNormalizedFiles = normalizedFrames.filter { it.wasProcessed }.map { it.file }.toSet()
         } else {
-            calibratedFiles
+            preAlignFiles = calibratedFiles
+            dirtyNormalizedFiles = emptySet()
         }
-        dirty = dirty || dirtyNormalized
+        dirty = dirty || dirtyNormalizedFiles.isNotEmpty()
 
         Log.info()
         Log.info("### Aligning ${preAlignFiles.size} images ...")
 
         val alignedOutputDir = currentDir.resolve(config.align.alignedOutputDirectory)
         alignedOutputDir.mkdirs()
+        deleteTemporaryFiles(alignedOutputDir)
 
         val requestedReferenceFile = config.align.referenceFile?.let { name ->
             val wanted = File(name).nameWithoutExtension
@@ -1590,9 +1809,7 @@ class AstroProcess(val config: ProcessConfig) {
             infoTokens["dec"] = decToString(it)
         }
 
-        var referenceStars: List<Star> = emptyList<Star>()
-        var referenceImageWidth = 0
-        var referenceImageHeight = 0
+        var foundReferenceStars: List<Star> = emptyList<Star>()
 
         Log.info()
         Log.info("Loading reference $referenceCalibratedFile")
@@ -1600,11 +1817,13 @@ class AstroProcess(val config: ProcessConfig) {
 
         elapsed("Finding reference stars") {
             val foundStars = findStars(prepareImageForStarFinding(referenceLight), config.align.starThreshold)
-            referenceStars = deduplicateStars(foundStars, config.align.starSeparation)
-            Log.info("Reference stars: ${referenceStars.size} distinct stars (${foundStars.size} detections)")
-            referenceImageWidth = referenceLight.width
-            referenceImageHeight = referenceLight.height
+            foundReferenceStars = deduplicateStars(foundStars, config.align.starSeparation)
+            Log.info("Reference stars: ${foundReferenceStars.size} distinct stars (${foundStars.size} detections)")
         }
+        val referenceStars = foundReferenceStars
+        val referenceImageWidth = referenceLight.width
+        val referenceImageHeight = referenceLight.height
+        val usedReferenceStars = referenceStars.take(config.align.maxStars)
 
         // Frames that cannot be aligned are remembered, so that later runs do not try them again.
         // They are tried again if the alignment settings, the reference or the frame itself changed.
@@ -1620,111 +1839,33 @@ class AstroProcess(val config: ProcessConfig) {
         val previousReport = readAlignReport(reportFile)
         val reportRows = mutableMapOf<String, AlignReportRow>()
 
-        var dirtyAligned = false
-        val alignedFiles = acceptedFiles
-            .mapNotNull { calibratedFile ->
-                val outputFile = currentDir.resolve(config.align.alignedOutputDirectory)
-                    .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
-                if (outputFile.exists() && !dirty && !realign && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
-                    return@mapNotNull outputFile
-                }
-                if (calibratedFile.nameWithoutExtension in previousFailures && !dirty && !realign && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
-                    Log.info("Skipping $calibratedFile: alignment failed in an earlier run (delete ${failedMarkerFile.name} to try again)")
-                    failedNames.add(calibratedFile.nameWithoutExtension)
-                    val earlier = previousReport[calibratedFile.nameWithoutExtension]
-                    reportRows[calibratedFile.nameWithoutExtension] = (earlier ?: AlignReportRow(calibratedFile.nameWithoutExtension, "skipped"))
-                        .copy(status = "skipped", reason = earlier?.reason?.takeIf { it.isNotBlank() } ?: "alignment failed in an earlier run")
-                    return@mapNotNull null
-                }
+        val alignThreads = logFrameThreads(acceptedFiles.first(), COPIES_ALIGN, reservedBytes = masterFramesBytes(referenceLight))
+        val dirtyAtAlign = dirty
 
-                Log.info()
-                Log.info("Loading $calibratedFile")
-                val light = ImageReader.read(calibratedFile)
-
-                val frameName = calibratedFile.nameWithoutExtension
-                var failureStatus = "failed"
-                var failureReason = "no transformation found"
-                val alignedImage = if (calibratedFile == referenceCalibratedFile) {
-                    saveTransformMatrix(DoubleMatrix.identity(3), transformFileFor(outputFile))
-                    reportRows[frameName] = AlignReportRow(frameName, "reference", rotation = 0.0, scaleX = 1.0, scaleY = 1.0, translationX = 0.0, translationY = 0.0)
-                    ImageReader.read(referenceCalibratedFile)
-                } else {
-                    val imageStars = elapsed("Finding image stars") {
-                        deduplicateStars(findStars(prepareImageForStarFinding(light), config.align.starThreshold), config.align.starSeparation).take(config.align.maxStars)
-                    }
-                    val usedReferenceStars = referenceStars.take(config.align.maxStars)
-                    val transform = elapsed("Calculating transformation matrix") {
-                        calculateTransformationMatrix(
-                            usedReferenceStars,
-                            imageStars,
-                            referenceImageWidth,
-                            referenceImageHeight,
-                            positionTolerance = config.align.positionTolerance,
-                            minScale = 1.0 - config.align.maxScaleDeviation,
-                            maxScale = 1.0 + config.align.maxScaleDeviation,
-                        )
-                    }
-                    if (transform != null) {
-                        val components = decomposeTransformationMatrix(transform)
-                        val quality = alignmentMatchQuality(transform, usedReferenceStars, imageStars, referenceImageWidth, referenceImageHeight, config.align.positionTolerance)
-                        val row = AlignReportRow(
-                            frameName, "aligned", quality.matched, quality.candidates, quality.fraction,
-                            Math.toDegrees(components.rotation), components.scaleX, components.scaleY, components.translationX, components.translationY,
-                        )
-                        Log.info(message = formatTransformation(components))
-                        Log.info("Matched ${quality.matched} of ${quality.candidates} stars (fraction %.2f)".format(quality.fraction))
-                        if (quality.fraction < config.align.minMatchFraction) {
-                            failureStatus = "rejected"
-                            failureReason = "match fraction %.2f < %.2f (%d of %d stars)".format(Locale.ROOT, quality.fraction, config.align.minMatchFraction, quality.matched, quality.candidates)
-                            reportRows[frameName] = row.copy(status = "rejected", reason = failureReason)
-                            null
-                        } else {
-                            reportRows[frameName] = row
-                            saveTransformMatrix(transform, transformFileFor(outputFile))
-
-                            elapsed("Applying transformation to image") {
-                                applyTransformationToImage(light, transform)
-                            }
-                        }
-                    } else {
-                        null
-                    }
-                }
-
-                if (alignedImage != null) {
-                    dirtyAligned = true
-                    Log.info("Saving $outputFile")
-                    ImageWriter.write(alignedImage, outputFile)
-
-                    if (config.align.autoStretchPreview.enabled) {
-                        val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
-                        if (previewFile.exists()) {
-                            Log.info("Aligned preview already exists: $previewFile")
-                        } else {
-                            Log.info("Saving aligned preview $previewFile")
-                            val previewImage = alignedImage.stretchAutoSTF(
-                                config.align.autoStretchPreview.shadowClipping,
-                                config.align.autoStretchPreview.targetBackground,
-                                config.align.autoStretchPreview.perChannel,
-                            )
-                            ImageWriter.write(previewImage, previewFile)
-                        }
-                    } else {
-                        Log.info("Skipping aligned preview (autoStretchPreview disabled)")
-                    }
-
-                    outputFile
-                } else {
-                    Log.info(if (failureStatus == "rejected") "Failed to align $calibratedFile: $failureReason" else "Failed to align $calibratedFile")
-                    failedNames.add(frameName)
-                    reportRows.putIfAbsent(frameName, AlignReportRow(frameName, failureStatus, reason = failureReason))
-                    // a result of an earlier version must not be stacked
-                    listOf(outputFile, transformFileFor(outputFile), outputFile.resolveSibling("${outputFile.nameWithoutExtension}_preview.jpg"))
-                        .filter { it.exists() }
-                        .forEach { it.delete() }
-                    null
+        // Phase A: one frame per worker, each worker writes only the files of its own frame
+        val alignResults = acceptedFiles.parallelMapOrdered(alignThreads) { _, calibratedFile ->
+            Log.buffered(calibratedFile.name, enabled = alignThreads > 1) {
+                try {
+                    alignFrame(
+                        calibratedFile, referenceCalibratedFile, usedReferenceStars, referenceImageWidth, referenceImageHeight,
+                        failedMarkerFile, previousFailures, previousReport, alignedOutputDir,
+                        unchanged = !dirtyAtAlign && !realign && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile),
+                    )
+                } catch (e: Exception) {
+                    throw IllegalStateException("Failed to process frame ${calibratedFile.name}: ${e.message}", e)
                 }
             }
+        }
+
+        // Phase B: calling thread, in frame order
+        var dirtyAligned = false
+        for ((calibratedFile, result) in acceptedFiles.zip(alignResults)) {
+            val frameName = calibratedFile.nameWithoutExtension
+            if (result.failed) failedNames.add(frameName)
+            result.reportRow?.let { reportRows[frameName] = it }
+            if (result.aligned) dirtyAligned = true
+        }
+        val alignedFiles = alignResults.mapNotNull { it.outputFile }
         if (failedNames.isEmpty()) {
             failedMarkerFile.delete()
         } else {
@@ -3015,7 +3156,7 @@ class AstroProcess(val config: ProcessConfig) {
             sb.append((0 until transform.cols).joinToString(" ") { col -> transform[row, col].toString() })
             sb.append("\n")
         }
-        file.writeText(sb.toString())
+        writeAtomically(file) { it.writeText(sb.toString()) }
     }
 
     private fun loadTransformMatrix(file: File): ch.obermuhlner.kimage.core.matrix.Matrix {
