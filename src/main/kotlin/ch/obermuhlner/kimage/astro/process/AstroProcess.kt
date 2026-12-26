@@ -307,9 +307,23 @@ data class CalibrateConfig(
     var darkskip: Boolean = false,
     var darkScalingFactor: Double = 1.0,
     var pedestal: Double = 0.01,
+    /** Constant offset of the camera (0..1), used if there are no bias frames. */
+    var blackLevel: Double? = null,
+    var vignette: VignetteConfig = VignetteConfig(),
     var calibratedOutputDirectory: String = "astro-process/calibrated",
     var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
 )
+
+/** Radial vignette that is corrected if there is no flat, see [RadialVignette]. The `vignette` command measures the values. */
+data class VignetteConfig(
+    var enabled: Boolean = false,
+    var centerX: Double = 0.5,
+    var centerY: Double = 0.5,
+    var quadratic: Double = 0.0,
+    var quartic: Double = 0.0,
+) {
+    fun toRadialVignette() = RadialVignette(centerX, centerY, quadratic, quartic)
+}
 
 data class NormalizeBackgroundConfig(
     var enabled: Boolean = true,
@@ -1029,6 +1043,18 @@ fun main(args: Array<String>) {
         "version" -> {
             println("kimage-astro-process ${currentVersion()}")
         }
+        "vignette" -> {
+            if (args.size > 2) {
+                System.err.println("Usage: vignette [<flat directory>]")
+                kotlin.system.exitProcess(2)
+            }
+            try {
+                println(AstroProcess(loadConfigOrExit(configFile)).measureVignette(args.getOrNull(1)))
+            } catch (e: IllegalStateException) {
+                System.err.println(e.message)
+                kotlin.system.exitProcess(1)
+            }
+        }
         "archive" -> {
             val exitCode = runArchiveCommand(args.drop(1), configFile, File("."))
             if (exitCode != 0) kotlin.system.exitProcess(exitCode)
@@ -1040,6 +1066,7 @@ fun main(args: Array<String>) {
                 - process
                 - config
                 - stars
+                - vignette
                 - archive
                 - version
             """.trimIndent())
@@ -1131,6 +1158,72 @@ class AstroProcess(val config: ProcessConfig) {
         if (selection.rejected.isNotEmpty()) Log.info("Rejected frames: ${selection.rejected.size} of ${files.size}")
         selection.best?.let { Log.info("Best reference frame: ${it.name}") }
         return ImageAnalysis(files.zip(qualities), selection.best, selection.rejected)
+    }
+
+    /**
+     * Measures the vignette of the flat frames in [flatDirectory] (default: `calibrate.flatDirectory`)
+     * and returns the configuration to use it for sessions without flats (the `vignette` command).
+     */
+    fun measureVignette(flatDirectory: String? = null): String {
+        requireCalibrateConfig()
+        val directory = flatDirectory ?: config.calibrate.flatDirectory
+        fun master(name: String, path: String): Image? = processCalibrationImages(
+            name,
+            workingDirectory,
+            false,
+            path,
+            config.calibrate.searchParentDirectories,
+            shouldDebayerCalibrationMasters(config),
+            config.format.debayer.bayerPattern,
+            config.calibrate.inputImageExtension,
+            config.format.outputImageExtension,
+            debayerImage = { debayerImageIfConfigured(it, config.format.debayer) },
+        ).first
+
+        val flat = checkNotNull(master("flat", directory)) { "No flat frames found in '$directory'" }
+        val bias = master("bias", config.calibrate.biasDirectory)
+        val darkflat = master("darkflat", config.calibrate.darkflatDirectory)
+        val blackLevel = bias?.let { it[it.channels[0]].values().median() } ?: config.calibrate.blackLevel
+        if (blackLevel == null) {
+            Log.warn("No bias frames found and calibrate.blackLevel is not set: the vignette is measured too weak if the camera adds a constant offset")
+        }
+
+        val bayerMosaic = config.format.debayer.enabled && !config.calibrate.debayer.enabled
+        val fit = fitRadialVignette(flat, darkflat ?: bias, blackLevel, bayerMosaic)
+        Log.info("Deviation of the flat from the radial curve: %.2f%%".format(Locale.ROOT, fit.residual * 100))
+        Log.info("Largest difference between the colors: %.2f%%".format(Locale.ROOT, fit.colorDifference * 100))
+        if (fit.residual > 0.015) Log.warn("The flat is not radial, the correction will be poor: prefer the flat itself")
+        if (fit.colorDifference > 0.02) Log.warn("The colors of the flat darken differently, the correction uses the same curve for all of them")
+
+        fun number(value: Double) = "%.4f".format(Locale.ROOT, value)
+        return listOfNotNull(
+            "calibrate:",
+            blackLevel?.let { "  blackLevel: ${number(it)}" },
+            "  vignette:",
+            "    enabled: true",
+            "    centerX: ${number(fit.vignette.centerX)}",
+            "    centerY: ${number(fit.vignette.centerY)}",
+            "    quadratic: ${number(fit.vignette.quadratic)}",
+            "    quartic: ${number(fit.vignette.quartic)}",
+        ).joinToString("\n")
+    }
+
+    private fun requireCalibrateConfig() {
+        val calibrate = config.calibrate
+        calibrate.blackLevel?.let {
+            require(it >= 0.0 && it < 1.0) { "calibrate.blackLevel must be at least 0 and less than 1, but is $it" }
+        }
+        val vignette = calibrate.vignette
+        if (!vignette.enabled) return
+        for ((name, value) in listOf("centerX" to vignette.centerX, "centerY" to vignette.centerY)) {
+            require(value in 0.0..1.0) { "calibrate.vignette.$name must be between 0 and 1 (relative to the image size), but is $value" }
+        }
+        require(vignette.quadratic != 0.0 || vignette.quartic != 0.0) {
+            "calibrate.vignette is enabled, but quadratic and quartic are 0: measure them with the vignette command"
+        }
+        require(vignette.toRadialVignette().minimumFactor() > 0.1) {
+            "calibrate.vignette.quadratic ${vignette.quadratic} and quartic ${vignette.quartic} darken a corner of the image by more than 90%"
+        }
     }
 
     /** Provides the memory available to the program, replaced in tests. */
@@ -1344,7 +1437,7 @@ class AstroProcess(val config: ProcessConfig) {
     }
 
     /** Reads, calibrates and writes one light frame. Touches only its own files and reads the master frames. */
-    private fun calibrateLightFrame(inputFile: File, outputFile: File, bias: Image?, dark: Image?, flat: Image?) {
+    private fun calibrateLightFrame(inputFile: File, outputFile: File, bias: Image?, dark: Image?, flat: Image?, vignette: RadialVignette?) {
         Log.info()
         Log.info("Loading $inputFile")
         var light = elapsed("Reading light frame $inputFile") { ImageReader.read(inputFile) }
@@ -1363,6 +1456,8 @@ class AstroProcess(val config: ProcessConfig) {
                 flat,
                 config.calibrate.darkScalingFactor,
                 config.calibrate.pedestal,
+                if (config.calibrate.enabled) config.calibrate.blackLevel else null,
+                vignette,
             )
 
             if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) {
@@ -1483,6 +1578,7 @@ class AstroProcess(val config: ProcessConfig) {
 
     private fun processAstroSteps() {
         requirePerformanceConfig()
+        requireCalibrateConfig()
         requireStarNetAvailable()
         val infoTokens = mutableMapOf<String, String>()
         var dirty = false
@@ -1504,6 +1600,7 @@ class AstroProcess(val config: ProcessConfig) {
         var flat: Image? = null
         var darkflat: Image? = null
         var dark: Image? = null
+        var vignette: RadialVignette? = null
 
         if (config.calibrate.enabled) {
             Log.info("### Processing calibration images ...")
@@ -1599,6 +1696,19 @@ class AstroProcess(val config: ProcessConfig) {
             if (darkflat != null) Log.info("- darkflat frame")
             if (flat != null) Log.info("- flat frame")
             if (bias == null && dark == null && darkflat == null && flat == null) Log.info("- no calibration frames used ")
+            if (config.calibrate.vignette.enabled) {
+                if (flat == null) {
+                    vignette = config.calibrate.vignette.toRadialVignette()
+                    Log.info("- vignette")
+                    infoTokens.merge(InfoTokens.calibration.name, "vignette") { old, new -> "$old,$new" }
+                } else {
+                    Log.info("calibrate.vignette is ignored because there is a flat")
+                }
+            }
+            config.calibrate.blackLevel?.let { Log.info(if (bias == null) "- black level $it" else "calibrate.blackLevel is ignored because there is a bias") }
+            if ((flat != null || vignette != null) && bias == null && (dark == null || config.calibrate.darkskip) && config.calibrate.blackLevel == null) {
+                Log.warn("No bias or dark is subtracted from the light frames before the ${if (flat != null) "flat" else "vignette"} is applied. If the camera adds a constant offset, the corners become too bright: add bias frames or set calibrate.blackLevel")
+            }
         } else {
             Log.info("### Calibration disabled - skipping bias/dark/flat/darkflat frames")
             Log.info("- no calibration frames used ")
@@ -1616,7 +1726,7 @@ class AstroProcess(val config: ProcessConfig) {
             }
             Log.info("Normalizing flat")
             val bayerMosaic = config.format.debayer.enabled && !config.calibrate.debayer.enabled
-            flat = prepareMasterFlat(rawFlat, bias, darkflat, bayerMosaic)
+            flat = prepareMasterFlat(rawFlat, bias, darkflat, bayerMosaic, config.calibrate.blackLevel)
         }
 
         var inputFiles = findInputFiles()
@@ -1657,7 +1767,7 @@ class AstroProcess(val config: ProcessConfig) {
 
                 try {
                     Log.buffered(inputFile.name, enabled = calibrateThreads > 1) {
-                        calibrateLightFrame(inputFile, outputFile, bias, dark, flat)
+                        calibrateLightFrame(inputFile, outputFile, bias, dark, flat, vignette)
                     }
                 } catch (e: Exception) {
                     throw IllegalStateException("Failed to process frame ${inputFile.name}: ${e.message ?: e.javaClass.name}", e)

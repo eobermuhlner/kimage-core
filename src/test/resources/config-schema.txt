@@ -1,4 +1,4 @@
-version 2.7.0
+version 2.8.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01
@@ -35,6 +35,7 @@ BranchConfig.outputName: String = null
 BranchConfig.steps: List<EnhanceStepConfig> = []
 CalibrateConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 CalibrateConfig.biasDirectory: String = bias
+CalibrateConfig.blackLevel: Double = null
 CalibrateConfig.calibratedOutputDirectory: String = astro-process/calibrated
 CalibrateConfig.darkDirectory: String = dark
 CalibrateConfig.darkScalingFactor: double = 1.0
@@ -46,6 +47,7 @@ CalibrateConfig.flatDirectory: String = flat
 CalibrateConfig.inputImageExtension: String = fit
 CalibrateConfig.pedestal: double = 0.01
 CalibrateConfig.searchParentDirectories: boolean = true
+CalibrateConfig.vignette: VignetteConfig = VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0)
 CompositeChannelsConfig.blue: String = 
 CompositeChannelsConfig.green: String = 
 CompositeChannelsConfig.red: String = 
@@ -269,7 +271,7 @@ PointXYConfig.x: int = 0
 PointXYConfig.y: int = 0
 ProcessConfig.align: AlignConfig = AlignConfig(reference=First, referenceFile=null, reject=FrameRejectConfig(enabled=true, maxFwhmRatio=1.8, minRoundnessRatio=0.8, minStarCountRatio=0.5, minSnrRatio=0.5), starThreshold=0.2, maxStars=100, positionTolerance=2.0, starSeparation=10.0, maxScaleDeviation=0.01, minMatchFraction=0.3, alignedOutputDirectory=astro-process/aligned, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 ProcessConfig.annotate: AnnotateConfig = AnnotateConfig(enabled=false, decorate=DecorationConfig(enabled=false, title=, subtitle=, text=, colorTheme=Green, platesolveMarkers=PlatesolveMarkersConfig(enabled=true, magnitude=1.7976931348623157E308, minObjectSize=50, whiteList=null, blackList=null), grid=false, markerStyle=Rectangle, markerLabelStyle=Index, markers=[]), draw=DrawConfig(enabled=false, margin=MarginConfig(top=0, left=0, bottom=0, right=0), steps=[]), annotatedOutputDirectory=astro-process/annotated)
-ProcessConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+ProcessConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, blackLevel=null, vignette=VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0), calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 ProcessConfig.description: String = null
 ProcessConfig.enhance: EnhanceConfig = EnhanceConfig(measure=RectangleConfig(enabled=false, x=0, y=0, width=0, height=0), regionOfInterest=RectangleConfig(enabled=false, x=0, y=0, width=0, height=0), steps=[], branches=null, input=null, histogram=HistogramConfig(enabled=true, histogramWidth=1000, histogramHeight=400, printPercentiles=false), enhancedOutputDirectory=astro-process/enhanced)
 ProcessConfig.format: FormatConfig = FormatConfig(inputImageExtension=fit, inputDirectory=., filenameTokens=FilenameTokensConfig(enabled=false, separator=_, names=[]), debayer=DebayerConfig(enabled=true, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), outputImageExtension=tif, minExposureSeconds=null, maxExposureSeconds=null)
@@ -324,7 +326,7 @@ SignalTransformConfig.scale: double = 1.0
 SignalTransformConfig.strength: double = 5.0
 SignalTransformConfig.type: String = 
 SourceConfig.align: AlignConfig = AlignConfig(reference=First, referenceFile=null, reject=FrameRejectConfig(enabled=true, maxFwhmRatio=1.8, minRoundnessRatio=0.8, minStarCountRatio=0.5, minSnrRatio=0.5), starThreshold=0.2, maxStars=100, positionTolerance=2.0, starSeparation=10.0, maxScaleDeviation=0.01, minMatchFraction=0.3, alignedOutputDirectory=astro-process/aligned, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
-SourceConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+SourceConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, blackLevel=null, vignette=VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0), calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 SourceConfig.format: FormatConfig = FormatConfig(inputImageExtension=fit, inputDirectory=., filenameTokens=FilenameTokensConfig(enabled=false, separator=_, names=[]), debayer=DebayerConfig(enabled=true, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), outputImageExtension=tif, minExposureSeconds=null, maxExposureSeconds=null)
 SourceConfig.name: String = 
 SourceConfig.stack: StackConfig = StackConfig(stackedOutputDirectory=astro-process/stacked, algorithm=Median, weighting=None, perFrame=false, kappa=2.0, iterations=10, precision=Float, tempDir=null, maxDiskSpaceBytes=max, drizzle=DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0)), autoCrop=AutoCropConfig(enabled=false, minCoverage=1.0), autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
@@ -360,6 +362,11 @@ TargetStretchConfig.targetBackground: Double = null
 TargetStretchConfig.targetHighlight: Double = null
 UnsharpMaskConfig.radius: int = 1
 UnsharpMaskConfig.strength: double = 1.0
+VignetteConfig.centerX: double = 0.5
+VignetteConfig.centerY: double = 0.5
+VignetteConfig.enabled: boolean = false
+VignetteConfig.quadratic: double = 0.0
+VignetteConfig.quartic: double = 0.0
 WhitebalanceConfig.customBlue: double = 1.0
 WhitebalanceConfig.customGreen: double = 1.0
 WhitebalanceConfig.customRed: double = 1.0

@@ -52,6 +52,7 @@ quickCount: 3
 | `config` | Show current configuration |
 | `version` | Show the version of the program |
 | `stars` | Analyze star quality and focus |
+| `vignette [<flat directory>]` | Measure the vignette of the flat frames and print it as configuration for sessions without flats (see [Sessions without flats](#sessions-without-flats)) |
 | `archive [--dry-run] [--yes] [--force] [--no-intermediates] [--no-originals]` | Free disk space of a finished target: delete intermediate frames and compress the original FITS frames |
 
 ### Starting from the stacked result
@@ -728,7 +729,7 @@ The best frame is logged after the list; `align.reference: Best` uses the same s
 Note that the score only measures sharpness and roundness: frames rejected because of clouds or haze (low SNR or star count) can still have a good score.
 
 **Best Practices:**
-- **Use Good Calibration Frames** - Quality bias, dark, and flat frames make a huge difference
+- **Use Good Calibration Frames** - Quality bias, dark, and flat frames make a huge difference; never use flats without bias frames or `calibrate.blackLevel`
 - **Quick Mode for Testing** - Set `quick: true` to process just 3 images while experimenting
 - **Check the Max File** - The stacked `max` file in `astro-process/stacked/` reveals alignment problems - look for elongated or streaky stars
 - **Default Settings Work Well** - The included enhancement pipeline handles most cases automatically
@@ -737,7 +738,7 @@ Note that the score only measures sharpness and roundness: frames rejected becau
 ## How It Works
 
 The software automatically handles these steps:
-1. **Calibration** - Subtracts bias and dark current; divides by the normalized (darkflat- or bias-subtracted) flat
+1. **Calibration** - Subtracts bias and dark current; divides by the normalized (darkflat- or bias-subtracted) flat, or by a measured vignette curve
 2. **Alignment** - Uses star positions to align all images
 3. **Stacking** - Combines aligned images (reduces noise)
 4. **Enhancement** - Applies contrast stretching, noise reduction, color balance
@@ -1376,6 +1377,14 @@ calibrate:
                                 # With a bias master only (dark - bias) is scaled; without bias the whole dark is scaled.
   pedestal: 0.01                # Offset added to the lights if a bias or dark is subtracted, so that the noise
                                 # of a faint background is not clipped at 0 (set 0.0 to disable)
+  blackLevel: null              # Constant offset of the camera (0.0 to < 1.0), used like a bias if there are no bias frames.
+                                # Important if you use flats or vignette without bias or dark frames (see below)
+  vignette:                     # Correct the darkening towards the corners without flats (ignored if there is a flat)
+    enabled: false              # Measure the values with the command: kimage-astro-process vignette
+    centerX: 0.5                # Center of the vignette relative to the image width (0.0 to 1.0, 0.5 = middle)
+    centerY: 0.5                # Center of the vignette relative to the image height (0.0 to 1.0, 0.5 = middle)
+    quadratic: 0.0              # Brightness = 1 + quadratic * r^2 + quartic * r^4, as measured by the command;
+    quartic: 0.0                # r is the distance from the center, 1 = half of the image diagonal
   calibratedOutputDirectory: "astro-process/calibrated" # Output directory for calibrated images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each calibrated file
     enabled: false             # Set true to write a preview (default: false)
@@ -1388,9 +1397,47 @@ calibrate:
 
 Calibration math (all master frames are median stacks):
 
-- **Master flat** = `(flat − darkflat) / mean`, per channel. If there is no darkflat, the bias is subtracted instead (a darkflat already contains the bias, so both are never subtracted).
+- **Master flat** = `(flat − darkflat) / mean`, per channel. If there is no darkflat, the bias (or `blackLevel`) is subtracted instead (a darkflat already contains the bias, so both are never subtracted).
 - **Calibrated light** = `(light − bias − (dark − bias) × darkScalingFactor) / masterFlat`. The master dark is assumed to contain the bias. Without a bias master this becomes `(light − dark × darkScalingFactor) / masterFlat`. With `darkskip: true` the dark term is omitted.
+- Without a bias master, `blackLevel` is used in its place in all these formulas.
+- With `vignette.enabled: true` and no flat, the light is divided by the radial curve instead of the master flat.
 - Pixels where the master flat is zero or negative are left undivided. The result is clamped to [0, 1].
+
+#### Flats without bias frames
+
+Cameras add a constant offset to every pixel. It is not light and therefore not darkened by the optics. If it is not
+subtracted, dividing by a flat (or by `vignette`) makes the corners too bright, and usually coloured (for example purple).
+A warning is printed in this case. Add bias frames, or set `calibrate.blackLevel` to the median of a bias frame taken with the
+same camera, gain and offset, for example `0.0427` for an ASI533MC at gain 100 and offset 70. The `vignette` command prints
+the value if it finds bias frames. (In a program that shows 16 bit values, divide the median by 65535.)
+
+#### Sessions without flats
+
+The vignette of a telescope and camera hardly changes, so it can be measured once and used for sessions without flats:
+
+1. In a directory with a `flat` and a `bias` directory (taken with the same telescope, reducer and camera), run
+   `kimage-astro-process vignette`, or `kimage-astro-process vignette <flat directory>`. Like `process` it stores the master frames in
+   these directories.
+2. Copy the printed `calibrate` section into the `kimage-astro-process.yaml` of the session without flats:
+
+   ```yaml
+   calibrate:
+     blackLevel: 0.0427
+     vignette:
+       enabled: true
+       centerX: 0.5269
+       centerY: 0.6575
+       quadratic: -0.2523
+       quartic: 0.0708
+   ```
+
+3. If the session was already processed, delete its `astro-process` directory: finished frames are not calibrated again
+   when these settings change.
+
+- Matching flats are better: the curve does not correct dust, and it is the same for all colours.
+- The values are only valid for the same telescope, reducer, camera and camera orientation in the drawtube. The command warns
+  if the flat is not radial or if its colours darken differently.
+- Light pollution and moonlight are not vignetting: keep a `removeBackground` step.
 
 ### Background Correction Configuration
 Runs on calibrated frames before alignment. Combines level equalization across frames and per-frame gradient removal.
