@@ -1109,11 +1109,17 @@ class AstroProcess(val config: ProcessConfig) {
 
     data class ImageAnalysis(val frames: List<Pair<File, FrameQuality>>, val best: File?, val rejected: Map<File, String>)
 
-    /** Analyzes the star quality of all input frames (the `stars` command). */
-    fun imageAnalysis(): ImageAnalysis {
-        val files = (workingDirectory.listFiles() ?: emptyArray())
+    private fun inputDirectory(): File = workingDirectory.resolve(config.format.inputDirectory)
+
+    /** The light frames in `format.inputDirectory`, sorted by name. */
+    private fun findInputFiles(): List<File> =
+        inputDirectory().listFiles().orEmpty()
             .filter { it.isFile && it.imageExtension == config.format.inputImageExtension.lowercase() }
             .sorted()
+
+    /** Analyzes the star quality of all input frames (the `stars` command). */
+    fun imageAnalysis(): ImageAnalysis {
+        val files = findInputFiles()
         val cfaPattern = if (config.format.debayer.enabled) config.format.debayer.bayerPattern else null
         val qualities = analyzeFrames(files, cfaPattern)
         val selection = selectFrames(files, qualities)
@@ -1598,8 +1604,6 @@ class AstroProcess(val config: ProcessConfig) {
             Log.info("- no calibration frames used ")
         }
 
-        val files = currentDir.listFiles() ?: return
-
         currentDir.resolve(config.calibrate.calibratedOutputDirectory).mkdirs()
         deleteTemporaryFiles(currentDir.resolve(config.calibrate.calibratedOutputDirectory))
         currentDir.resolve(config.align.alignedOutputDirectory).mkdirs()
@@ -1615,7 +1619,7 @@ class AstroProcess(val config: ProcessConfig) {
             flat = prepareMasterFlat(rawFlat, bias, darkflat, bayerMosaic)
         }
 
-        var inputFiles = files.filter { it.imageExtension == config.format.inputImageExtension.lowercase() }.filterNotNull().sorted()
+        var inputFiles = findInputFiles()
         if (config.quick) {
             Log.info()
             Log.info("Quick mode: only processing ${config.quickCount} input file")
@@ -1624,7 +1628,7 @@ class AstroProcess(val config: ProcessConfig) {
 
         infoTokens[InfoTokens.inputCount.name] = inputFiles.size.toString()
         if (inputFiles.isEmpty()) {
-            throw IllegalStateException("No input files found with extension '${config.format.inputImageExtension}' in ${currentDir.absoluteFile.normalize()}. Check format.inputImageExtension and the light frame directory (init writes it as inputDirectory), or run 'init' in the directory with the light frames.")
+            throw IllegalStateException("No input files found with extension '${config.format.inputImageExtension}' in ${inputDirectory().absoluteFile.normalize()}. Check format.inputImageExtension and format.inputDirectory, or run 'init' in the directory with the light frames.")
         }
         inputFiles[0].let {
             infoTokens[InfoTokens.firstInput.name] = it.imageNameWithoutExtension
@@ -2672,9 +2676,16 @@ class AstroProcess(val config: ProcessConfig) {
                         val sourceImages = cfg.images.map { name ->
                             sourceRegistry[name] ?: error("Source '$name' not found in registry")
                         }
-                        val weights = cfg.weights
+                        val weights = cfg.weights?.takeIf {
+                            cfg.algorithm.supportsWeights.also { supported ->
+                                if (!supported) Log.info("WARNING: stackSources.weights are ignored, algorithm ${cfg.algorithm} does not support weights")
+                            }
+                        }
+                        require(weights == null || weights.size == sourceImages.size) {
+                            "stackSources.weights needs one weight for each of the ${sourceImages.size} images, but has ${weights?.size}"
+                        }
                         val suppliers = sourceImages.map { img -> { img } }
-                        val result = stack(algorithm = cfg.algorithm, imageSuppliers = suppliers)
+                        val result = stack(suppliers, CoreStackConfig(algorithm = cfg.algorithm, weights = weights))
                         if (cfg.outputName != null) {
                             sourceRegistry[cfg.outputName!!] = result
                         }

@@ -4,6 +4,11 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.7.0"
+  changes:
+    - "format.inputDirectory was ignored by process and stars and is now used: the light frames are read from this directory, relative to the working directory. Remove it or set it to \".\" if your light frames are in the working directory."
+    - "enhance stackSources.weights was ignored and is now used with the algorithms Average, SigmaClipAverage, SigmaWinsorizeAverage and WinsorizedSigmaClipAverage; other algorithms print a warning. Remove the weights to keep the old result, or delete the enhanced directory to recalculate an existing one."
+
 - version: "2.6.0"
   changes:
     - "enhance extractStars.starImageAlgorithm has the new value StarNet that separates stars and background with the external StarNet++ program, configured with the optional extractStars.starnetExecutable (default: starnet++ on the PATH) and extractStars.starnetStride (default 256); nothing to change in existing configurations."

@@ -429,7 +429,7 @@ The most important settings you might want to change:
 ```yaml
 format:
   inputImageExtension: "fit"    # Your image format (fit, tif, jpg, etc.)
-  inputDirectory: "."           # Where your images are located
+  inputDirectory: "."           # Where your light frames are located, relative to the working directory
 ```
 
 ### Calibration Frames
@@ -1188,20 +1188,20 @@ Exposure time is read from the FITS `EXPTIME` header. Files without this header 
 ```yaml
 sources:
   - name: "night1"
-    calibrate: { inputDir: "night1/" }
+    format: { inputDirectory: "night1/" }
   - name: "night2"
-    calibrate: { inputDir: "night2/" }
+    format: { inputDirectory: "night2/" }
 
 enhance:
   steps:
     - stackSources:
         images: ["night1", "night2"]
-        algorithm: WeightedAverage
+        algorithm: Average
         weights: [0.6, 0.4]
     - sigmoid: { midpoint: 0.3, strength: 1.0 }
 ```
 
-`stackSources` uses any existing stacking algorithm and optional per-source weights. If `outputName` is set, the result is also stored in the registry under that name for later reference by other steps.
+`stackSources` uses any existing stacking algorithm. The optional `weights` (one per image, only their ratio matters) work with `Average`, `SigmaClipAverage`, `SigmaWinsorizeAverage` and `WinsorizedSigmaClipAverage`; with other algorithms they are ignored with a warning. If `outputName` is set, the result is also stored in the registry under that name for later reference by other steps.
 
 ---
 
@@ -1322,7 +1322,8 @@ is used to automatically mark deep sky objects from the NGC catalog in annotated
 format:
   inputImageExtension: "fit"    # Input file extension (fit, tif, jpg, png, etc.)
   outputImageExtension: "tif"   # Intermediate file extension
-  inputDirectory: "."           # Directory containing input images
+  inputDirectory: "."           # Directory containing the light frames, relative to the working directory
+                                # (calibration directories and outputs stay relative to the working directory)
   minExposureSeconds: null      # Include only FITS files with EXPTIME >= this value
   maxExposureSeconds: null      # Include only FITS files with EXPTIME <= this value
                                 # (files without EXPTIME header are always included)
@@ -2085,7 +2086,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
   > **Note:** Expression signals are most meaningful when the data is still linear (before stretching). Ratio formulas such as `ha / oiii` behave very differently on stretched vs. linear data — apply `remapChannels` early in the enhance step list, before any `sigmoid` or `autoStretch` step.
 - **`mergeWith`** - Merge a named source (a `sources` entry or the stars stored by `extractStars.starsOutputName`) into the current image. `method`: `Hdr` (HDR-blend, default), `Screen` (`1-(1-a)(1-b)`, adds without clipping) or `Add` (sum, clipped at 1)
-- **`stackSources`** - Combine named sources using any stack algorithm
+- **`stackSources`** - Combine named sources using any stack algorithm, with optional `weights` for the average based algorithms
 - **`maskedProcess`** - Apply different steps inside/outside a spatial mask
 - **`quantize`** - Reduce image to a fixed number of intensity levels per channel (posterization)
 - **`edge`** - Detect or enhance edges using configurable kernel filters
