@@ -1928,6 +1928,11 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
     An object that fills most of the frame cannot be told apart from the background: use custom sample points or a low degree.
 
+    Choosing the `degree`:
+    - `2` for nebulae that fill most of the frame; a higher degree subtracts parts of the nebula and creates false colours.
+    - `4` for a compact target with a lot of empty sky, if degree 2 leaves a dark ring or bright corners (vignetting without matching flats).
+      Check the corners of the result: if one of them gets a strong colour or brightness, go back to `2`.
+
 
   ![before](docs/images/enhance_removebackground_before.png) → ![after](docs/images/enhance_removebackground_after.png)
 
