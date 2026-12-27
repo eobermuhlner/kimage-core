@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.astro.color
 
+import ch.obermuhlner.kimage.astro.annotate.WCSConverter
 import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
@@ -84,4 +85,61 @@ internal fun syntheticStarField(
         }
         FloatMatrix(rows, cols) { row, col -> (min(1.0, values[row * cols + col]) - removed).toFloat() }
     }
+}
+
+/** Plate solution of the synthetic catalog fields: 0.001 degrees per pixel, north up, reference point in the image center. */
+internal val SYNTHETIC_WCS: Map<String, String> = mapOf(
+    "CTYPE1" to "RA---TAN",
+    "CTYPE2" to "DEC--TAN",
+    "CRPIX1" to "160.0",
+    "CRPIX2" to "130.0",
+    "CRVAL1" to "83.8",
+    "CRVAL2" to "-5.4",
+    "CDELT1" to "-0.001",
+    "CDELT2" to "0.001",
+    "CROTA1" to "0.0",
+    "CROTA2" to "0.0",
+    "CD1_1" to "-0.001",
+    "CD1_2" to "0.0",
+    "CD2_1" to "0.0",
+    "CD2_2" to "0.001",
+)
+
+/** Sky position (RA, Dec in degrees) of the pixel (x, y), exact inverse of `WCSConverter.convertRADecToXY`. */
+internal fun skyPosition(wcs: Map<String, String>, x: Double, y: Double): Pair<Double, Double> {
+    val converter = WCSConverter(wcs)
+    var (ra, dec) = converter.convertXYToRADec(x, y)
+    repeat(5) {
+        val (cx, cy) = converter.convertRADecToXY(ra, dec)
+        val (rx, ry) = converter.convertXYToRADec(cx, cy)
+        val (tx, ty) = converter.convertXYToRADec(x, y)
+        ra += tx - rx
+        dec += ty - ry
+    }
+    return Pair(ra, dec)
+}
+
+/**
+ * Plate solved star field: the stars have the colors that the catalog [bpRps] predict, multiplied by the [cast].
+ * The [catalog] contains one star for each star of the image, at the sky position of the image star.
+ */
+internal class CatalogField(val image: Image, val stars: List<SyntheticStar>, val catalog: List<CatalogColorStar>, val wcs: Map<String, String>) {
+    val expected: List<ColorRatios> = catalog.map { bpRpToExpectedRatios(it.bpRp)!! }
+}
+
+internal fun syntheticCatalogField(
+    bpRps: List<Double>,
+    cast: ColorRatios = ColorRatios(1.0, 1.0),
+    maxPeak: Double = 0.25,
+): CatalogField {
+    val base = syntheticStars(bpRps.size, 320, redToGreen = 1.0, blueToGreen = 1.0, maxPeak = maxPeak)
+    val stars = base.mapIndexed { index, star ->
+        val ratios = bpRpToExpectedRatios(bpRps[index])!!
+        SyntheticStar(star.x, star.y, star.peak, ratios.redToGreen * cast.redToGreen, ratios.blueToGreen * cast.blueToGreen)
+    }
+    val catalog = stars.mapIndexed { index, star ->
+        val (ra, dec) = skyPosition(SYNTHETIC_WCS, star.x, star.y)
+        CatalogColorStar(ra, dec, 12.0, bpRps[index])
+    }
+    return CatalogField(syntheticStarField(stars), stars, catalog, SYNTHETIC_WCS)
 }

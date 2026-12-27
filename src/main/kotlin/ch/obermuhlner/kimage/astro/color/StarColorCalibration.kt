@@ -118,12 +118,13 @@ internal fun collectStarColors(image: Image, settings: StarColorSettings): List<
         val fluxes = matrices.indices.map { apertureFlux(matrices[it], star.x, star.y, radius, ring, saturationLevels[it]) }
         val (red, green, blue) = fluxes
         if (red == null || green == null || blue == null) continue
-        colors += StarColor(red / green, blue / green)
+        colors += StarColor(red / green, blue / green, star.x, star.y)
     }
     return colors
 }
 
-internal class StarColor(val redToGreen: Double, val blueToGreen: Double) {
+/** Color of a star at the pixel ([x], [y]) of the image. */
+internal class StarColor(val redToGreen: Double, val blueToGreen: Double, val x: Int = 0, val y: Int = 0) {
     val logRedToGreen = ln(redToGreen)
     val logBlueToGreen = ln(blueToGreen)
 }
@@ -231,7 +232,7 @@ private fun maximum(matrix: Matrix): Double {
     return result
 }
 
-private fun outerRingRadius(apertureRadius: Int) = 3 * apertureRadius + 1
+internal fun outerRingRadius(apertureRadius: Int) = 3 * apertureRadius + 1
 
 /** The (x, y) offsets of the pixels in the ring around a star, where the local background is measured. */
 private fun ringOffsets(apertureRadius: Int): List<Pair<Int, Int>> {

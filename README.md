@@ -1299,8 +1299,9 @@ platesolve:
 #### Solver Types
 - **Astap**: Uses the external `astap_cli` tool (industry standard).
 - **Internal**: A native Kotlin solver.
-  - Automatically downloads star data from **Gaia DR3** via the VizieR API.
+  - Automatically downloads star data from **Gaia DR3** via the VizieR API (CDS server first, the Harvard mirror if it fails).
   - Caches star catalog data locally in `~/.kimage-astro-process/star-catalog/`.
+  - Requests only the brighter stars (Gaia G < 15) and searches in a radius of 0.75 * `target.fov` around the target position (2 degrees without `target.fov`): set `target.fov` to the field of view of the image in degrees.
   - Uses gnomonic projection and robust quad-based pattern matching.
 - **Custom**: Placeholder for user-defined external solvers.
 
@@ -1902,6 +1903,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
   - `Local`: makes the median around the `fixPoints` neutral, usually the sky in the corners.
   - `Custom`: multiplies the channels by `customRed`, `customGreen` and `customBlue`.
   - `Stars`: makes the median star neutral. The light above the sky level is multiplied in every channel, the sky keeps its level and color.
+  - `Catalog`: calibrates the star colors with the colors of the same stars in the Gaia DR3 catalog (needs a plate solved image and the catalog from the network or the cache, see below). Without plate solution, or without catalog stars, a warning is logged and the image is not changed.
 
   `Stars` needs a linear image without background gradients: use it after `removeBackground` and before the first stretch.
 
@@ -1944,6 +1946,47 @@ The enhancement pipeline supports these step types (use exactly one per step):
   ```yaml
   - removeBackground: { method: Polynomial, degree: 2, offset: 0.0 }
   - whitebalance: { type: Custom, customRed: 1.0, customGreen: 1.039, customBlue: 2.036 }
+  ```
+
+  **`Catalog`** does not assume that the average star is neutral: it looks up the stars of the image in the Gaia DR3 catalog
+  (VizieR `I/355/gaiadr3`), converts the catalog color BP-RP of each star into the colors that a typical RGB sensor should record,
+  and fits the gains for red and blue (relative to green) that bring the measured star colors to these expected colors.
+  A field full of blue or red stars therefore keeps its true colors. As with `Stars`, the light above the sky level is multiplied,
+  the sky keeps its level and color, so use it on a linear image without background gradients (after `removeBackground`, before the first stretch).
+
+  ```yaml
+  - removeBackground: { method: Polynomial, degree: 2 }
+  - whitebalance:
+      type: Catalog
+      minStars: 20                # at least this many matched stars are required (>= 1)
+      catalogMinMagnitude: 8.0    # brightest Gaia G magnitude that is used (brighter stars are usually saturated)
+      catalogMaxMagnitude: 17.0   # faintest Gaia G magnitude that is used (fainter stars are noisy)
+      catalogMatchRadius: 3.0     # maximal distance in pixels between a detected star and its catalog position (> 0)
+      catalogClippingSigma: 2.5   # matched stars whose color is farther than this many sigma from the median are ignored (> 0)
+      starSigma: 10.0             # detection limit in multiples of the background noise (> 0)
+      starApertureRadius: 3       # half size of the measured square (1-20), 3 = 7x7 pixels
+      valueRangeMax: 0.9          # ignore stars with a pixel above this fraction of the channel maximum (saturated)
+  - linearPercentile: { minPercentile: 0.0001, maxPercentile: 0.9999 }
+  ```
+
+  Requirements:
+  - The image must be plate solved (see Platesolve Configuration). The plate solution follows `crop` and auto crop;
+    after a geometry change that cannot be tracked (such as `rotate`) a warning is logged and the image is not changed.
+  - The catalog is downloaded from VizieR (network access) and stored in the cache `~/.kimage-astro-process/star-catalog/`;
+    a second run of the same field reads the cache and needs no network.
+  - The image needs red, green and blue channels.
+
+  A detected star is only used if it has exactly one catalog star within `catalogMatchRadius`, no other catalog star inside the
+  aperture ring (blended stars), a G magnitude between `catalogMinMagnitude` and `catalogMaxMagnitude` and a BP-RP color.
+  Saturated stars (`valueRangeMax`) are ignored.
+
+  If the catalog is not available (no network and no cache), there is no plate solution, or fewer than `minStars` stars can be matched,
+  a warning with the reason is logged, the image is not changed and processing continues.
+
+  The log shows the number of matched stars, how many were rejected and why, the color spread and the applied gains (the smallest gain is always 1):
+
+  ```
+  Catalog colours: 85 matched stars (rejected: 12 outside the magnitude range, 3 without color, 9 with a neighbour, 4 color outliers), spread R/G 0.052, B/G 0.071 -> gains red 1.000, green 1.021, blue 1.634
   ```
 
 - **`removeGreenNoise`** - Remove the green cast and green noise of color cameras (SCNR, average neutral): green above the average of red and blue is reduced to that average. Parameter: `amount` (0.0–1.0, default 1.0). Apply after white balance, usually after stretching. Requires a color image. It also affects really green-dominated pixels, such as the OIII signal of some narrowband palettes.

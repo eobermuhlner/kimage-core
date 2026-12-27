@@ -4,6 +4,14 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.9.1"
+  changes:
+    - "platesolve type: Internal and enhance whitebalance type: Catalog download the Gaia catalog from the VizieR mirror at Harvard when the CDS server fails; platesolve type: Internal now requests only bright stars and limits the search radius with target.fov (set it to the field of view in degrees for a faster and more reliable solution); nothing has to be changed in configurations."
+
+- version: "2.9.0"
+  changes:
+    - "enhance whitebalance type: Catalog is new (optional, the default type is still Global): calibrates the colours of the stars with the Gaia catalog colours of a plate solved image, with the new keys catalogMinMagnitude, catalogMaxMagnitude, catalogMatchRadius and catalogClippingSigma; nothing has to be changed in existing configurations."
+
 - version: "2.8.0"
   changes:
     - "calibrate.vignette is new (disabled by default): corrects the darkening towards the corners with a radial curve (centerX, centerY, quadratic, quartic) in sessions without flats; run the new command vignette once on flats of the same telescope and camera and copy its output into the configuration."

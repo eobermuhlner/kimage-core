@@ -9,7 +9,10 @@ import ch.obermuhlner.kimage.astro.annotate.WCSConverter
 import ch.obermuhlner.kimage.astro.annotate.WCSParser
 import ch.obermuhlner.kimage.astro.background.*
 import ch.obermuhlner.kimage.astro.background.removePolynomialBackground
+import ch.obermuhlner.kimage.astro.color.CatalogColorSettings
+import ch.obermuhlner.kimage.astro.color.ColorStarCatalog
 import ch.obermuhlner.kimage.astro.color.StarColorSettings
+import ch.obermuhlner.kimage.astro.color.calibrateCatalogColors
 import ch.obermuhlner.kimage.astro.color.calibrateStarColors
 import ch.obermuhlner.kimage.astro.color.adjustSaturation
 import ch.obermuhlner.kimage.astro.color.removeGreenNoise
@@ -22,6 +25,7 @@ import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionMode
 import ch.obermuhlner.kimage.astro.cosmetic.cosmeticCorrect
 import ch.obermuhlner.kimage.astro.platesolve.AstapPlateSolver
 import ch.obermuhlner.kimage.astro.platesolve.PlateSolver
+import ch.obermuhlner.kimage.astro.platesolve.VizieRColorStarCatalog
 import ch.obermuhlner.kimage.astro.starremoval.CommandRunner
 import ch.obermuhlner.kimage.astro.starremoval.ProcessCommandRunner
 import ch.obermuhlner.kimage.astro.starremoval.StarNetStarRemover
@@ -676,13 +680,19 @@ data class WhitebalanceConfig(
     var minStars: Int = 20,
     var starSigma: Double = 10.0,
     var starApertureRadius: Int = 3,
+    /** Only for type Catalog, see [CatalogColorSettings]. Also uses minStars, starSigma, starApertureRadius and valueRangeMax. */
+    var catalogMinMagnitude: Double = 8.0,
+    var catalogMaxMagnitude: Double = 17.0,
+    var catalogMatchRadius: Double = 3.0,
+    var catalogClippingSigma: Double = 2.5,
 )
 
 enum class WhitebalanceType {
     Global,
     Local,
     Custom,
-    Stars
+    Stars,
+    Catalog
 }
 
 data class AutoStretchConfig(
@@ -1099,6 +1109,9 @@ internal fun enhanceStepPixelTransform(step: EnhanceStepConfig, inputWidth: Int,
 }
 
 /** Returns the solved (RA, DEC) in degrees of a plate solve result, or `null` if it contains no position. */
+/** Creates the catalog of the white balance type `Catalog`, replaceable for tests. */
+internal var colorStarCatalogProvider: () -> ColorStarCatalog = { VizieRColorStarCatalog() }
+
 internal fun solvedCenter(wcs: Map<String, String>): Pair<Double, Double>? {
     val ra = wcs["RA"]?.toDoubleOrNull()
     val dec = wcs["DEC"]?.toDoubleOrNull()
@@ -1129,7 +1142,7 @@ class AstroProcess(val config: ProcessConfig) {
                 workingDirectory.resolve("astro-process"),
                 config.target.fov,
             )
-            PlatesolveType.Internal -> ch.obermuhlner.kimage.astro.platesolve.InternalPlateSolver()
+            PlatesolveType.Internal -> ch.obermuhlner.kimage.astro.platesolve.InternalPlateSolver(fov = config.target.fov)
             PlatesolveType.Custom -> throw UnsupportedOperationException("Custom plate solver not yet implemented")
         }
     }
@@ -2320,6 +2333,7 @@ class AstroProcess(val config: ProcessConfig) {
             stackedWcs?.transformPixels(PixelTransform.translate(-crop.x.toDouble(), -crop.y.toDouble()), crop.width, crop.height)
         }
         val enhanceInputWcs = if (enhanceInputImage === mainImage) mainWcs else null
+        val enhanceInputWcsMissingReason = if (enhanceInputImage !== mainImage && mainWcs != null) "the enhance input is not the main stacked image" else null
 
         Log.info()
         Log.info("### Enhancing stacked image ...")
@@ -2331,7 +2345,7 @@ class AstroProcess(val config: ProcessConfig) {
                 commonCacheDir.mkdirs()
                 elapsed("enhance common steps") {
                     processEnhanceSteps(
-                        enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry, enhanceInputWcs
+                        enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry, enhanceInputWcs, enhanceInputWcsMissingReason
                     )
                 }
             } else {
@@ -2397,7 +2411,7 @@ class AstroProcess(val config: ProcessConfig) {
         } else {
             val (enhancedImage, _, enhancedWcs) = elapsed("enhance") {
                 val cacheDir = workingDirectory.resolve(config.enhance.enhancedOutputDirectory)
-                processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs)
+                processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs, enhanceInputWcsMissingReason)
             }
 
             Log.info()
@@ -2465,6 +2479,7 @@ class AstroProcess(val config: ProcessConfig) {
         cacheDir: File,
         sourceRegistry: MutableMap<String, Image>,
         inputWcs: Map<String, String>? = null,
+        inputWcsMissingReason: String? = null,
     ): EnhanceResult {
         val currentDir = workingDirectory
         cacheDir.mkdirs()
@@ -2472,6 +2487,7 @@ class AstroProcess(val config: ProcessConfig) {
         var image = inputImage
         var dirty = alreadyDirty
         var wcs = inputWcs
+        var wcsMissingReason = inputWcsMissingReason
         var stepIndex = 1
 
         fun step(name: String, stretchFunc: (Image) -> Image) {
@@ -2642,6 +2658,22 @@ class AstroProcess(val config: ProcessConfig) {
                                     apertureRadius = whitebalance.starApertureRadius,
                                     saturationLimit = whitebalance.valueRangeMax,
                                 )
+                            )
+                            // the plate solution has the geometry of the step input
+                            WhitebalanceType.Catalog -> it.calibrateCatalogColors(
+                                wcs,
+                                colorStarCatalogProvider(),
+                                CatalogColorSettings(
+                                    minStars = whitebalance.minStars,
+                                    starSigma = whitebalance.starSigma,
+                                    apertureRadius = whitebalance.starApertureRadius,
+                                    saturationLimit = whitebalance.valueRangeMax,
+                                    minMagnitude = whitebalance.catalogMinMagnitude,
+                                    maxMagnitude = whitebalance.catalogMaxMagnitude,
+                                    matchRadius = whitebalance.catalogMatchRadius,
+                                    clippingSigma = whitebalance.catalogClippingSigma,
+                                ),
+                                wcsMissingReason,
                             )
                         }
                     }
@@ -2867,6 +2899,7 @@ class AstroProcess(val config: ProcessConfig) {
                 val pixelTransform = enhanceStepPixelTransform(enhanceStepConfig, stepInputWidth, stepInputHeight, image.width, image.height)
                 wcs = if (pixelTransform == null) {
                     Log.info("WARNING: Step $type changed the image size, the platesolve result can no longer be used")
+                    wcsMissingReason = "the step $type changed the image geometry in an unknown way"
                     null
                 } else if (pixelTransform == PixelTransform.IDENTITY) {
                     wcs
