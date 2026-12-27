@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.astro.annotate
 
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -17,8 +18,93 @@ class GridLine(
     /** RA (0 to 360) or Dec (-90 to 90) in degrees. */
     val valueDegrees: Double,
     val segments: List<List<Pair<Double, Double>>>,
+    /** Text for the line, e.g. `5h35m` or `-5°30′`, precise enough to tell neighbouring lines apart. */
+    val label: String = "",
 ) {
     enum class Kind { Ra, Dec }
+}
+
+/** A label of a grid line at the place where the line crosses the border of the image. */
+class BorderLabel(
+    val side: Side,
+    /** Pixel position along the border: x for [Side.Top] and [Side.Bottom], y for [Side.Left] and [Side.Right]. */
+    val position: Double,
+    val text: String,
+    val kind: GridLine.Kind,
+) {
+    enum class Side { Left, Right, Top, Bottom }
+}
+
+/** Formats a right ascension in degrees as hours, minutes and seconds, as precise as the line [stepDegrees] needs. */
+fun formatRightAscension(raDegrees: Double, stepDegrees: Double): String {
+    val totalSeconds = Math.round(normalizeRa(raDegrees) / 15.0 * 3600.0) % 86400L
+    val stepSeconds = max(1L, Math.round(stepDegrees / 15.0 * 3600.0))
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return when {
+        stepSeconds % 3600L == 0L -> String.format(Locale.ROOT, "%dh", hours)
+        stepSeconds % 60L == 0L -> String.format(Locale.ROOT, "%dh%02dm", hours, minutes)
+        else -> String.format(Locale.ROOT, "%dh%02dm%02ds", hours, minutes, seconds)
+    }
+}
+
+/** Formats a declination in degrees as degrees, arcminutes and arcseconds, as precise as the line [stepDegrees] needs. */
+fun formatDeclination(decDegrees: Double, stepDegrees: Double): String {
+    val totalArcSeconds = Math.round(abs(decDegrees) * 3600.0)
+    val stepArcSeconds = max(1L, Math.round(stepDegrees * 3600.0))
+    val sign = if (decDegrees < 0.0 && totalArcSeconds > 0L) "-" else "+"
+    val degrees = totalArcSeconds / 3600
+    val minutes = (totalArcSeconds % 3600) / 60
+    val seconds = totalArcSeconds % 60
+    return when {
+        stepArcSeconds % 3600L == 0L -> String.format(Locale.ROOT, "%s%d°", sign, degrees)
+        stepArcSeconds % 60L == 0L -> String.format(Locale.ROOT, "%s%d°%02d′", sign, degrees, minutes)
+        else -> String.format(Locale.ROOT, "%s%d°%02d′%02d″", sign, degrees, minutes, seconds)
+    }
+}
+
+/**
+ * Finds the place where each grid line crosses the border of the image, one label per line.
+ * Declination lines prefer the left border, right ascension lines the bottom border,
+ * lines that do not cross the preferred border use the next possible one. Lines inside the image get no label.
+ */
+fun computeBorderLabels(grid: List<GridLine>, width: Int, height: Int): List<BorderLabel> {
+    val w = width.toDouble()
+    val h = height.toDouble()
+    val labels = mutableListOf<BorderLabel>()
+    for (line in grid) {
+        val crossings = mutableMapOf<BorderLabel.Side, Double>()
+        fun crossVertical(side: BorderLabel.Side, borderX: Double, p: Pair<Double, Double>, q: Pair<Double, Double>) {
+            if (side in crossings || p.first == q.first) return
+            if ((p.first - borderX) * (q.first - borderX) > 0.0) return
+            val y = p.second + (borderX - p.first) / (q.first - p.first) * (q.second - p.second)
+            if (y >= 0.0 && y <= h) crossings[side] = y
+        }
+        fun crossHorizontal(side: BorderLabel.Side, borderY: Double, p: Pair<Double, Double>, q: Pair<Double, Double>) {
+            if (side in crossings || p.second == q.second) return
+            if ((p.second - borderY) * (q.second - borderY) > 0.0) return
+            val x = p.first + (borderY - p.second) / (q.second - p.second) * (q.first - p.first)
+            if (x >= 0.0 && x <= w) crossings[side] = x
+        }
+        for (segment in line.segments) {
+            for (i in 1 until segment.size) {
+                val p = segment[i - 1]
+                val q = segment[i]
+                crossVertical(BorderLabel.Side.Left, 0.0, p, q)
+                crossVertical(BorderLabel.Side.Right, w, p, q)
+                crossHorizontal(BorderLabel.Side.Top, 0.0, p, q)
+                crossHorizontal(BorderLabel.Side.Bottom, h, p, q)
+            }
+        }
+        val preference = when (line.kind) {
+            GridLine.Kind.Dec -> listOf(BorderLabel.Side.Left, BorderLabel.Side.Right, BorderLabel.Side.Top, BorderLabel.Side.Bottom)
+            GridLine.Kind.Ra -> listOf(BorderLabel.Side.Bottom, BorderLabel.Side.Top, BorderLabel.Side.Left, BorderLabel.Side.Right)
+        }
+        val side = preference.firstOrNull { it in crossings } ?: continue
+        labels.add(BorderLabel(side, crossings.getValue(side), line.label, line.kind))
+    }
+    return labels
 }
 
 private val DEC_STEPS_ARCSEC = listOf(
@@ -147,7 +233,7 @@ fun computeCoordinateGrid(
             val segments = trace((0..SAMPLES_PER_LINE).asSequence().map { i ->
                 Pair(normalizeRa(ra), decLow + (decHigh - decLow) * i / SAMPLES_PER_LINE)
             })
-            if (segments.isNotEmpty()) lines.add(GridLine(GridLine.Kind.Ra, normalizeRa(ra), segments))
+            if (segments.isNotEmpty()) lines.add(GridLine(GridLine.Kind.Ra, normalizeRa(ra), segments, formatRightAscension(ra, raStep)))
             raLines++
         }
         raIndex++
@@ -159,7 +245,7 @@ fun computeCoordinateGrid(
         val segments = trace((0..SAMPLES_PER_LINE).asSequence().map { i ->
             Pair(normalizeRa(raStart - raMargin + (raEnd - raStart + 2 * raMargin) * i / SAMPLES_PER_LINE), dec)
         })
-        if (segments.isNotEmpty()) lines.add(GridLine(GridLine.Kind.Dec, dec, segments))
+        if (segments.isNotEmpty()) lines.add(GridLine(GridLine.Kind.Dec, dec, segments, formatDeclination(dec, decStep)))
         decIndex++
     }
 

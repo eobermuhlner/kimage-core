@@ -187,6 +187,8 @@ data class DecorationConfig(
 data class CoordinatesConfig(
     var grid: Boolean = false,
     var spacing: Double = 0.0,
+    var ticks: Boolean = false,
+    var labels: Boolean = false,
 )
 
 data class PlatesolveMarkersConfig(
@@ -3260,6 +3262,8 @@ class AstroProcess(val config: ProcessConfig) {
             annotateZoom.blackList = Optional.ofNullable(config.annotate.decorate.platesolveMarkers.blackList)
             annotateZoom.grid = annotateConfig.decorate.grid || annotateConfig.decorate.coordinates.grid
             annotateZoom.gridSpacing = annotateConfig.decorate.coordinates.spacing
+            annotateZoom.ticks = annotateConfig.decorate.coordinates.ticks
+            annotateZoom.labels = annotateConfig.decorate.coordinates.labels
             for (markerConfig in annotateConfig.decorate.markers) {
                 annotateZoom.addMarker(Marker(
                     markerConfig.name,

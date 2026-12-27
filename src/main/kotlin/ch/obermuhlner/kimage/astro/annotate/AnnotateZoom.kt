@@ -83,6 +83,11 @@ class AnnotateZoom {
     var grid: Boolean = false
     /** Grid spacing in degrees, 0 selects the spacing automatically. */
     var gridSpacing: Double = 0.0
+    /** Draw short tick marks where the grid lines cross the border of the image. */
+    var ticks: Boolean = false
+    /** Write the RA/Dec of the grid lines next to the border of the image (in the margin). */
+    var labels: Boolean = false
+    var coordinateFontSizeFactor: Double = 0.6
     var markerStyle: MarkerStyle = MarkerStyle.Square
     var markerLabelStyle: MarkerLabelStyle = MarkerLabelStyle.Index
     var thumbnailSize: Int = 400
@@ -114,6 +119,7 @@ class AnnotateZoom {
     var thumbnailLabelFontSize = baseFontSize * thumbnailLabelFontSizeFactor
     var thumbnailInfoFontSize = baseFontSize * thumbnailInfoFontSizeFactor
     var thumbnailIndexFontSize = baseFontSize * thumbnailIndexFontSizeFactor
+    val coordinateFontSize get() = baseFontSize * coordinateFontSizeFactor
 
     var gridColor = ""
     var gridStrokeSize = baseStrokeSize * 0.5
@@ -295,6 +301,16 @@ class AnnotateZoom {
         var textFontHeight = 0
         var thumbnailLabelFontHeight = 0
         var thumbnailInfoFontHeight = 0
+        var coordinateLabelHeight = 0
+        val coordinateLabelWidth = mutableMapOf<BorderLabel.Side, Int>()
+
+        val gridLines = if ((grid || ticks || labels) && wcsConverter != null) {
+            computeCoordinateGrid(wcsConverter, inputImage.width, inputImage.height, gridSpacing)
+        } else {
+            emptyList()
+        }
+        val borderLabels = if (ticks || labels) computeBorderLabels(gridLines, inputImage.width, inputImage.height) else emptyList()
+
         graphics(inputImage, 0, 0, 0, 0) { graphics, width, height, offsetX, offsetY ->
             graphics.font = loadBundledFont(1f)
             if (title.isNotBlank() || subtitle.isNotBlank()) {
@@ -312,7 +328,24 @@ class AnnotateZoom {
 
             graphics.font = graphics.font.deriveFont(thumbnailInfoFontSize.toFloat())
             thumbnailInfoFontHeight = graphics.fontMetricsCP.height
+
+            if (labels) {
+                graphics.font = graphics.font.deriveFont(coordinateFontSize.toFloat())
+                coordinateLabelHeight = graphics.fontMetricsCP.height
+                for (label in borderLabels) {
+                    coordinateLabelWidth.merge(label.side, graphics.fontMetricsCP.stringWidth(label.text), ::maxOf)
+                }
+            }
         }
+
+        val coordinateGap = (coordinateFontSize * 0.3).roundToInt()
+        fun labelExtra(side: BorderLabel.Side, size: Int) = if (labels && side in coordinateLabelWidth) size + coordinateGap else 0
+        val extraLeft = labelExtra(BorderLabel.Side.Left, coordinateLabelWidth[BorderLabel.Side.Left] ?: 0)
+        val extraRight = labelExtra(BorderLabel.Side.Right, coordinateLabelWidth[BorderLabel.Side.Right] ?: 0)
+        val extraTop = labelExtra(BorderLabel.Side.Top, coordinateLabelHeight)
+        val extraBottom = labelExtra(BorderLabel.Side.Bottom, coordinateLabelHeight)
+        // labels at the top and bottom are centered on the line and may stick out sideways
+        val halfHorizontalLabel = maxOf(coordinateLabelWidth[BorderLabel.Side.Top] ?: 0, coordinateLabelWidth[BorderLabel.Side.Bottom] ?: 0) / 2
 
         val textHeight = textFontHeight * text.lines().size
 
@@ -321,14 +354,14 @@ class AnnotateZoom {
         val thumbnailCols = inputImage.width / thumbnailColWidth
         val thumbnailRows = ceil(markers.size.toDouble() / thumbnailCols).toInt()
 
-        val marginTop = thumbnailMargin + titleFontHeight + textHeight
-        val marginLeft = thumbnailMargin
-        val marginBottom = thumbnailRows * thumbnailRowHeight + thumbnailMargin
-        val marginRight = thumbnailMargin
+        val marginTop = thumbnailMargin + titleFontHeight + textHeight + extraTop
+        val marginLeft = max(thumbnailMargin + extraLeft, halfHorizontalLabel)
+        val marginBottom = thumbnailRows * thumbnailRowHeight + thumbnailMargin + extraBottom
+        val marginRight = max(thumbnailMargin + extraRight, halfHorizontalLabel)
 
         return graphics(inputImage, marginTop, marginLeft, marginBottom, marginRight) { graphics, width, height, offsetX, offsetY ->
             val thumbnailStartX = offsetX
-            val thumbnailStartY = offsetY + inputImage.height + thumbnailMargin + thumbnailLabelFontHeight + thumbnailInfoFontHeight + thumbnailInfoFontHeight
+            val thumbnailStartY = offsetY + inputImage.height + extraBottom + thumbnailMargin + thumbnailLabelFontHeight + thumbnailInfoFontHeight + thumbnailInfoFontHeight
 
             var thumbnailX = thumbnailStartX
             var thumbnailY = thumbnailStartY
@@ -355,20 +388,55 @@ class AnnotateZoom {
                 drawFunc(0, 0)
             }
 
-            if (grid && wcsConverter != null) {
+            if (gridLines.isNotEmpty()) {
                 graphics.clipRect(offsetX, offsetY, inputImage.width, inputImage.height)
-                graphics.color = java.awt.Color(gridColor.toInt(16))
-                graphics.stroke = java.awt.BasicStroke(gridStrokeSize.toFloat())
-                for (gridLine in computeCoordinateGrid(wcsConverter, inputImage.width, inputImage.height, gridSpacing)) {
-                    for (segment in gridLine.segments) {
-                        val path = java.awt.geom.Path2D.Double()
-                        segment.forEachIndexed { index, (x, y) ->
-                            if (index == 0) path.moveTo(x + offsetX, y + offsetY) else path.lineTo(x + offsetX, y + offsetY)
+                if (grid) {
+                    graphics.color = java.awt.Color(gridColor.toInt(16))
+                    graphics.stroke = java.awt.BasicStroke(gridStrokeSize.toFloat())
+                    for (gridLine in gridLines) {
+                        for (segment in gridLine.segments) {
+                            val path = java.awt.geom.Path2D.Double()
+                            segment.forEachIndexed { index, (x, y) ->
+                                if (index == 0) path.moveTo(x + offsetX, y + offsetY) else path.lineTo(x + offsetX, y + offsetY)
+                            }
+                            graphics.draw(path)
                         }
-                        graphics.draw(path)
+                    }
+                }
+                if (ticks) {
+                    graphics.color = java.awt.Color(textColor.toInt(16))
+                    graphics.stroke = java.awt.BasicStroke((baseStrokeSize * 0.7).toFloat())
+                    val tickLength = coordinateFontSize * 0.6
+                    for (label in borderLabels) {
+                        val p = label.position
+                        val line = when (label.side) {
+                            BorderLabel.Side.Left -> java.awt.geom.Line2D.Double(offsetX.toDouble(), offsetY + p, offsetX + tickLength, offsetY + p)
+                            BorderLabel.Side.Right -> java.awt.geom.Line2D.Double(offsetX + inputImage.width - tickLength, offsetY + p, offsetX + inputImage.width.toDouble(), offsetY + p)
+                            BorderLabel.Side.Top -> java.awt.geom.Line2D.Double(offsetX + p, offsetY.toDouble(), offsetX + p, offsetY + tickLength)
+                            BorderLabel.Side.Bottom -> java.awt.geom.Line2D.Double(offsetX + p, offsetY + inputImage.height - tickLength, offsetX + p, offsetY + inputImage.height.toDouble())
+                        }
+                        graphics.draw(line)
                     }
                 }
                 graphics.setClip(java.awt.Rectangle(0, 0, width, height))
+            }
+
+            if (labels && borderLabels.isNotEmpty()) {
+                graphics.color = java.awt.Color(textColor.toInt(16))
+                graphics.font = loadBundledFont(coordinateFontSize.toFloat())
+                val metrics = graphics.fontMetricsCP
+                for (label in borderLabels) {
+                    val stringWidth = metrics.stringWidth(label.text)
+                    val p = label.position.roundToInt()
+                    val (x, y) = when (label.side) {
+                        BorderLabel.Side.Left -> Pair(offsetX - coordinateGap - stringWidth, offsetY + p + metrics.height / 2 - metrics.descent)
+                        BorderLabel.Side.Right -> Pair(offsetX + inputImage.width + coordinateGap, offsetY + p + metrics.height / 2 - metrics.descent)
+                        BorderLabel.Side.Top -> Pair(offsetX + p - stringWidth / 2, offsetY - coordinateGap - metrics.descent)
+                        BorderLabel.Side.Bottom -> Pair(offsetX + p - stringWidth / 2, offsetY + inputImage.height + coordinateGap + metrics.height - metrics.descent)
+                    }
+                    graphics.drawShadow { dx, dy -> graphics.drawStringCP(label.text, x + dx, y + dy) }
+                }
+                graphics.stroke = java.awt.BasicStroke(baseStrokeSize.toFloat())
             }
 
             for (marker in markers) {

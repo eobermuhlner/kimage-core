@@ -100,4 +100,42 @@ class AnnotateGridIntegrationTest : AbstractAstroProcessIntegrationTest() {
         val image = annotate(DecorationConfig(enabled = true, platesolveMarkers = PlatesolveMarkersConfig(enabled = false)))
         assertEquals(baseline(), litPixels(image))
     }
+
+    @Test
+    fun `labels make room in the margin and add text`() {
+        val converter = WCSConverter(wcs)
+        val plain = AnnotateZoom().annotate(blackImage(), converter)
+
+        val zoom = AnnotateZoom()
+        zoom.labels = true
+        val labelled = zoom.annotate(blackImage(), converter)
+
+        assertTrue(labelled.width > plain.width, "left margin must hold the declination labels")
+        assertTrue(labelled.height > plain.height, "bottom margin must hold the right ascension labels")
+        assertTrue(litPixels(labelled) > litPixels(plain) + 100)
+    }
+
+    @Test
+    fun `ticks draw marks at the border without changing the size`() {
+        val converter = WCSConverter(wcs)
+        val plain = AnnotateZoom().annotate(blackImage(), converter)
+
+        val zoom = AnnotateZoom()
+        zoom.ticks = true
+        val ticked = zoom.annotate(blackImage(), converter)
+
+        assertEquals(plain.width, ticked.width)
+        assertEquals(plain.height, ticked.height)
+        assertTrue(litPixels(ticked) > litPixels(plain) + 50)
+    }
+
+    @Test
+    fun `decorate coordinates labels and ticks are used`() {
+        val plain = annotate(DecorationConfig(enabled = true, platesolveMarkers = PlatesolveMarkersConfig(enabled = false)))
+        val labelled = annotate(DecorationConfig(enabled = true, platesolveMarkers = PlatesolveMarkersConfig(enabled = false),
+            coordinates = CoordinatesConfig(grid = true, labels = true, ticks = true)))
+
+        assertTrue(labelled.width > plain.width)
+        assertTrue(litPixels(labelled) > litPixels(plain) + 100)
+    }
 }

@@ -1795,6 +1795,8 @@ annotate:
     coordinates:                # Coordinate grid (needs a plate solved image)
       grid: false               # Overlay a RA/Dec grid on the image
       spacing: 0.0              # Grid spacing in degrees (0 = automatic, adapted to the field of view)
+      ticks: false              # Short tick marks where the grid lines cross the image border
+      labels: false             # RA/Dec labels at the image border (enlarges the margin)
     platesolveMarkers:          # Auto-markers from plate solve results
       enabled: true             # Whether to add markers for detected objects
       magnitude: 10.0           # Only show objects brighter than this magnitude
@@ -1839,6 +1841,45 @@ annotate:
           y: 20                 # Y coordinate
           text: "Hello World"   # Text to draw (supports tokens)
 ```
+
+### Coordinate Grid, Ticks and Labels
+
+`annotate.decorate.coordinates` draws the sky coordinates (RA/Dec) onto the annotated image.
+It has three independent parts that can be combined freely:
+
+| Key | Effect |
+|---|---|
+| `grid` | Thin lines of constant RA and Dec across the image. |
+| `ticks` | Short marks at the image border where the grid lines cross it. |
+| `labels` | The RA/Dec value of each line, written next to the border. The margin around the image is enlarged to make room. |
+
+For example, to get only labelled ticks at the border without lines across the image:
+
+```yaml
+annotate:
+  enabled: true
+  decorate:
+    enabled: true
+    coordinates:
+      ticks: true
+      labels: true
+```
+
+Requirements and behaviour:
+
+- The image must be plate solved (see Platesolve Configuration) and `annotate.decorate.enabled` must be `true`.
+  Without a plate solution nothing is drawn (the title, markers etc. are still created).
+- `spacing: 0` (the default) chooses the spacing from the field of view, aiming at about 5 lines across the image.
+  RA lines are placed at round steps of hours, minutes or seconds, Dec lines at round steps of degrees, arcminutes or arcseconds.
+  A `spacing` greater than 0 (in degrees) is used exactly for the Dec lines. The RA lines use the round time step that is
+  closest to the same angular distance at the declination of the image center, so the grid cells stay roughly square.
+- The labels show only as much precision as the spacing needs, for example `5h35m` and `-5°30′`, or `5h35m20s` and `-5°00′20″` for a fine grid.
+  Dec labels are on the left border and RA labels on the bottom border. In a rotated image, a line that does not reach
+  that border is labelled at the border it does cross (right or top).
+- Lines never wrap around the sky: parts of the sky that cannot be shown (more than 90° from the image center) are not drawn.
+  This also works for images that contain a celestial pole or cross RA 0h.
+- The colors follow `colorTheme`.
+- `annotate.decorate.grid: true` from older configurations still works and is the same as `coordinates.grid: true`.
 
 ### Output Configuration
 ```yaml
