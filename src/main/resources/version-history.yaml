@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.10.0"
+  changes:
+    - "annotate.decorate.coordinates is new with the keys grid (default false) and spacing (default 0 = automatic, in degrees): draws a RA/Dec grid with a spacing that adapts to the field of view; annotate.decorate.grid still works and is the same as coordinates.grid, but the grid now has a field dependent spacing and no longer draws wrong lines on the far side of the sky, so annotated images with grid: true look different (use coordinates.spacing to choose the spacing yourself)."
+
 - version: "2.9.1"
   changes:
     - "platesolve type: Internal and enhance whitebalance type: Catalog download the Gaia catalog from the VizieR mirror at Harvard when the CDS server fails; platesolve type: Internal now requests only bright stars and limits the search radius with target.fov (set it to the field of view in degrees for a faster and more reliable solution); nothing has to be changed in configurations."

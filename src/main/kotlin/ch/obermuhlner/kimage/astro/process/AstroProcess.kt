@@ -178,9 +178,15 @@ data class DecorationConfig(
     var colorTheme: ColorTheme = Green,
     var platesolveMarkers: PlatesolveMarkersConfig = PlatesolveMarkersConfig(),
     var grid: Boolean = false,
+    var coordinates: CoordinatesConfig = CoordinatesConfig(),
     var markerStyle: MarkerStyle = MarkerStyle.Rectangle,
     var markerLabelStyle: MarkerLabelStyle = MarkerLabelStyle.Index,
     var markers: MutableList<MarkerConfig> = mutableListOf()
+)
+
+data class CoordinatesConfig(
+    var grid: Boolean = false,
+    var spacing: Double = 0.0,
 )
 
 data class PlatesolveMarkersConfig(
@@ -3252,7 +3258,8 @@ class AstroProcess(val config: ProcessConfig) {
             annotateZoom.minObjectSize = config.annotate.decorate.platesolveMarkers.minObjectSize
             annotateZoom.whiteList = Optional.ofNullable(config.annotate.decorate.platesolveMarkers.whiteList)
             annotateZoom.blackList = Optional.ofNullable(config.annotate.decorate.platesolveMarkers.blackList)
-            annotateZoom.grid = config.annotate.decorate.grid
+            annotateZoom.grid = annotateConfig.decorate.grid || annotateConfig.decorate.coordinates.grid
+            annotateZoom.gridSpacing = annotateConfig.decorate.coordinates.spacing
             for (markerConfig in annotateConfig.decorate.markers) {
                 annotateZoom.addMarker(Marker(
                     markerConfig.name,

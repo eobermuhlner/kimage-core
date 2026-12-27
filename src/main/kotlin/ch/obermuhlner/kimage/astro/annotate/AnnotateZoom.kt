@@ -81,6 +81,8 @@ class AnnotateZoom {
     var blackList: Optional<List<String>> = Optional.empty()
     var ignoreClipped: Boolean = true
     var grid: Boolean = false
+    /** Grid spacing in degrees, 0 selects the spacing automatically. */
+    var gridSpacing: Double = 0.0
     var markerStyle: MarkerStyle = MarkerStyle.Square
     var markerLabelStyle: MarkerLabelStyle = MarkerLabelStyle.Index
     var thumbnailSize: Int = 400
@@ -357,40 +359,14 @@ class AnnotateZoom {
                 graphics.clipRect(offsetX, offsetY, inputImage.width, inputImage.height)
                 graphics.color = java.awt.Color(gridColor.toInt(16))
                 graphics.stroke = java.awt.BasicStroke(gridStrokeSize.toFloat())
-                var raHour = 0.0
-                var dec: Double
-                while (raHour <= 24.0) {
-                    val ra = raHour / 24 * 360
-                    dec = -90.0
-                    var lastX = 0.0
-                    var lastY = 0.0
-                    while (dec <= 90.0) {
-                        val (x, y) = wcsConverter.convertRADecToXY(ra, dec)
-                        if (dec != -90.0) {
-                            graphics.drawLine((lastX+offsetX).toInt(), (lastY+offsetY).toInt(), (x+offsetX).toInt(), (y+offsetY).toInt())
+                for (gridLine in computeCoordinateGrid(wcsConverter, inputImage.width, inputImage.height, gridSpacing)) {
+                    for (segment in gridLine.segments) {
+                        val path = java.awt.geom.Path2D.Double()
+                        segment.forEachIndexed { index, (x, y) ->
+                            if (index == 0) path.moveTo(x + offsetX, y + offsetY) else path.lineTo(x + offsetX, y + offsetY)
                         }
-                        lastX = x
-                        lastY = y
-                        dec += 0.1
+                        graphics.draw(path)
                     }
-                    raHour += 0.5
-                }
-                dec = -90.0
-                while (dec <= 90.0) {
-                    raHour = 0.0
-                    var lastX = 0.0
-                    var lastY = 0.0
-                    while (raHour <= 24.0) {
-                        val ra = raHour / 24 * 360
-                        val (x, y) = wcsConverter.convertRADecToXY(ra, dec)
-                        if (ra != 0.0) {
-                            graphics.drawLine((lastX+offsetX).toInt(), (lastY+offsetY).toInt(), (x+offsetX).toInt(), (y+offsetY).toInt())
-                        }
-                        lastX = x
-                        lastY = y
-                        raHour += 0.1
-                    }
-                    dec += 1.0
                 }
                 graphics.setClip(java.awt.Rectangle(0, 0, width, height))
             }

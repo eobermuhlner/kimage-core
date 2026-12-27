@@ -1791,7 +1791,10 @@ annotate:
     subtitle: "{stackedCount}x{exposureTime}" # Subtitle (supports tokens)
     text: "Object Description"  # Additional text
     colorTheme: "Cyan"          # White, Cyan, Red, Green, Blue
-    grid: false                 # Overlay a coordinate grid on the image
+    grid: false                 # Same as coordinates.grid (kept for older configurations)
+    coordinates:                # Coordinate grid (needs a plate solved image)
+      grid: false               # Overlay a RA/Dec grid on the image
+      spacing: 0.0              # Grid spacing in degrees (0 = automatic, adapted to the field of view)
     platesolveMarkers:          # Auto-markers from plate solve results
       enabled: true             # Whether to add markers for detected objects
       magnitude: 10.0           # Only show objects brighter than this magnitude

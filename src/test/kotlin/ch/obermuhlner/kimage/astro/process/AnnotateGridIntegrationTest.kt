@@ -1,0 +1,103 @@
+package ch.obermuhlner.kimage.astro.process
+
+import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom
+import ch.obermuhlner.kimage.astro.annotate.WCSConverter
+import ch.obermuhlner.kimage.core.image.Channel
+import ch.obermuhlner.kimage.core.image.Image
+import ch.obermuhlner.kimage.core.image.MatrixImage
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class AnnotateGridIntegrationTest : AbstractAstroProcessIntegrationTest() {
+
+    private val wcs = mapOf(
+        "CTYPE1" to "RA---TAN",
+        "CTYPE2" to "DEC--TAN",
+        "CRVAL1" to "83.82",
+        "CRVAL2" to "-5.39",
+        "CRPIX1" to "300.0",
+        "CRPIX2" to "200.0",
+        "CD1_1" to "-0.0015",
+        "CD1_2" to "0.0",
+        "CD2_1" to "0.0",
+        "CD2_2" to "0.0015",
+        "CDELT1" to "-0.0015",
+        "CDELT2" to "0.0015",
+        "CROTA1" to "0.0",
+        "CROTA2" to "0.0",
+    )
+
+    private fun blackImage(): Image = MatrixImage(600, 400)
+
+    private fun litPixels(image: Image): Int {
+        var count = 0
+        for (y in 0 until image.height) {
+            for (x in 0 until image.width) {
+                if (image.getPixel(x, y, Channel.Red) + image.getPixel(x, y, Channel.Green) + image.getPixel(x, y, Channel.Blue) > 0.0) {
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
+    private fun baseline(): Int = litPixels(AnnotateZoom().annotate(blackImage(), WCSConverter(wcs)))
+
+    private fun annotate(decorate: DecorationConfig): Image {
+        initTestRun()
+        val config = ProcessConfig(
+            annotate = AnnotateConfig(enabled = true, decorate = decorate),
+            output = OutputFormatConfig(outputName = "grid_test", outputImageExtensions = mutableListOf("png")),
+        )
+        val process = AstroProcess(config)
+        process.workingDirectory = testDir
+        return process.processAnnotate(blackImage(), emptyMap(), wcs, config.annotate, config.output)
+    }
+
+    @Test
+    fun `AnnotateZoom draws the grid only if requested`() {
+        val converter = WCSConverter(wcs)
+
+        val without = litPixels(AnnotateZoom().annotate(blackImage(), converter))
+
+        val zoom = AnnotateZoom()
+        zoom.grid = true
+        val with = litPixels(zoom.annotate(blackImage(), converter))
+        assertTrue(with > without + 100, "grid lines expected, lit pixels: $with, without grid: $without")
+    }
+
+    @Test
+    fun `AnnotateZoom grid spacing is configurable`() {
+        val converter = WCSConverter(wcs)
+
+        val dense = AnnotateZoom()
+        dense.grid = true
+        dense.gridSpacing = 0.05
+        val sparse = AnnotateZoom()
+        sparse.grid = true
+        sparse.gridSpacing = 0.5
+
+        assertTrue(litPixels(dense.annotate(blackImage(), converter)) > litPixels(sparse.annotate(blackImage(), converter)))
+    }
+
+    @Test
+    fun `decorate coordinates grid draws a grid`() {
+        val image = annotate(DecorationConfig(enabled = true, platesolveMarkers = PlatesolveMarkersConfig(enabled = false),
+            coordinates = CoordinatesConfig(grid = true)))
+        assertTrue(litPixels(image) > baseline() + 100)
+    }
+
+    @Test
+    fun `legacy decorate grid still draws a grid`() {
+        val image = annotate(DecorationConfig(enabled = true, platesolveMarkers = PlatesolveMarkersConfig(enabled = false),
+            grid = true))
+        assertTrue(litPixels(image) > baseline() + 100)
+    }
+
+    @Test
+    fun `no grid by default`() {
+        val image = annotate(DecorationConfig(enabled = true, platesolveMarkers = PlatesolveMarkersConfig(enabled = false)))
+        assertEquals(baseline(), litPixels(image))
+    }
+}
