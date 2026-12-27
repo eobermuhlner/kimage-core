@@ -64,6 +64,13 @@ class AnnotateZoom {
         None
     }
 
+    enum class ScaleBarPosition {
+        BottomLeft,
+        BottomRight,
+        TopLeft,
+        TopRight
+    }
+
     enum class ColorTheme {
         White,
         Cyan,
@@ -88,6 +95,11 @@ class AnnotateZoom {
     /** Write the RA/Dec of the grid lines next to the border of the image (in the margin). */
     var labels: Boolean = false
     var coordinateFontSizeFactor: Double = 0.6
+    /** Draw an angular scale bar into a corner of the image. */
+    var scaleBar: Boolean = false
+    /** Length of the scale bar in degrees, 0 selects a round length automatically. */
+    var scaleBarLength: Double = 0.0
+    var scaleBarPosition: ScaleBarPosition = ScaleBarPosition.BottomLeft
     var markerStyle: MarkerStyle = MarkerStyle.Square
     var markerLabelStyle: MarkerLabelStyle = MarkerLabelStyle.Index
     var thumbnailSize: Int = 400
@@ -309,6 +321,11 @@ class AnnotateZoom {
         } else {
             emptyList()
         }
+        val scaleBarToDraw = if (scaleBar && wcsConverter != null) {
+            computeScaleBar(wcsConverter, inputImage.width, inputImage.height, scaleBarLength)
+        } else {
+            null
+        }
         val borderLabels = if (ticks || labels) computeBorderLabels(gridLines, inputImage.width, inputImage.height) else emptyList()
 
         graphics(inputImage, 0, 0, 0, 0) { graphics, width, height, offsetX, offsetY ->
@@ -437,6 +454,32 @@ class AnnotateZoom {
                     graphics.drawShadow { dx, dy -> graphics.drawStringCP(label.text, x + dx, y + dy) }
                 }
                 graphics.stroke = java.awt.BasicStroke(baseStrokeSize.toFloat())
+            }
+
+            if (scaleBarToDraw != null) {
+                graphics.color = java.awt.Color(textColor.toInt(16))
+                graphics.stroke = java.awt.BasicStroke(baseStrokeSize.toFloat())
+                graphics.font = loadBundledFont(coordinateFontSize.toFloat())
+                val metrics = graphics.fontMetricsCP
+                val corner = (coordinateFontSize * 0.8).roundToInt()
+                val cap = (coordinateFontSize * 0.4).roundToInt()
+                val barLength = scaleBarToDraw.lengthPixels.roundToInt()
+                val atBottom = scaleBarPosition == ScaleBarPosition.BottomLeft || scaleBarPosition == ScaleBarPosition.BottomRight
+                val atLeft = scaleBarPosition == ScaleBarPosition.BottomLeft || scaleBarPosition == ScaleBarPosition.TopLeft
+                val barX = if (atLeft) offsetX + corner else offsetX + inputImage.width - corner - barLength
+                val barY = if (atBottom) offsetY + inputImage.height - corner else offsetY + corner
+                val textX = barX + barLength / 2 - metrics.stringWidth(scaleBarToDraw.label) / 2
+                val textY = if (atBottom) {
+                    barY - cap - coordinateGap - metrics.descent
+                } else {
+                    barY + cap + coordinateGap + metrics.height - metrics.descent
+                }
+                graphics.drawShadow { dx, dy ->
+                    graphics.drawLine(barX + dx, barY + dy, barX + barLength + dx, barY + dy)
+                    graphics.drawLine(barX + dx, barY - cap + dy, barX + dx, barY + cap + dy)
+                    graphics.drawLine(barX + barLength + dx, barY - cap + dy, barX + barLength + dx, barY + cap + dy)
+                    graphics.drawStringCP(scaleBarToDraw.label, textX + dx, textY + dy)
+                }
             }
 
             for (marker in markers) {

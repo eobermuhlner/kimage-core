@@ -1797,6 +1797,9 @@ annotate:
       spacing: 0.0              # Grid spacing in degrees (0 = automatic, adapted to the field of view)
       ticks: false              # Short tick marks where the grid lines cross the image border
       labels: false             # RA/Dec labels at the image border (enlarges the margin)
+      scaleBar: false           # Angular scale bar in a corner of the image
+      scaleBarLength: 0.0       # Length of the scale bar in degrees (0 = automatic round value)
+      scaleBarPosition: "BottomLeft" # BottomLeft, BottomRight, TopLeft, TopRight
     platesolveMarkers:          # Auto-markers from plate solve results
       enabled: true             # Whether to add markers for detected objects
       magnitude: 10.0           # Only show objects brighter than this magnitude
@@ -1842,16 +1845,17 @@ annotate:
           text: "Hello World"   # Text to draw (supports tokens)
 ```
 
-### Coordinate Grid, Ticks and Labels
+### Coordinate Grid, Ticks, Labels and Scale Bar
 
-`annotate.decorate.coordinates` draws the sky coordinates (RA/Dec) onto the annotated image.
-It has three independent parts that can be combined freely:
+`annotate.decorate.coordinates` draws the sky coordinates (RA/Dec) and the angular size onto the annotated image.
+It has four independent parts that can be combined freely:
 
 | Key | Effect |
 |---|---|
 | `grid` | Thin lines of constant RA and Dec across the image. |
 | `ticks` | Short marks at the image border where the grid lines cross it. |
 | `labels` | The RA/Dec value of each line, written next to the border. The margin around the image is enlarged to make room. |
+| `scaleBar` | A bar in a corner of the image with the angle it covers, for example `10′`, to judge sizes on the sky. |
 
 For example, to get only labelled ticks at the border without lines across the image:
 
@@ -1878,6 +1882,10 @@ Requirements and behaviour:
   that border is labelled at the border it does cross (right or top).
 - Lines never wrap around the sky: parts of the sky that cannot be shown (more than 90° from the image center) are not drawn.
   This also works for images that contain a celestial pole or cross RA 0h.
+- The scale bar is placed in the image corner given by `scaleBarPosition` and does not change the size of the image.
+  With `scaleBarLength: 0` its length is a round angle (arcseconds, arcminutes or degrees) that covers about a fifth of the image width;
+  a `scaleBarLength` greater than 0 (in degrees) is used exactly. The bar is omitted if it would cover more than 90% of the image width.
+  The length is measured on the sky at the image center, so it does not depend on the rotation of the image.
 - The colors follow `colorTheme`.
 - `annotate.decorate.grid: true` from older configurations still works and is the same as `coordinates.grid: true`.
 

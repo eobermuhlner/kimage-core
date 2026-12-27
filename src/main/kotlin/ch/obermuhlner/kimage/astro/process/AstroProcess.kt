@@ -189,6 +189,9 @@ data class CoordinatesConfig(
     var spacing: Double = 0.0,
     var ticks: Boolean = false,
     var labels: Boolean = false,
+    var scaleBar: Boolean = false,
+    var scaleBarLength: Double = 0.0,
+    var scaleBarPosition: AnnotateZoom.ScaleBarPosition = AnnotateZoom.ScaleBarPosition.BottomLeft,
 )
 
 data class PlatesolveMarkersConfig(
@@ -3264,6 +3267,9 @@ class AstroProcess(val config: ProcessConfig) {
             annotateZoom.gridSpacing = annotateConfig.decorate.coordinates.spacing
             annotateZoom.ticks = annotateConfig.decorate.coordinates.ticks
             annotateZoom.labels = annotateConfig.decorate.coordinates.labels
+            annotateZoom.scaleBar = annotateConfig.decorate.coordinates.scaleBar
+            annotateZoom.scaleBarLength = annotateConfig.decorate.coordinates.scaleBarLength
+            annotateZoom.scaleBarPosition = annotateConfig.decorate.coordinates.scaleBarPosition
             for (markerConfig in annotateConfig.decorate.markers) {
                 annotateZoom.addMarker(Marker(
                     markerConfig.name,

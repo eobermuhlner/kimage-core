@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.12.0"
+  changes:
+    - "annotate.decorate.coordinates.scaleBar is new (default false): draws an angular scale bar with a round length (about a fifth of the image width) into a corner of the annotated image, with the optional keys scaleBarLength (degrees, 0 = automatic) and scaleBarPosition (BottomLeft, BottomRight, TopLeft, TopRight); nothing has to be changed in existing configurations."
+
 - version: "2.11.0"
   changes:
     - "annotate.decorate.coordinates.labels and annotate.decorate.coordinates.ticks are new (default false): labels writes the RA/Dec of the grid lines into an enlarged margin around the image, ticks draws short marks where the lines cross the border; both work without coordinates.grid; nothing has to be changed in existing configurations."

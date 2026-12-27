@@ -107,7 +107,7 @@ fun computeBorderLabels(grid: List<GridLine>, width: Int, height: Int): List<Bor
     return labels
 }
 
-private val DEC_STEPS_ARCSEC = listOf(
+internal val DEC_STEPS_ARCSEC = listOf(
     1.0, 2.0, 5.0, 10.0, 15.0, 30.0,
     60.0, 120.0, 300.0, 600.0, 900.0, 1800.0,
     3600.0, 7200.0, 18000.0, 36000.0, 54000.0, 108000.0,
@@ -124,7 +124,7 @@ private const val SAMPLES_PER_LINE = 200
 private const val LATTICE = 24
 private const val MAX_DEC = 89.9999
 
-private fun nearestStep(candidates: List<Double>, target: Double): Double {
+internal fun nearestStep(candidates: List<Double>, target: Double): Double {
     if (target <= 0.0) return candidates.first()
     return candidates.minByOrNull { abs(ln(it / target)) }!!
 }

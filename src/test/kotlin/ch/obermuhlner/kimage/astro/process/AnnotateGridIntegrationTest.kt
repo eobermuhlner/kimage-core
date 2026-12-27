@@ -138,4 +138,71 @@ class AnnotateGridIntegrationTest : AbstractAstroProcessIntegrationTest() {
         assertTrue(labelled.width > plain.width)
         assertTrue(litPixels(labelled) > litPixels(plain) + 100)
     }
+
+    private fun differingPixels(a: Image, b: Image, inRegion: (Int, Int) -> Boolean = { _, _ -> true }): Int {
+        assertEquals(a.width, b.width)
+        assertEquals(a.height, b.height)
+        var count = 0
+        for (y in 0 until a.height) {
+            for (x in 0 until a.width) {
+                if (inRegion(x, y) && a.getPixel(x, y, Channel.Red) != b.getPixel(x, y, Channel.Red)) count++
+            }
+        }
+        return count
+    }
+
+    @Test
+    fun `scale bar is drawn without changing the size`() {
+        val converter = WCSConverter(wcs)
+        val plain = AnnotateZoom().annotate(blackImage(), converter)
+
+        val zoom = AnnotateZoom()
+        zoom.scaleBar = true
+        val withBar = zoom.annotate(blackImage(), converter)
+
+        assertEquals(plain.width, withBar.width)
+        assertEquals(plain.height, withBar.height)
+        assertTrue(differingPixels(plain, withBar) > 50)
+    }
+
+    @Test
+    fun `scale bar position selects the corner`() {
+        val converter = WCSConverter(wcs)
+        val plain = AnnotateZoom().annotate(blackImage(), converter)
+        val centerX = plain.width / 2
+        val centerY = plain.height / 2
+
+        val topRight = AnnotateZoom()
+        topRight.scaleBar = true
+        topRight.scaleBarPosition = AnnotateZoom.ScaleBarPosition.TopRight
+        val topRightImage = topRight.annotate(blackImage(), converter)
+
+        assertTrue(differingPixels(plain, topRightImage) { x, y -> x > centerX && y < centerY } > 50)
+        assertEquals(0, differingPixels(plain, topRightImage) { x, y -> x < centerX || y > centerY })
+
+        val bottomLeft = AnnotateZoom()
+        bottomLeft.scaleBar = true
+        bottomLeft.scaleBarPosition = AnnotateZoom.ScaleBarPosition.BottomLeft
+        val bottomLeftImage = bottomLeft.annotate(blackImage(), converter)
+
+        assertTrue(differingPixels(plain, bottomLeftImage) { x, y -> x < centerX && y > centerY } > 50)
+        assertEquals(0, differingPixels(plain, bottomLeftImage) { x, y -> x > centerX || y < centerY })
+    }
+
+    @Test
+    fun `scale bar needs a plate solution`() {
+        val zoom = AnnotateZoom()
+        zoom.scaleBar = true
+        val plain = AnnotateZoom().annotate(blackImage(), null)
+        assertEquals(0, differingPixels(plain, zoom.annotate(blackImage(), null)))
+    }
+
+    @Test
+    fun `decorate coordinates scale bar is used`() {
+        val plain = annotate(DecorationConfig(enabled = true, platesolveMarkers = PlatesolveMarkersConfig(enabled = false)))
+        val withBar = annotate(DecorationConfig(enabled = true, platesolveMarkers = PlatesolveMarkersConfig(enabled = false),
+            coordinates = CoordinatesConfig(grid = true, labels = true, ticks = true, scaleBar = true, scaleBarPosition = AnnotateZoom.ScaleBarPosition.TopLeft)))
+
+        assertTrue(litPixels(withBar) > litPixels(plain) + 50)
+    }
 }
