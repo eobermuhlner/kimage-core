@@ -285,7 +285,7 @@ class AnnotateZoom {
             val info1 = "${ngc.typeEnglish}" + if (ngc.mag != null) " ${ngc.mag}mag" else ""
             val info2 = "${formatDegreesToHMS(ngc.ra)} ${formatDegreesToDMS(ngc.dec)}"
             val pixelX = x.toInt()
-            val pixelY = inputImage.height - y.toInt()
+            val pixelY = y.toInt()
             val majAx = ngc.majAx ?: ngc.minAx
             val minAx = ngc.minAx ?: ngc.majAx
             val posAngle = ngc.posAngle ?: 0.0

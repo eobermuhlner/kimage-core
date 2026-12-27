@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "2.13.0"
+  changes:
+    - "platesolve type: Astap now solves a TIFF copy of the reference frame and converts the solution to the pixel coordinates of the image, so the markers, the coordinate grid and enhance whitebalance type: Catalog are no longer mirrored vertically (markers for FITS input frames) or shifted by a pixel; nothing has to be changed in configurations, delete astro-process/annotated to recreate annotated images made with an older version."
+
 - version: "2.12.1"
   changes:
     - "enhance whitebalance type: Catalog no longer matches detected stars with catalog stars from the opposite side of the sky when the search area is very large; nothing has to be changed in configurations."

@@ -1313,6 +1313,10 @@ is used to automatically mark deep sky objects from the NGC catalog in annotated
   in degrees, or looked up from `target.name`) is passed to ASTAP as search hint, `target.fov` as field of view (`-fov`).
 - The solution is written to `astro-process/reference.wcs`. It is recomputed on every run; a solution from a previous
   run is never used, so if solving fails (or `platesolve.enabled` is `false`) no WCS is available.
+- ASTAP solves a TIFF copy of the reference frame, so the result does not depend on the format of the input frames
+  (ASTAP numbers the pixels differently for FITS and TIFF files). `astro-process/reference.wcs` is the raw solution
+  of ASTAP; the WCS that the pipeline uses (stack metadata, annotated `.wcs` files) is converted to the pixel coordinates
+  of the image: origin at the top left, pixels counted from 0, `y` increasing downwards.
 - The WCS follows the geometry of the image: it is adjusted for drizzle (`stack.drizzle.scale`, `stack.drizzle.crop`)
   and for the `crop`, `rotate` and `scale` enhance steps, separately for every branch.
   If another enhance step changes the image size, or `enhance.input` selects another source, the WCS is dropped.
