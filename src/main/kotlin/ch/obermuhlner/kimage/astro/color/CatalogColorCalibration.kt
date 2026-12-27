@@ -195,7 +195,8 @@ internal fun matchStars(
         grid.getOrPut(Pair(Math.floorDiv(star.x, cellSize), Math.floorDiv(star.y, cellSize))) { mutableListOf() } += star
     }
 
-    val positions = catalogStars.map { converter.convertRADecToXY(it.ra, it.dec) }
+    // stars that the projection cannot represent (far side of the sky) get NaN and are skipped below
+    val positions = catalogStars.map { converter.convertRADecToXYOrNull(it.ra, it.dec) ?: Pair(Double.NaN, Double.NaN) }
     val isolation = if (isolationRadius > 0.0) CatalogNeighbours(positions, isolationRadius) else null
 
     val candidates = mutableListOf<Candidate>()

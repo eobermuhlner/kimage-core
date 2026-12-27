@@ -129,6 +129,15 @@ class CatalogColorCalibrationTest {
     }
 
     @Test
+    fun `catalog stars on the far side of the sky are not matched`() {
+        // the antipode of a position is projected onto the same pixel as the position itself
+        val (ra, dec) = skyPosition(SYNTHETIC_WCS, 100.0, 100.0)
+        val antipode = CatalogColorStar((ra + 180.0) % 360.0, -dec, 12.0, 0.8)
+
+        assertTrue(matchStars(listOf(detectedAt(100, 100)), listOf(antipode), converter, 3.0).isEmpty())
+    }
+
+    @Test
     fun `stars beyond the match radius are not matched`() {
         val matches = matchStars(listOf(detectedAt(100, 100)), listOf(catalogAt(104.0, 100.0)), converter, 3.0)
         assertTrue(matches.isEmpty())
