@@ -241,7 +241,7 @@ The required fields are `description:` (shown by `--list`) and `version:` (see [
 
 ```yaml
 description: "My custom workflow"
-version: "4.0.0"
+version: "5.0.0"
 enhance:
   steps:
     - autoStretch:
@@ -258,7 +258,7 @@ Running `init osc-broadband` writes this pipeline (plus calibrate/align/stack se
 
 ```yaml
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
-version: "4.0.0"
+version: "5.0.0"
 
 quick: false                    # Set to true for testing (processes quickCount frames only)
 quickCount: 3
@@ -350,9 +350,9 @@ enhance:
       thresholds: [0.01, 0.001] # coarse noise, then fine noise
 
 annotate:
-  enabled: false                # Set true to overlay title / deep-sky object markers
+  enabled: true                 # Annotated copies with title, subtitle and a frame (markers and grid need platesolve)
   decorate:
-    title: "Object Name"
+    title: "{targetName}"
     subtitle: "{stackedCount}x{exposureTime}"
 
 output:
@@ -1228,7 +1228,7 @@ For power users, the software also supports:
 
 ### Top-Level Configuration
 ```yaml
-version: "4.0.0"            # Version of kimage-astro-process this file was written for (see below)
+version: "5.0.0"            # Version of kimage-astro-process this file was written for (see below)
 quick: false                 # Enable quick mode (process limited images)
 quickCount: 3               # Number of images to process in quick mode
 performance:
@@ -1790,15 +1790,21 @@ enhance:
 ```
 
 ### Annotation Configuration
+
+The workflow templates annotate every image with the title (`{targetName}`), the subtitle and a frame.
+The object markers, the RA/Dec grid and the scale bar need a plate solution: for image sets with small targets or several
+identifiable objects (galaxy fields, clusters) uncomment the `platesolve` section and the `coordinates` and `platesolveMarkers`
+blocks of the `annotate` section in the generated configuration (needs ASTAP). For a single large target the plain annotation is enough.
+
 ```yaml
 annotate:
-  enabled: false                # Whether to create annotated images
+  enabled: true                 # Whether to create annotated images (the templates set it to true)
   annotatedOutputDirectory: "astro-process/annotated" # Output directory
   decorate:                     # Text and marker decorations
     enabled: true               # Whether to add decorations
-    title: "Object Name"        # Main title (supports tokens like {targetName})
+    title: "{targetName}"       # Main title (supports tokens like {targetName})
     subtitle: "{stackedCount}x{exposureTime}" # Subtitle (supports tokens)
-    text: "Object Description"  # Additional text
+    text: ""                    # Additional text (optional)
     colorTheme: "Cyan"          # White, Cyan, Red, Green, Blue
     grid: false                 # Same as coordinates.grid (kept for older configurations)
     coordinates:                # Coordinate grid (needs a plate solved image)

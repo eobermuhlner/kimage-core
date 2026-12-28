@@ -1,5 +1,5 @@
 description: "OSC camera, small objects — includes crop and drizzle steps"
-version: "4.0.0"
+version: "5.0.0"
 
 # kimage Astrophotography Processing Configuration - Small Object Workflow
 #
@@ -14,6 +14,13 @@ version: "4.0.0"
 # Quick Mode Settings - Process limited images for testing
 quick: false                    # Set to true for testing with fewer images
 quickCount: 3                   # Number of images to process in quick mode
+
+# Plate solving - uncomment for the object markers and the coordinate grid of the annotation (and the
+# coordinates and platesolveMarkers blocks in the annotate section). Needs ASTAP, https://www.hnsky.org/astap.htm
+#platesolve:
+#  enabled: true
+#  platesolveType: Astap         # Astap or Internal
+#  executable: "astap_cli"       # Full path if astap_cli is not on the PATH
 
 # Input/Output Format Configuration
 format:
@@ -139,15 +146,24 @@ enhance:
 
 # Annotation Configuration - Add titles, markers, and graphics to final images
 annotate:
-  enabled: false                # Set to true to create annotated versions
+  enabled: true                 # Create annotated versions (title, subtitle and a frame)
   decorate:                     # Text and marker decorations
     enabled: true               # Enable decorative elements
-    title: "Object Name"        # Main title (use tokens like {targetName})
+    title: "{targetName}"        # Main title (use tokens like {targetName})
     subtitle: "{stackedCount}x{exposureTime}" # Subtitle with dynamic info
-    text: "Object Description"  # Additional descriptive text
+    text: ""                    # Additional descriptive text (optional)
     markerStyle: Square         # Marker shape: Square, Rectangle, Circle
     markerLabelStyle: Index     # Label style: Index, Name, Info1, Info2, None
     colorTheme: Cyan            # Color scheme: Cyan, Green, Red, Blue, Yellow, Magenta
+    # Object markers, RA/Dec grid and scale bar need a plate solution: uncomment this and the platesolve section
+    #coordinates:
+    #  grid: true
+    #  ticks: true
+    #  labels: true
+    #  scaleBar: true
+    #platesolveMarkers:
+    #  enabled: true
+    #  magnitude: 12.0           # Only objects brighter than this magnitude
 
 # Output Configuration - Final file naming and formats
 output:

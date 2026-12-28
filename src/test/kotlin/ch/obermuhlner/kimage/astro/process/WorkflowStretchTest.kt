@@ -73,7 +73,7 @@ class WorkflowStretchTest {
             val index = types.indexOf(EnhanceStepType.Whitebalance)
             assertEquals(listOf(EnhanceStepType.RemoveBackground, EnhanceStepType.Whitebalance, EnhanceStepType.LinearPercentile),
                 types.subList(index - 1, index + 2), name)
-            assertEquals("4.0.0", config.version, name)
+            assertEquals("5.0.0", config.version, name)
         }
     }
 

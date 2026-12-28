@@ -202,13 +202,13 @@ class SmartInitTest {
     fun `generateSmartConfigText sets target name in annotation title`() {
         val text = generateSmartConfigText(defaultDetection().copy(targetName = "M42"), templateText)
         assertTrue(text.contains("title: \"M42\""))
-        assertFalse(text.contains("title: \"Object Name\""))
+        assertFalse(text.contains("title: \"{targetName}\""))
     }
 
     @Test
     fun `generateSmartConfigText leaves default annotation title when target name absent`() {
         val text = generateSmartConfigText(defaultDetection(), templateText)
-        assertTrue(text.contains("title: \"Object Name\""))
+        assertTrue(text.contains("title: \"{targetName}\""))
     }
 
 }

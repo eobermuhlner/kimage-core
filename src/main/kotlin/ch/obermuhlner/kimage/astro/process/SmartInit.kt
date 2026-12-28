@@ -216,7 +216,7 @@ fun generateSmartConfigText(detection: SmartInitDetection, templateText: String)
 
     // R6: target name in annotation title
     if (detection.targetName != null) {
-        text = text.replace("    title: \"Object Name\"", "    title: \"${detection.targetName}\"")
+        text = text.replace("    title: \"{targetName}\"", "    title: \"${detection.targetName}\"")
     }
 
     return applyFilenameTokens(detection.lightFileNames, text)
