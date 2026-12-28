@@ -1,18 +1,26 @@
 # Tools
 
-## generate_ngc_csv.py
-
-Regenerates `src/main/resources/NGC.csv` (deep sky catalog used for annotation).
-
-Sources:
-- OpenNGC `NGC.csv` and `addendum.csv` (https://github.com/mattiaverga/OpenNGC, CC-BY-SA-4.0)
-- `data/legacy-m31-clusters.csv`: the 288 `M31 BOL nn` globular clusters of the previous catalog
+## Deep sky catalog (`src/main/resources/NGC.csv`)
 
 Regenerate:
 
-    mkdir openngc
-    curl -o openngc/NGC.csv https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files/NGC.csv
-    curl -o openngc/addendum.csv https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files/addendum.csv
-    python -I tools/generate_ngc_csv.py openngc
+    pip install astropy                  # only for the download
+    python -I tools/fetch_catalogs.py <catalog dir>
+    python -I tools/generate_ngc_csv.py <catalog dir>
 
-Objects without a position (non-existent objects) are skipped.
+`fetch_catalogs.py` downloads
+- OpenNGC `NGC.csv` and `addendum.csv` (https://github.com/mattiaverga/OpenNGC)
+- the HEASARC tables `hiiregion` (Sharpless), `ldn`, `lbn`, `refnebulae` (van den Bergh), `snrgreen`, `openclust`,
+  `globclust` (Harris), `m31rbcgc` (Revised Bologna Catalogue), `hcg` (Hickson)
+
+`generate_ngc_csv.py` merges them (rules in its docstring) and writes `NGC.csv` without header, columns:
+`name;type;ra (deg);dec (deg);V magnitude;Messier;common names;major axis (arcmin);minor axis (arcmin);position angle`.
+
+Other inputs:
+- `data/legacy-m31-clusters.csv`: the 288 `M31 BOL nn` clusters of the previous catalog (no longer in OpenNGC)
+- `data/overrides.csv`: manual corrections of single rows (for example the size of NGC 206)
+
+Sources and licences:
+- OpenNGC: CC-BY-SA-4.0, Mattia Verga. `NGC.csv` is a derived work and must be shared under the same licence.
+- HEASARC tables: public NASA service, data of the original catalogs (Sharpless 1959, Lynds 1962 and 1965,
+  van den Bergh 1966, Green, Dias et al., Harris 1996/2010, Hickson 1982, Galleti et al. 2004).

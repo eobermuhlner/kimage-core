@@ -1,0 +1,3 @@
+# Manual corrections applied after the merge. Only the non-empty fields replace the value of the catalog row.
+name;type;mag;common;major;minor;angle
+NGC0206;;;;4.00;2.50;

@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.2.0"
+  changes:
+    - "annotate.decorate.platesolveMarkers: the bundled catalog now also contains Sharpless, Lynds (LDN/LBN), van den Bergh, supernova remnants, open and globular clusters and compact groups, and with magnitude set nebulae without magnitude are shown when they are at least minObjectSize pixels large; no configuration change is needed, delete existing annotated images to regenerate them, or add the nebula names to platesolveMarkers.blackList to hide them."
+
 - version: "5.1.0"
   changes:
     - "annotate.decorate.platesolveMarkers: the bundled deep sky catalog is regenerated from OpenNGC, which fixes wrong declinations (up to 2 degrees) of southern objects such as M104, so object markers now sit on the right object; no configuration change is needed, delete existing annotated images to regenerate them."

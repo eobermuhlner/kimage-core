@@ -263,10 +263,16 @@ class AnnotateZoom {
         if (magnitude.isPresent) {
             filteredNGCs.removeIf { ngc ->
                 val mag = ngc.mag
-                mag == null || mag > magnitude.get()
+                if (mag == null) {
+                    // objects without magnitude (nebulae) are shown when they are large enough
+                    val size = ngc.majAx ?: ngc.minAx
+                    size == null || wcsConverter.convertDegreeToLength(size).absoluteValue < minObjectSize
+                } else {
+                    mag > magnitude.get()
+                }
             }
         }
-        filteredNGCs.removeIf { ngc -> ngc.type == "*" || ngc.type == "Other" }
+        filteredNGCs.removeIf { ngc -> ngc.type == "*" || ngc.type == "Other" || ngc.type == "Dup" || ngc.type == "NonEx" }
         if (blackList.isPresent) {
             filteredNGCs.removeIf { ngc -> blackList.get().contains(ngc.name) || blackList.get().contains(ngc.messierOrName)}
         }
