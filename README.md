@@ -330,6 +330,7 @@ align:
   starThreshold: 0.2            # Lower = more stars detected (0.1-0.5)
   maxStars: 100                 # More stars = better alignment
   positionTolerance: 2.0        # Pixel tolerance for alignment
+  resampling: Lanczos3          # Bilinear, Bicubic or Lanczos3 (sharpest stars)
 ```
 
 ### Frame Rejection
@@ -1177,6 +1178,10 @@ align:
                                 # so narrowband images do not need a lower starThreshold
   maxStars: 100                 # Maximum stars to use for alignment (50-500)
   positionTolerance: 2.0        # Pixel tolerance for star position matching (1.0-10.0)
+  resampling: Lanczos3          # Interpolation used to resample the aligned frames: Bilinear, Bicubic or Lanczos3
+                                # Lanczos3 (default) and Bicubic keep stars sharper than Bilinear, which softens them,
+                                # most noticeable with undersampled data (short focal length, large pixels).
+                                # Both are clamped to the 4 nearest pixels, so bright stars get no dark rings.
   alignedOutputDirectory: "astro-process/aligned" # Output directory for aligned images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each aligned file
     enabled: true              # Set false to suppress preview generation entirely

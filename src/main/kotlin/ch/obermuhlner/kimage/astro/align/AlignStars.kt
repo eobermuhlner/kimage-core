@@ -817,7 +817,34 @@ class StarKDTree(stars: List<Star>) {
 
 private const val BORDER_EPSILON = 1e-9
 
-fun applyTransformationToImage(inputImage: Image, transformationMatrix: Matrix): Image {
+/** Interpolation kernel used to resample an image when it is transformed. */
+enum class Resampling {
+    /** 2x2 taps, softens stars. */
+    Bilinear,
+    /** 4x4 taps (Catmull-Rom), clamped to the range of the 4 nearest pixels. */
+    Bicubic,
+    /** 6x6 taps (Lanczos a=3), clamped to the range of the 4 nearest pixels. Sharpest. */
+    Lanczos3,
+}
+
+private fun catmullRomWeight(t: Double): Double {
+    val x = abs(t)
+    return when {
+        x < 1.0 -> 1.5 * x * x * x - 2.5 * x * x + 1.0
+        x < 2.0 -> -0.5 * x * x * x + 2.5 * x * x - 4.0 * x + 2.0
+        else -> 0.0
+    }
+}
+
+private fun lanczos3Weight(t: Double): Double {
+    val x = abs(t)
+    if (x < 1e-12) return 1.0
+    if (x >= 3.0) return 0.0
+    val px = PI * x
+    return 3.0 * sin(px) * sin(px / 3.0) / (px * px)
+}
+
+fun applyTransformationToImage(inputImage: Image, transformationMatrix: Matrix, resampling: Resampling = Resampling.Lanczos3): Image {
     val width = inputImage.width
     val height = inputImage.height
     val redChannel = inputImage[Channel.Red]
@@ -828,24 +855,69 @@ fun applyTransformationToImage(inputImage: Image, transformationMatrix: Matrix):
     val transformedBlue = DoubleMatrix.matrixOf(height, width)
     val inverse = transformationMatrix.invert() ?: return inputImage
 
+    val taps = when (resampling) {
+        Resampling.Bilinear -> 1
+        Resampling.Bicubic -> 2
+        Resampling.Lanczos3 -> 3
+    }
+    val weightsX = DoubleArray(2 * taps)
+    val weightsY = DoubleArray(2 * taps)
+
+    fun fillWeights(weights: DoubleArray, fraction: Double) {
+        var sum = 0.0
+        for (i in weights.indices) {
+            val distance = fraction - (i - (taps - 1))
+            val w = if (resampling == Resampling.Bicubic) catmullRomWeight(distance) else lanczos3Weight(distance)
+            weights[i] = w
+            sum += w
+        }
+        for (i in weights.indices) weights[i] /= sum
+    }
+
+    fun resample(c: Matrix, x0: Int, y0: Int): Double {
+        var result = 0.0
+        for (j in weightsY.indices) {
+            val row = (y0 + j - (taps - 1)).coerceIn(0, height - 1)
+            var rowSum = 0.0
+            for (i in weightsX.indices) {
+                val col = (x0 + i - (taps - 1)).coerceIn(0, width - 1)
+                rowSum += weightsX[i] * c[row, col]
+            }
+            result += weightsY[j] * rowSum
+        }
+        // Clamp to the range of the 4 nearest pixels, this suppresses ringing around bright stars
+        val xa = x0.coerceIn(0, width - 1)
+        val xb = (x0 + 1).coerceIn(0, width - 1)
+        val ya = y0.coerceIn(0, height - 1)
+        val yb = (y0 + 1).coerceIn(0, height - 1)
+        val v1 = c[ya, xa]; val v2 = c[ya, xb]; val v3 = c[yb, xa]; val v4 = c[yb, xb]
+        return result.coerceIn(min(min(v1, v2), min(v3, v4)), max(max(v1, v2), max(v3, v4)))
+    }
+
     forEachCoveredPixel(width, height, inverse) { xPrime, yPrime, x, y ->
-                val x0 = floor(x).toInt()
-                val y0 = floor(y).toInt()
-                if (x0 < width - 1 && y0 < height - 1) {
-                    val dx = x - x0
-                    val dy = y - y0
-                    fun interp(c: Matrix) = c[y0, x0]*(1-dx)*(1-dy) + c[y0, x0+1]*dx*(1-dy) + c[y0+1, x0]*(1-dx)*dy + c[y0+1, x0+1]*dx*dy
-                    transformedRed[yPrime, xPrime] = interp(redChannel)
-                    transformedGreen[yPrime, xPrime] = interp(greenChannel)
-                    transformedBlue[yPrime, xPrime] = interp(blueChannel)
-                } else {
-                    // Boundary pixel: nearest-neighbour instead of black
-                    val xi = x0.coerceIn(0, width - 1)
-                    val yi = y0.coerceIn(0, height - 1)
-                    transformedRed[yPrime, xPrime] = redChannel[yi, xi]
-                    transformedGreen[yPrime, xPrime] = greenChannel[yi, xi]
-                    transformedBlue[yPrime, xPrime] = blueChannel[yi, xi]
-                }
+        val x0 = floor(x).toInt()
+        val y0 = floor(y).toInt()
+        if (resampling != Resampling.Bilinear) {
+            fillWeights(weightsX, x - x0)
+            fillWeights(weightsY, y - y0)
+            transformedRed[yPrime, xPrime] = resample(redChannel, x0, y0)
+            transformedGreen[yPrime, xPrime] = resample(greenChannel, x0, y0)
+            transformedBlue[yPrime, xPrime] = resample(blueChannel, x0, y0)
+        } else if (x0 < width - 1 && y0 < height - 1) {
+            val dx = x - x0
+            val dy = y - y0
+            fun interp(c: Matrix) = c[y0, x0]*(1-dx)*(1-dy) + c[y0, x0+1]*dx*(1-dy) + c[y0+1, x0]*(1-dx)*dy + c[y0+1, x0+1]*dx*dy
+            transformedRed[yPrime, xPrime] = interp(redChannel)
+            transformedGreen[yPrime, xPrime] = interp(greenChannel)
+            transformedBlue[yPrime, xPrime] = interp(blueChannel)
+        } else {
+            // Boundary pixel: nearest-neighbour instead of black
+            val xi = x0.coerceIn(0, width - 1)
+            val yi = y0.coerceIn(0, height - 1)
+            transformedRed[yPrime, xPrime] = redChannel[yi, xi]
+            transformedGreen[yPrime, xPrime] = greenChannel[yi, xi]
+            transformedBlue[yPrime, xPrime] = blueChannel[yi, xi]
+        }
     }
     return MatrixImage(width, height, listOf(Channel.Red, Channel.Green, Channel.Blue), listOf(transformedRed, transformedGreen, transformedBlue))
 }

@@ -6,6 +6,8 @@ import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sqrt
 import kotlin.math.sin
 import org.junit.jupiter.api.Test
 
@@ -138,5 +140,102 @@ class ApplyTransformationTest {
             assertEquals(0.5, masked[2, 5, channel], 1e-9, "covered $channel")
             assertEquals(0.5, image[0, 5, channel], 1e-9, "input unchanged $channel")
         }
+    }
+
+    private fun gaussianStarImage(size: Int, cx: Double, cy: Double, sigma: Double): MatrixImage {
+        val m = DoubleMatrix.matrixOf(size, size) { row, col ->
+            val dx = col - cx
+            val dy = row - cy
+            exp(-(dx * dx + dy * dy) / (2 * sigma * sigma))
+        }
+        return MatrixImage(size, size, Channel.Red to m, Channel.Green to m, Channel.Blue to m)
+    }
+
+    private fun translation(tx: Double, ty: Double) =
+        DoubleMatrix.matrixOf(3, 3, 1.0, 0.0, tx, 0.0, 1.0, ty, 0.0, 0.0, 1.0)
+
+    /** RMS difference to the analytically shifted star, over the whole image. */
+    private fun rmsErrorToShiftedStar(resampling: Resampling): Double {
+        val size = 41
+        val sigma = 1.0
+        val image = gaussianStarImage(size, 20.0, 20.0, sigma)
+        val expected = gaussianStarImage(size, 20.5, 20.5, sigma)
+        val result = applyTransformationToImage(image, translation(0.5, 0.5), resampling)
+        var sum = 0.0
+        var count = 0
+        for (y in 5 until size - 5) {
+            for (x in 5 until size - 5) {
+                val d = result[x, y, Channel.Red] - expected[x, y, Channel.Red]
+                sum += d * d
+                count++
+            }
+        }
+        return sqrt(sum / count)
+    }
+
+    @Test
+    fun `bicubic and lanczos resample a half pixel shifted star more accurately than bilinear`() {
+        val bilinear = rmsErrorToShiftedStar(Resampling.Bilinear)
+        val bicubic = rmsErrorToShiftedStar(Resampling.Bicubic)
+        val lanczos = rmsErrorToShiftedStar(Resampling.Lanczos3)
+
+        assertTrue(bicubic < bilinear * 0.5, "bicubic $bicubic vs bilinear $bilinear")
+        assertTrue(lanczos < bilinear * 0.5, "lanczos $lanczos vs bilinear $bilinear")
+    }
+
+    @Test
+    fun `lanczos keeps the peak of a half pixel shifted star higher than bilinear`() {
+        fun peak(resampling: Resampling): Double {
+            val image = gaussianStarImage(41, 20.0, 20.0, 1.0)
+            val result = applyTransformationToImage(image, translation(0.5, 0.5), resampling)
+            return (0 until 41).maxOf { y -> (0 until 41).maxOf { x -> result[x, y, Channel.Red] } }
+        }
+
+        assertTrue(peak(Resampling.Lanczos3) > peak(Resampling.Bilinear) + 0.1,
+            "lanczos ${peak(Resampling.Lanczos3)} bilinear ${peak(Resampling.Bilinear)}")
+    }
+
+    @Test
+    fun `lanczos and bicubic do not create ringing below the background or above the peak`() {
+        val m = DoubleMatrix.matrixOf(21, 21) { row, col -> if (row == 10 && col == 10) 1.0 else 0.0 }
+        val image = MatrixImage(21, 21, Channel.Red to m, Channel.Green to m, Channel.Blue to m)
+
+        for (resampling in listOf(Resampling.Bicubic, Resampling.Lanczos3)) {
+            val result = applyTransformationToImage(image, translation(0.4, 0.3), resampling)
+            for (y in 0 until 21) {
+                for (x in 0 until 21) {
+                    val v = result[x, y, Channel.Red]
+                    assertTrue(v >= 0.0 && v <= 1.0, "$resampling value $v at ($x, $y)")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `all resamplings preserve a flat image and the coverage of the transformation`() {
+        val image = uniformImage(30, 20, 0.5)
+        for (resampling in Resampling.entries) {
+            for ((name, transform) in transforms()) {
+                val result = applyTransformationToImage(image, transform, resampling)
+                val coverage = coverageMask(30, 20, transform)
+                for (y in 0 until 20) {
+                    for (x in 0 until 30) {
+                        val expected = if (coverage[y, x] == 1.0) 0.5 else 0.0
+                        assertEquals(expected, result[x, y, Channel.Red], 1e-9, "$resampling $name at ($x, $y)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `lanczos preserves the flux of a shifted star`() {
+        val image = gaussianStarImage(41, 20.0, 20.0, 1.5)
+        fun flux(i: ch.obermuhlner.kimage.core.image.Image) =
+            (0 until 41).sumOf { y -> (0 until 41).sumOf { x -> i[x, y, Channel.Red] } }
+
+        val result = applyTransformationToImage(image, translation(0.37, -0.61), Resampling.Lanczos3)
+
+        assertEquals(flux(image), flux(result), flux(image) * 0.01)
     }
 }

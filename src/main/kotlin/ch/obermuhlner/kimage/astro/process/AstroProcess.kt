@@ -301,6 +301,7 @@ data class AlignConfig(
     var starThreshold: Double = 0.2,
     var maxStars: Int = 100,
     var positionTolerance: Double = 2.0,
+    var resampling: Resampling = Resampling.Lanczos3,
     var alignedOutputDirectory: String = "astro-process/aligned",
     var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
 )
@@ -1572,7 +1573,7 @@ class AstroProcess(val config: ProcessConfig) {
                         saveTransformMatrix(transform, transformFileFor(outputFile))
 
                         elapsed("Applying transformation to image") {
-                            applyTransformationToImage(light, transform)
+                            applyTransformationToImage(light, transform, config.align.resampling)
                         }
                     } else {
                         null
