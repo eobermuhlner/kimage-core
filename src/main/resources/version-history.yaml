@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.1.0"
+  changes:
+    - "annotate.decorate.platesolveMarkers: the bundled deep sky catalog is regenerated from OpenNGC, which fixes wrong declinations (up to 2 degrees) of southern objects such as M104, so object markers now sit on the right object; no configuration change is needed, delete existing annotated images to regenerate them."
+
 - version: "5.0.0"
   changes:
     - "annotate.enabled is now true in all workflow templates, with the title {targetName} and no placeholder text (it was false with the title Object Name): every run also writes annotated copies with title, subtitle and a frame; set annotate.enabled: false to keep the old behaviour; for object markers, the RA/Dec grid and the scale bar uncomment the platesolve section and the coordinates and platesolveMarkers blocks of annotate.decorate (needs ASTAP)."
