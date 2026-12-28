@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "4.2.0"
+  changes:
+    - "The osc-narrowband-ha-oiii and osc-narrowband-ha-oiii-starnet workflow templates no longer write the branches Sii Dominance, Sii Softmask (a synthetic SII is no useful image of its own: blown out or black at every star) and SHO Softmask (muddy green with dark halos around the stars); existing configurations keep their branches, delete the unwanted entries from enhance.branches."
+
 - version: "4.1.0"
   changes:
     - "The osc-broadband workflow template no longer writes the branches BroadbandSHO, SyntheticHa, ChrominanceBoost and SynLRGB_Blend (black or identical to RGB on broadband data), and the enhance.branches entry CinematicNebula no longer paints the whole sky blue (the teal now scales with the brightness); existing configurations keep their branches, delete the unwanted entries from enhance.branches or copy the new CinematicNebula expressions."

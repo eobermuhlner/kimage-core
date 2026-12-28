@@ -149,46 +149,6 @@ enhance:
             blue:
               oiii: 1.0
 
-    - name: "Sii Dominance"
-      steps:
-        - remapChannels:
-            signals:
-              ha:
-                from:
-                  red: 1.0
-              oiii:
-                from:
-                  green: 0.7
-                  blue: 0.3
-              sii:
-                expression: "ha * ha / (oiii + 0.05)"
-            red:
-              sii: 1.0
-            green:
-              sii: 1.0
-            blue:
-              sii: 1.0
-
-    - name: "Sii Softmask"
-      steps:
-        - remapChannels:
-            signals:
-              ha:
-                from:
-                  red: 1.0
-              oiii:
-                from:
-                  green: 0.7
-                  blue: 0.3
-              sii:
-                expression: "ha * pow(1 - oiii, 1.5)"
-            red:
-              sii: 1.0
-            green:
-              sii: 1.0
-            blue:
-              sii: 1.0
-
     - name: "SHO Dominance"
       steps:
         - remapChannels:
@@ -209,26 +169,6 @@ enhance:
             blue:
               oiii: 1.0
 
-
-    - name: "SHO Softmask"
-      steps:
-        - remapChannels:
-            signals:
-              ha:
-                from:
-                  red: 1.0
-              oiii:
-                from:
-                  green: 0.7
-                  blue: 0.3
-              sii:
-                expression: "ha * pow(1 - oiii, 1.5)"
-            red:
-              sii: 1.0
-            green:
-              ha: 1.0
-            blue:
-              oiii: 1.0
 
 # Annotation Configuration - Add titles, markers, and graphics to final images
 annotate:

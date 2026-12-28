@@ -121,8 +121,8 @@ enhance:
                 - 0.003                 # Fine noise threshold
 
   # Every palette is derived from the starless image, and the same stars are put on top at the end.
-  # The HOO palette also writes the starless image (sub-branch 'starless', output HOO_starless). The SHO palettes
-  # do not: their synthetic SII amplifies the small residuals that StarNet++ leaves where the stars were.
+  # The HOO palette also writes the starless image (sub-branch 'starless', output HOO_starless). The SHO palette
+  # does not: its synthetic SII amplifies the small residuals that StarNet++ leaves where the stars were.
   branches:
     - name: "HOO"
       steps:
@@ -162,27 +162,6 @@ enhance:
                   blue: 0.3
               sii:
                 expression: "ha * ha / (oiii + 0.05)"
-            red:
-              sii: 1.0
-            green:
-              ha: 1.0
-            blue:
-              oiii: 1.0
-        - mergeWith: { image: stars, method: Screen }
-
-    - name: "SHO Softmask"
-      steps:
-        - remapChannels:
-            signals:
-              ha:
-                from:
-                  red: 1.0
-              oiii:
-                from:
-                  green: 0.7
-                  blue: 0.3
-              sii:
-                expression: "ha * pow(1 - oiii, 1.5)"
             red:
               sii: 1.0
             green:
