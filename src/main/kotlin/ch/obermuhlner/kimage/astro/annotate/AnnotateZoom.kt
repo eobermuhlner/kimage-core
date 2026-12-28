@@ -64,6 +64,13 @@ class AnnotateZoom {
         None
     }
 
+    enum class ScaleBarPosition {
+        BottomLeft,
+        BottomRight,
+        TopLeft,
+        TopRight
+    }
+
     enum class ColorTheme {
         White,
         Cyan,
@@ -81,6 +88,18 @@ class AnnotateZoom {
     var blackList: Optional<List<String>> = Optional.empty()
     var ignoreClipped: Boolean = true
     var grid: Boolean = false
+    /** Grid spacing in degrees, 0 selects the spacing automatically. */
+    var gridSpacing: Double = 0.0
+    /** Draw short tick marks where the grid lines cross the border of the image. */
+    var ticks: Boolean = false
+    /** Write the RA/Dec of the grid lines next to the border of the image (in the margin). */
+    var labels: Boolean = false
+    var coordinateFontSizeFactor: Double = 0.6
+    /** Draw an angular scale bar into a corner of the image. */
+    var scaleBar: Boolean = false
+    /** Length of the scale bar in degrees, 0 selects a round length automatically. */
+    var scaleBarLength: Double = 0.0
+    var scaleBarPosition: ScaleBarPosition = ScaleBarPosition.BottomLeft
     var markerStyle: MarkerStyle = MarkerStyle.Square
     var markerLabelStyle: MarkerLabelStyle = MarkerLabelStyle.Index
     var thumbnailSize: Int = 400
@@ -112,6 +131,7 @@ class AnnotateZoom {
     var thumbnailLabelFontSize = baseFontSize * thumbnailLabelFontSizeFactor
     var thumbnailInfoFontSize = baseFontSize * thumbnailInfoFontSizeFactor
     var thumbnailIndexFontSize = baseFontSize * thumbnailIndexFontSizeFactor
+    val coordinateFontSize get() = baseFontSize * coordinateFontSizeFactor
 
     var gridColor = ""
     var gridStrokeSize = baseStrokeSize * 0.5
@@ -265,7 +285,7 @@ class AnnotateZoom {
             val info1 = "${ngc.typeEnglish}" + if (ngc.mag != null) " ${ngc.mag}mag" else ""
             val info2 = "${formatDegreesToHMS(ngc.ra)} ${formatDegreesToDMS(ngc.dec)}"
             val pixelX = x.toInt()
-            val pixelY = inputImage.height - y.toInt()
+            val pixelY = y.toInt()
             val majAx = ngc.majAx ?: ngc.minAx
             val minAx = ngc.minAx ?: ngc.majAx
             val posAngle = ngc.posAngle ?: 0.0
@@ -293,6 +313,21 @@ class AnnotateZoom {
         var textFontHeight = 0
         var thumbnailLabelFontHeight = 0
         var thumbnailInfoFontHeight = 0
+        var coordinateLabelHeight = 0
+        val coordinateLabelWidth = mutableMapOf<BorderLabel.Side, Int>()
+
+        val gridLines = if ((grid || ticks || labels) && wcsConverter != null) {
+            computeCoordinateGrid(wcsConverter, inputImage.width, inputImage.height, gridSpacing)
+        } else {
+            emptyList()
+        }
+        val scaleBarToDraw = if (scaleBar && wcsConverter != null) {
+            computeScaleBar(wcsConverter, inputImage.width, inputImage.height, scaleBarLength)
+        } else {
+            null
+        }
+        val borderLabels = if (ticks || labels) computeBorderLabels(gridLines, inputImage.width, inputImage.height) else emptyList()
+
         graphics(inputImage, 0, 0, 0, 0) { graphics, width, height, offsetX, offsetY ->
             graphics.font = loadBundledFont(1f)
             if (title.isNotBlank() || subtitle.isNotBlank()) {
@@ -310,7 +345,24 @@ class AnnotateZoom {
 
             graphics.font = graphics.font.deriveFont(thumbnailInfoFontSize.toFloat())
             thumbnailInfoFontHeight = graphics.fontMetricsCP.height
+
+            if (labels) {
+                graphics.font = graphics.font.deriveFont(coordinateFontSize.toFloat())
+                coordinateLabelHeight = graphics.fontMetricsCP.height
+                for (label in borderLabels) {
+                    coordinateLabelWidth.merge(label.side, graphics.fontMetricsCP.stringWidth(label.text), ::maxOf)
+                }
+            }
         }
+
+        val coordinateGap = (coordinateFontSize * 0.3).roundToInt()
+        fun labelExtra(side: BorderLabel.Side, size: Int) = if (labels && side in coordinateLabelWidth) size + coordinateGap else 0
+        val extraLeft = labelExtra(BorderLabel.Side.Left, coordinateLabelWidth[BorderLabel.Side.Left] ?: 0)
+        val extraRight = labelExtra(BorderLabel.Side.Right, coordinateLabelWidth[BorderLabel.Side.Right] ?: 0)
+        val extraTop = labelExtra(BorderLabel.Side.Top, coordinateLabelHeight)
+        val extraBottom = labelExtra(BorderLabel.Side.Bottom, coordinateLabelHeight)
+        // labels at the top and bottom are centered on the line and may stick out sideways
+        val halfHorizontalLabel = maxOf(coordinateLabelWidth[BorderLabel.Side.Top] ?: 0, coordinateLabelWidth[BorderLabel.Side.Bottom] ?: 0) / 2
 
         val textHeight = textFontHeight * text.lines().size
 
@@ -319,14 +371,14 @@ class AnnotateZoom {
         val thumbnailCols = inputImage.width / thumbnailColWidth
         val thumbnailRows = ceil(markers.size.toDouble() / thumbnailCols).toInt()
 
-        val marginTop = thumbnailMargin + titleFontHeight + textHeight
-        val marginLeft = thumbnailMargin
-        val marginBottom = thumbnailRows * thumbnailRowHeight + thumbnailMargin
-        val marginRight = thumbnailMargin
+        val marginTop = thumbnailMargin + titleFontHeight + textHeight + extraTop
+        val marginLeft = max(thumbnailMargin + extraLeft, halfHorizontalLabel)
+        val marginBottom = thumbnailRows * thumbnailRowHeight + thumbnailMargin + extraBottom
+        val marginRight = max(thumbnailMargin + extraRight, halfHorizontalLabel)
 
         return graphics(inputImage, marginTop, marginLeft, marginBottom, marginRight) { graphics, width, height, offsetX, offsetY ->
             val thumbnailStartX = offsetX
-            val thumbnailStartY = offsetY + inputImage.height + thumbnailMargin + thumbnailLabelFontHeight + thumbnailInfoFontHeight + thumbnailInfoFontHeight
+            val thumbnailStartY = offsetY + inputImage.height + extraBottom + thumbnailMargin + thumbnailLabelFontHeight + thumbnailInfoFontHeight + thumbnailInfoFontHeight
 
             var thumbnailX = thumbnailStartX
             var thumbnailY = thumbnailStartY
@@ -353,46 +405,81 @@ class AnnotateZoom {
                 drawFunc(0, 0)
             }
 
-            if (grid && wcsConverter != null) {
+            if (gridLines.isNotEmpty()) {
                 graphics.clipRect(offsetX, offsetY, inputImage.width, inputImage.height)
-                graphics.color = java.awt.Color(gridColor.toInt(16))
-                graphics.stroke = java.awt.BasicStroke(gridStrokeSize.toFloat())
-                var raHour = 0.0
-                var dec: Double
-                while (raHour <= 24.0) {
-                    val ra = raHour / 24 * 360
-                    dec = -90.0
-                    var lastX = 0.0
-                    var lastY = 0.0
-                    while (dec <= 90.0) {
-                        val (x, y) = wcsConverter.convertRADecToXY(ra, dec)
-                        if (dec != -90.0) {
-                            graphics.drawLine((lastX+offsetX).toInt(), (lastY+offsetY).toInt(), (x+offsetX).toInt(), (y+offsetY).toInt())
+                if (grid) {
+                    graphics.color = java.awt.Color(gridColor.toInt(16))
+                    graphics.stroke = java.awt.BasicStroke(gridStrokeSize.toFloat())
+                    for (gridLine in gridLines) {
+                        for (segment in gridLine.segments) {
+                            val path = java.awt.geom.Path2D.Double()
+                            segment.forEachIndexed { index, (x, y) ->
+                                if (index == 0) path.moveTo(x + offsetX, y + offsetY) else path.lineTo(x + offsetX, y + offsetY)
+                            }
+                            graphics.draw(path)
                         }
-                        lastX = x
-                        lastY = y
-                        dec += 0.1
                     }
-                    raHour += 0.5
                 }
-                dec = -90.0
-                while (dec <= 90.0) {
-                    raHour = 0.0
-                    var lastX = 0.0
-                    var lastY = 0.0
-                    while (raHour <= 24.0) {
-                        val ra = raHour / 24 * 360
-                        val (x, y) = wcsConverter.convertRADecToXY(ra, dec)
-                        if (ra != 0.0) {
-                            graphics.drawLine((lastX+offsetX).toInt(), (lastY+offsetY).toInt(), (x+offsetX).toInt(), (y+offsetY).toInt())
+                if (ticks) {
+                    graphics.color = java.awt.Color(textColor.toInt(16))
+                    graphics.stroke = java.awt.BasicStroke((baseStrokeSize * 0.7).toFloat())
+                    val tickLength = coordinateFontSize * 0.6
+                    for (label in borderLabels) {
+                        val p = label.position
+                        val line = when (label.side) {
+                            BorderLabel.Side.Left -> java.awt.geom.Line2D.Double(offsetX.toDouble(), offsetY + p, offsetX + tickLength, offsetY + p)
+                            BorderLabel.Side.Right -> java.awt.geom.Line2D.Double(offsetX + inputImage.width - tickLength, offsetY + p, offsetX + inputImage.width.toDouble(), offsetY + p)
+                            BorderLabel.Side.Top -> java.awt.geom.Line2D.Double(offsetX + p, offsetY.toDouble(), offsetX + p, offsetY + tickLength)
+                            BorderLabel.Side.Bottom -> java.awt.geom.Line2D.Double(offsetX + p, offsetY + inputImage.height - tickLength, offsetX + p, offsetY + inputImage.height.toDouble())
                         }
-                        lastX = x
-                        lastY = y
-                        raHour += 0.1
+                        graphics.draw(line)
                     }
-                    dec += 1.0
                 }
                 graphics.setClip(java.awt.Rectangle(0, 0, width, height))
+            }
+
+            if (labels && borderLabels.isNotEmpty()) {
+                graphics.color = java.awt.Color(textColor.toInt(16))
+                graphics.font = loadBundledFont(coordinateFontSize.toFloat())
+                val metrics = graphics.fontMetricsCP
+                for (label in borderLabels) {
+                    val stringWidth = metrics.stringWidth(label.text)
+                    val p = label.position.roundToInt()
+                    val (x, y) = when (label.side) {
+                        BorderLabel.Side.Left -> Pair(offsetX - coordinateGap - stringWidth, offsetY + p + metrics.height / 2 - metrics.descent)
+                        BorderLabel.Side.Right -> Pair(offsetX + inputImage.width + coordinateGap, offsetY + p + metrics.height / 2 - metrics.descent)
+                        BorderLabel.Side.Top -> Pair(offsetX + p - stringWidth / 2, offsetY - coordinateGap - metrics.descent)
+                        BorderLabel.Side.Bottom -> Pair(offsetX + p - stringWidth / 2, offsetY + inputImage.height + coordinateGap + metrics.height - metrics.descent)
+                    }
+                    graphics.drawShadow { dx, dy -> graphics.drawStringCP(label.text, x + dx, y + dy) }
+                }
+                graphics.stroke = java.awt.BasicStroke(baseStrokeSize.toFloat())
+            }
+
+            if (scaleBarToDraw != null) {
+                graphics.color = java.awt.Color(textColor.toInt(16))
+                graphics.stroke = java.awt.BasicStroke(baseStrokeSize.toFloat())
+                graphics.font = loadBundledFont(coordinateFontSize.toFloat())
+                val metrics = graphics.fontMetricsCP
+                val corner = (coordinateFontSize * 0.8).roundToInt()
+                val cap = (coordinateFontSize * 0.4).roundToInt()
+                val barLength = scaleBarToDraw.lengthPixels.roundToInt()
+                val atBottom = scaleBarPosition == ScaleBarPosition.BottomLeft || scaleBarPosition == ScaleBarPosition.BottomRight
+                val atLeft = scaleBarPosition == ScaleBarPosition.BottomLeft || scaleBarPosition == ScaleBarPosition.TopLeft
+                val barX = if (atLeft) offsetX + corner else offsetX + inputImage.width - corner - barLength
+                val barY = if (atBottom) offsetY + inputImage.height - corner else offsetY + corner
+                val textX = barX + barLength / 2 - metrics.stringWidth(scaleBarToDraw.label) / 2
+                val textY = if (atBottom) {
+                    barY - cap - coordinateGap - metrics.descent
+                } else {
+                    barY + cap + coordinateGap + metrics.height - metrics.descent
+                }
+                graphics.drawShadow { dx, dy ->
+                    graphics.drawLine(barX + dx, barY + dy, barX + barLength + dx, barY + dy)
+                    graphics.drawLine(barX + dx, barY - cap + dy, barX + dx, barY + cap + dy)
+                    graphics.drawLine(barX + barLength + dx, barY - cap + dy, barX + barLength + dx, barY + cap + dy)
+                    graphics.drawStringCP(scaleBarToDraw.label, textX + dx, textY + dy)
+                }
             }
 
             for (marker in markers) {

@@ -1,0 +1,102 @@
+# Versions of kimage-astro-process and its configuration file, the newest first.
+# The first entry is the current version, it is also used by build.gradle.kts.
+#
+# If the major version of a configuration is older, the changes since its version are printed.
+# Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
+
+- version: "4.0.0"
+  changes:
+    - "align.resampling is new and defaults to Lanczos3 (the frames were resampled bilinearly before): stars in the aligned and stacked images are sharper (about 10% higher peak, smaller FWHM), most visible with undersampled data, and the enhance rotate step with an arbitrary angle uses it as well; existing configurations get the new default, set align.resampling: Bilinear to keep the old result (Bicubic is in between); aligned frames of an older version are aligned again."
+
+- version: "3.0.0"
+  changes:
+    - "enhance highDynamicRange finalShoulder is now 0.6 in the bundled workflows (it was 0.0): bright cores of galaxies, globular clusters and nebulae are rolled off smoothly and keep their structure instead of clipping to white, so the result is slightly flatter in the highlights; existing configurations keep their value, set finalShoulder: 0.6 to get the new behaviour or 0.0 to keep the old one."
+
+- version: "2.13.0"
+  changes:
+    - "platesolve type: Astap now solves a TIFF copy of the reference frame and converts the solution to the pixel coordinates of the image, so the markers, the coordinate grid and enhance whitebalance type: Catalog are no longer mirrored vertically (markers for FITS input frames) or shifted by a pixel; nothing has to be changed in configurations, delete astro-process/annotated to recreate annotated images made with an older version."
+
+- version: "2.12.1"
+  changes:
+    - "enhance whitebalance type: Catalog no longer matches detected stars with catalog stars from the opposite side of the sky when the search area is very large; nothing has to be changed in configurations."
+
+- version: "2.12.0"
+  changes:
+    - "annotate.decorate.coordinates.scaleBar is new (default false): draws an angular scale bar with a round length (about a fifth of the image width) into a corner of the annotated image, with the optional keys scaleBarLength (degrees, 0 = automatic) and scaleBarPosition (BottomLeft, BottomRight, TopLeft, TopRight); nothing has to be changed in existing configurations."
+
+- version: "2.11.0"
+  changes:
+    - "annotate.decorate.coordinates.labels and annotate.decorate.coordinates.ticks are new (default false): labels writes the RA/Dec of the grid lines into an enlarged margin around the image, ticks draws short marks where the lines cross the border; both work without coordinates.grid; nothing has to be changed in existing configurations."
+
+- version: "2.10.0"
+  changes:
+    - "annotate.decorate.coordinates is new with the keys grid (default false) and spacing (default 0 = automatic, in degrees): draws a RA/Dec grid with a spacing that adapts to the field of view; annotate.decorate.grid still works and is the same as coordinates.grid, but the grid now has a field dependent spacing and no longer draws wrong lines on the far side of the sky, so annotated images with grid: true look different (use coordinates.spacing to choose the spacing yourself)."
+
+- version: "2.9.1"
+  changes:
+    - "platesolve type: Internal and enhance whitebalance type: Catalog download the Gaia catalog from the VizieR mirror at Harvard when the CDS server fails; platesolve type: Internal now requests only bright stars and limits the search radius with target.fov (set it to the field of view in degrees for a faster and more reliable solution); nothing has to be changed in configurations."
+
+- version: "2.9.0"
+  changes:
+    - "enhance whitebalance type: Catalog is new (optional, the default type is still Global): calibrates the colours of the stars with the Gaia catalog colours of a plate solved image, with the new keys catalogMinMagnitude, catalogMaxMagnitude, catalogMatchRadius and catalogClippingSigma; nothing has to be changed in existing configurations."
+
+- version: "2.8.0"
+  changes:
+    - "calibrate.vignette is new (disabled by default): corrects the darkening towards the corners with a radial curve (centerX, centerY, quadratic, quartic) in sessions without flats; run the new command vignette once on flats of the same telescope and camera and copy its output into the configuration."
+    - "calibrate.blackLevel is new (default: not set): the constant offset of the camera, used if there are no bias frames; set it to the median of a bias frame (0 to 1) if you use flats or calibrate.vignette without bias frames, otherwise the corners become too bright and coloured. A warning is printed if it is missing."
+
+- version: "2.7.0"
+  changes:
+    - "format.inputDirectory was ignored by process and stars and is now used: the light frames are read from this directory, relative to the working directory. Remove it or set it to \".\" if your light frames are in the working directory."
+    - "enhance stackSources.weights was ignored and is now used with the algorithms Average, SigmaClipAverage, SigmaWinsorizeAverage and WinsorizedSigmaClipAverage; other algorithms print a warning. Remove the weights to keep the old result, or delete the enhanced directory to recalculate an existing one."
+
+- version: "2.6.0"
+  changes:
+    - "enhance extractStars.starImageAlgorithm has the new value StarNet that separates stars and background with the external StarNet++ program, configured with the optional extractStars.starnetExecutable (default: starnet++ on the PATH) and extractStars.starnetStride (default 256); nothing to change in existing configurations."
+    - "enhance extractStars.starnetStretch is new (default: not set): stretches a linear image temporarily for StarNet++ and undoes the stretch on the result, set it to for example 0.25 when extractStars runs before the stretch."
+    - "enhance extractStars.mergeAlgorithm has the new value None (return the starless image only) and extractStars.starsOutputName is new (store the processed stars under a name); with mergeWith the same stars can be put on top of several branches. enhance mergeWith.method has the new values Screen and Add; nothing to change in existing configurations."
+    - "The new workflow templates osc-narrowband-ha-oiii-starnet and osc-narrowband-ha-oiii-sii-starnet (init <name>) separate the stars with StarNet++, and a run that uses StarNet++ now fails at the start if it is not installed; nothing to change in existing configurations."
+
+- version: "2.5.0"
+  changes:
+    - "enhance removeBackground with method Interpolate now interpolates smoothly between the fixPoints (inverse distance weighting) instead of creating flat regions with visible seams between them on large images; the result is different for all images that use it, nothing to change unless you relied on the old look (lower removeBackground.power for a smoother background, raise it to follow the nearest fix point more closely)."
+
+- version: "2.4.0"
+  changes:
+    - "performance.threads is new: number of frames processed at the same time in the calibrate, normalize and align stages and the star quality analysis (0 = automatic from the cores and the memory, 1 = one frame at a time, the log then has no per-frame blocks); nothing to change in existing configurations."
+    - "The star quality analysis (used by the stars command, frame rejection, weighting and the Best reference) now uses all cores instead of at most 4, limited by the memory; set performance.threads to 1 to get the old behaviour."
+
+- version: "2.3.1"
+  changes:
+    - "init now also finds the calibration directories (calibrate.biasDirectory, darkDirectory, flatDirectory, darkflatDirectory) in the two parent directories of the working directory, like process does; run init again with --force if your calibration frames were not used."
+
+- version: "2.3.0"
+  changes:
+    - "process now stops with an error message and exit code 1 if it finds no light frames; check format.inputImageExtension and format.inputDirectory, or run init in the directory with the light frames."
+    - "init prints a hint to use the osc-narrowband-ha-oiii workflow if the star colours of the first light frame look like a dual-band filter; nothing to change in existing configurations."
+
+- version: "2.2.0"
+  changes:
+    - "enhance.steps.whitebalance.type has the new value Stars, which makes the median star neutral; set it after removeBackground and before the stretch to use it."
+    - "enhance.steps.whitebalance.minStars (20), starSigma (10.0) and starApertureRadius (3) are new and only used by type Stars; nothing to change in existing configurations."
+    - "The osc-broadband and osc-small-object workflows use whitebalance type Stars instead of Local; run init with --force to get it, or copy the whitebalance step."
+    - "The osc-broadband workflow writes a separate output file for every branch instead of overwriting the same file; add _{branchName} to output.outputName in existing configurations to get this too."
+
+- version: "2.1.0"
+  changes:
+    - "remapChannels signals: expression has the new image-wide percentile functions p99(name) and p999(name), e.g. to match the strength of OIII to Ha. Nothing to change in existing configurations."
+    - "The osc-narrowband-ha-oiii workflow balances OIII to Ha on the linear data and stretches once with targetStretch instead of the HDR chain, which clipped the bright core and left a red image. Run init osc-narrowband-ha-oiii --force to get it, or copy the enhance steps."
+
+- version: "2.0.0"
+  changes:
+    - "The version of the configuration is checked. Missing versions and `version: 1` are treated as 1.0.0."
+    - "calibrate.debayer.enabled is now false by default: frames are calibrated on the raw Bayer mosaic. Set it to true to calibrate in RGB as before."
+    - "calibrate.pedestal is new and adds 0.01 to the lights if a bias or dark is subtracted. Set it to 0.0 to disable it."
+    - "align.reject.enabled is new and true by default: frames with soft, trailed or few stars are not stacked. Set it to false to stack them as before."
+    - "align.minMatchFraction (0.3) and align.maxScaleDeviation (0.01) are new: frames that match the reference poorly are not stacked. Adjust them if good frames are rejected."
+    - "autoStretchPreview.enabled is now false by default in calibrate, align and stack. Set it to true where you want preview images."
+    - "The weights of the highDynamicRange step were ignored and are now used. Remove them from the step to use the defaults."
+
+- version: "1.0.0"
+  changes:
+    - "First version of the configuration."

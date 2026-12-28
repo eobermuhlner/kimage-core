@@ -6,6 +6,7 @@ import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.matrix.FloatMatrix
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
@@ -69,6 +70,8 @@ class EnhanceStepImmutabilityTest {
     }
 
     private val customWhitebalance = WhitebalanceConfig(type = WhitebalanceType.Custom, customRed = 1.5, customGreen = 1.0, customBlue = 0.8)
+    /** The test image is small and has only a few stars. */
+    private val starsWhitebalance = WhitebalanceConfig(type = WhitebalanceType.Stars, minStars = 2, starSigma = 5.0, starApertureRadius = 1)
     private val smallFixPoints = FixPointsConfig(type = FixPointType.FourCorners, borderDistance = 4)
 
     private fun stepCases(): List<Pair<String, EnhanceStepConfig>> = listOf(
@@ -85,6 +88,7 @@ class EnhanceStepImmutabilityTest {
         "tgvDenoise" to EnhanceStepConfig(tgvDenoise = TGVDenoiseConfig(iterations = 5)),
         "whitebalance global" to EnhanceStepConfig(whitebalance = WhitebalanceConfig(type = WhitebalanceType.Global)),
         "whitebalance local" to EnhanceStepConfig(whitebalance = WhitebalanceConfig(type = WhitebalanceType.Local, fixPoints = smallFixPoints, localMedianRadius = 2)),
+        "whitebalance stars" to EnhanceStepConfig(whitebalance = starsWhitebalance),
         "whitebalance custom" to EnhanceStepConfig(whitebalance = customWhitebalance),
         "removeBackground" to EnhanceStepConfig(removeBackground = RemoveBackgroundConfig(fixPoints = smallFixPoints, medianRadius = 2)),
         "autoStretch" to EnhanceStepConfig(autoStretch = AutoStretchConfig()),
@@ -126,6 +130,15 @@ class EnhanceStepImmutabilityTest {
 
             assertSameImage(expected, input, name)
         }
+    }
+
+    @Test
+    fun `the whitebalance stars case really calibrates the test image`() {
+        val input = testImage()
+
+        val result = runEnhance(input, listOf(EnhanceStepConfig(whitebalance = starsWhitebalance)), "whitebalance stars applied")
+
+        assertTrue(result[Channel.Blue][8, 10] > 1.2 * input[Channel.Blue][8, 10], "the blue star light must be amplified")
     }
 
     @Test

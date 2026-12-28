@@ -5,6 +5,7 @@ import ch.obermuhlner.kimage.core.matrix.linearalgebra.invert
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -48,6 +49,39 @@ class WCSConverter(
         val ra = crval1 + (cd1_1 * deltaX + cd1_2 * deltaY)
         val dec = crval2 + (cd2_1 * deltaX + cd2_2 * deltaY)
         return Pair(ra, dec)
+    }
+
+    /**
+     * Converts pixel coordinates to sky coordinates (RA, Dec in degrees) using the TAN projection.
+     * This is the exact inverse of [convertRADecToXYOrNull], unlike the linear [convertXYToRADec].
+     */
+    fun convertXYToRADecTan(x: Double, y: Double): Pair<Double, Double> {
+        val deltaX = x - crpix1
+        val deltaY = y - crpix2
+        val xi = Math.toRadians(cd1_1 * deltaX + cd1_2 * deltaY)
+        val eta = Math.toRadians(cd2_1 * deltaX + cd2_2 * deltaY)
+        val dec0 = Math.toRadians(crval2)
+        val denominator = cos(dec0) - eta * sin(dec0)
+        val ra = crval1 + Math.toDegrees(atan2(xi, denominator))
+        val dec = Math.toDegrees(atan2(sin(dec0) + eta * cos(dec0), hypot(xi, denominator)))
+        return Pair(((ra % 360.0) + 360.0) % 360.0, dec)
+    }
+
+    /**
+     * Converts sky coordinates to pixel coordinates.
+     *
+     * Returns `null` for points that the TAN projection cannot represent:
+     * 90 degrees or more away from the reference point (the far hemisphere would otherwise be mirrored
+     * through the reference pixel, and exactly 90 degrees is at infinity).
+     */
+    fun convertRADecToXYOrNull(raDegrees: Double, decDegrees: Double): Pair<Double, Double>? {
+        val ra = Math.toRadians(raDegrees)
+        val dec = Math.toRadians(decDegrees)
+        val ra_p = Math.toRadians(crval1)
+        val dec_p = Math.toRadians(crval2)
+        val sinTheta = sin(dec) * sin(dec_p) + (cos(dec) * cos(dec_p) * cos(ra - ra_p))
+        if (sinTheta <= 1e-9) return null
+        return convertRADecToXY(raDegrees, decDegrees)
     }
 
     fun convertRADecToXY(raDegrees: Double, decDegrees: Double): Pair<Double, Double> {

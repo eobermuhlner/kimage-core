@@ -1,0 +1,11 @@
+#
+#   VizieR Astronomical Server vizier.cds.unistra.fr
+#Table	I/355/gaiadr3:
+#Name: I/355/gaiadr3
+RA_ICRS	DE_ICRS	Gmag	BP-RP
+deg	deg	mag	mag
+---------	---------	------	------
+83.80000000	-5.40000000	10.123	0.820
+83.81000000	-5.41000000	12.500	1.350
+83.82000000	-5.42000000	14.000	
+83.83000000	-5.43000000	9.870	-0.150

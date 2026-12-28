@@ -26,17 +26,20 @@ object ImageWriter {
         return suffixes.toList().sorted()
     }
 
-    fun write(image: Image, output: File) {
+    fun formatOf(output: File): ImageFormat {
         val name = output.name
         for (format in ImageFormat.entries) {
             for (extension in format.extensions) {
                 if (name.length > extension.length && name.substring(name.length - extension.length).equals(extension, ignoreCase = true)) {
-                    write(image, output, format)
-                    return
+                    return format
                 }
             }
         }
-        write(image, output, ImageFormat.TIF)
+        return ImageFormat.TIF
+    }
+
+    fun write(image: Image, output: File) {
+        write(image, output, formatOf(output))
     }
 
     fun write(image: Image, output: File, format: ImageFormat) {

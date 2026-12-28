@@ -57,6 +57,12 @@ fun Image.remapChannels(
     return MatrixImage(redOut, greenOut, blueOut)
 }
 
+private fun Matrix.percentile(percentile: Double): Double {
+    val sorted = DoubleArray(size) { this[it] }
+    sorted.sort()
+    return sorted[((sorted.size - 1) * percentile).toInt()]
+}
+
 fun Image.remapChannels(
     signals: Map<String, SignalSpec>,
     outputWeights: Map<Channel, Map<String, Double>>,
@@ -132,6 +138,8 @@ fun Image.remapChannels(
                             "max" -> matrix.values().max()
                             "median" -> matrix.values().median()
                             "avg" -> matrix.values().average()
+                            "p99" -> matrix.percentile(0.99)
+                            "p999" -> matrix.percentile(0.999)
                             else -> error("Unknown aggregate function: $funcName")
                         }
                         put("__agg_${funcName}_${varName}", scalar)

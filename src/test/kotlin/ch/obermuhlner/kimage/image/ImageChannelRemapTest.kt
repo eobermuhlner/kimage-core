@@ -626,6 +626,49 @@ class ImageChannelRemapTest : AbstractImageProcessingTest() {
     }
 
     @Test
+    fun `aggregate p99 and p999 return the 99th and 99_9th percentile of the channel`() {
+        // red values 0/1000 .. 999/1000
+        val red = DoubleMatrix.matrixOf(1, 1000, *DoubleArray(1000) { it / 1000.0 })
+        val zero = DoubleMatrix.matrixOf(1, 1000, *DoubleArray(1000))
+        val image = MatrixImage(red, zero, zero)
+        val result = image.remapChannels(
+            signals = mapOf(
+                "p99" to SignalSpec(expression = "p99(red)"),
+                "p999" to SignalSpec(expression = "p999(red)"),
+            ),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("p99" to 1.0),
+                Channel.Green to mapOf("p999" to 1.0),
+                Channel.Blue to mapOf("blue" to 1.0),
+            )
+        )
+        assertEquals(0.99, result.getPixel(0, 0, Channel.Red), 2e-3)
+        assertEquals(0.999, result.getPixel(0, 0, Channel.Green), 2e-3)
+    }
+
+    @Test
+    fun `matching a signal to another with percentiles equalizes background and signal level`() {
+        // ha: background 0.1, bright pixels 0.5; oiii is a quarter of the signal above the same background
+        val ha = DoubleArray(1000) { if (it >= 990) 0.5 else 0.1 }
+        val oiii = DoubleArray(1000) { if (it >= 990) 0.2 else 0.1 }
+        val image = MatrixImage(DoubleMatrix.matrixOf(1, 1000, *ha), DoubleMatrix.matrixOf(1, 1000, *oiii), DoubleMatrix.matrixOf(1, 1000, *oiii))
+        val result = image.remapChannels(
+            signals = mapOf(
+                "ha" to SignalSpec(from = mapOf("red" to 1.0)),
+                "oiiiRaw" to SignalSpec(from = mapOf("green" to 1.0)),
+                "oiii" to SignalSpec(expression = "median(ha) + (oiiiRaw - median(oiiiRaw)) * (p999(ha) - median(ha)) / (p999(oiiiRaw) - median(oiiiRaw))"),
+            ),
+            outputWeights = mapOf(
+                Channel.Red to mapOf("ha" to 1.0),
+                Channel.Green to mapOf("oiii" to 1.0),
+                Channel.Blue to mapOf("oiii" to 1.0),
+            )
+        )
+        assertEquals(0.1, result.getPixel(0, 0, Channel.Green), 1e-6)
+        assertEquals(0.5, result.getPixel(999, 0, Channel.Green), 1e-6)
+    }
+
+    @Test
     fun `aggregate min(red) returns image-wide minimum`() {
         val red = DoubleMatrix.matrixOf(1, 3, 0.2, 0.5, 0.8)
         val green = DoubleMatrix.matrixOf(1, 3, 0.0, 0.0, 0.0)

@@ -132,7 +132,7 @@ class AstroProcessConfigTest {
 
     @Test
     fun `StarImageAlgorithm has expected values`() {
-        assertEquals(3, StarImageAlgorithm.values().size)
+        assertEquals(4, StarImageAlgorithm.values().size)
         assertEquals(StarImageAlgorithm.Copy, StarImageAlgorithm.valueOf("Copy"))
         assertEquals(StarImageAlgorithm.Subtract, StarImageAlgorithm.valueOf("Subtract"))
         assertEquals(StarImageAlgorithm.SoftMaskedMultiply, StarImageAlgorithm.valueOf("SoftMaskedMultiply"))
@@ -140,7 +140,7 @@ class AstroProcessConfigTest {
 
     @Test
     fun `MergeAlgorithm has expected values`() {
-        assertEquals(2, MergeAlgorithm.values().size)
+        assertEquals(3, MergeAlgorithm.values().size)
         assertEquals(MergeAlgorithm.LinearSoftBlend, MergeAlgorithm.valueOf("LinearSoftBlend"))
         assertEquals(MergeAlgorithm.AdditiveMerge, MergeAlgorithm.valueOf("AdditiveMerge"))
     }
@@ -153,6 +153,19 @@ class AstroProcessConfigTest {
         assertEquals(InpaintAlgorithm.Erosion, config.inpaint)
         assertEquals(StarImageAlgorithm.Subtract, config.starImageAlgorithm)
         assertEquals(MergeAlgorithm.AdditiveMerge, config.mergeAlgorithm)
+    }
+
+    @Test
+    fun `ExtractStarsConfig starnet settings are optional`() {
+        val config = ExtractStarsConfig()
+        org.junit.jupiter.api.Assertions.assertNull(config.starnetExecutable)
+        assertEquals(256, config.starnetStride)
+        org.junit.jupiter.api.Assertions.assertNull(config.starnetStretch)
+        org.junit.jupiter.api.Assertions.assertNull(config.starsOutputName)
+        assertEquals(MergeAlgorithm.None, MergeAlgorithm.valueOf("None"))
+        assertEquals(MergeMethod.Screen, MergeMethod.valueOf("Screen"))
+        assertEquals(MergeMethod.Add, MergeMethod.valueOf("Add"))
+        assertEquals(StarImageAlgorithm.StarNet, StarImageAlgorithm.valueOf("StarNet"))
     }
 
     @Test
@@ -371,18 +384,18 @@ class AstroProcessConfigTest {
     fun `ProcessConfig deserializes description and version from YAML`() {
         val yaml = Yaml()
         val config = yaml.loadAs(
-            "description: \"My workflow\"\nversion: 2",
+            "description: \"My workflow\"\nversion: 2.10.0",
             ProcessConfig::class.java
         )
         assertEquals("My workflow", config.description)
-        assertEquals(2, config.version)
+        assertEquals("2.10.0", config.version)
     }
 
     @Test
-    fun `ProcessConfig description defaults to null and version defaults to 1`() {
+    fun `ProcessConfig description and version default to null`() {
         val config = ProcessConfig()
         assertNull(config.description)
-        assertEquals(1, config.version)
+        assertNull(config.version)
     }
 
     @Test

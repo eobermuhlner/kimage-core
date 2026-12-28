@@ -48,9 +48,40 @@ quickCount: 3
 | Command | Purpose |
 |---------|---------|
 | `init [<workflow-name>] [--force] [--list]` | Create a tailored configuration file from a workflow (without a workflow name: list the workflows) |
-| `process` | Run the complete processing pipeline |
+| `process [--from-stacked [<name>]]` | Run the complete processing pipeline, or start from the stacked result (see below) |
 | `config` | Show current configuration |
+| `version` | Show the version of the program |
 | `stars` | Analyze star quality and focus |
+| `vignette [<flat directory>]` | Measure the vignette of the flat frames and print it as configuration for sessions without flats (see [Sessions without flats](#sessions-without-flats)) |
+| `archive [--dry-run] [--yes] [--force] [--no-intermediates] [--no-originals]` | Free disk space of a finished target: delete intermediate frames and compress the original FITS frames |
+
+### Starting from the stacked result
+
+The stacked image is the best result to keep: calibrating, aligning and stacking take hours, while the enhance steps
+(stretch, colours, HDR, ...) are what you experiment with.
+
+```sh
+kimage-astro-process process --from-stacked               # the only stacked result
+kimage-astro-process process --from-stacked <name>        # name of the stacked image or of its .json file
+```
+
+`--from-stacked` skips calibrate, normalize, align and stack, reads the stacked image and runs the enhance, output and
+annotate steps with the **current** `kimage-astro-process.yaml`. It needs neither the calibrated, normalized or aligned frames
+(deleted by `archive`) nor the original frames, and it does not run the plate solver again.
+
+Next to each stacked image the stack step writes `<stacked name>.json` with everything that the later steps need:
+the frame count and input count, the tokens of the output names (first input, file name tokens such as `targetName`/`iso`,
+`calibration`, the solved position and `wcs.*`), the plate solve of the reference frame, the size of the reference frame and the
+auto crop rectangle (with the `minCoverage` it was computed with), and the names of the stacked and rejected frames.
+Keep this file together with the stacked image.
+
+- A plain `process` always works from the original frames and recreates a missing `.json` of an existing stacked image
+  (this is also how to create it for a stack made by an earlier version).
+- If several stacked results exist, `--from-stacked` refuses until you name one.
+- Changing `align`, `stack` or `calibrate` settings has no effect with `--from-stacked`: to reprocess everything (for example
+  after updating the program), delete `astro-process/stacked` and `astro-process/enhanced` and run a plain `process`.
+- Changing `stack.autoCrop.minCoverage` is not applied: the stored crop rectangle is used (a warning is logged).
+- It does not work with `stack.perFrame`, which has no stacked result.
 
 ### Log files
 
@@ -60,19 +91,91 @@ Every line in the file starts with a timestamp (`yyyy-MM-dd HH:mm:ss.SSS`).
 Errors that abort processing are logged with their stack trace.
 Each run creates a new file; old log files are never deleted automatically.
 
+The stages that process many frames (calibrate lights, normalize background, align) work on several frames at the same
+time (see [Performance Configuration](#performance-configuration)). To keep the log readable, all lines of one frame are
+written together as one block that starts with a marker line `--- <frame file name> ---` and is written when the frame is
+finished, so blocks of different frames never interleave. The order of the blocks is the order in which the frames finish,
+not the file name order. The line `Processing frames with N threads (...)` at the start of each stage tells how many frames
+run at the same time and why (`requested`, `limited by cores` or `limited by memory`).
+With `performance.threads: 1` the frames are processed one after the other and the log has the old structure without
+block markers. The normalize stage writes two blocks per frame (minimum background pass and normalization), because the
+two passes run one after the other over all frames.
+
+## `archive` Command
+
+`archive` frees disk space for a finished target. Run it in the target's working directory (it reads `kimage-astro-process.yaml`
+and fails with an error and a non-zero exit status if the file does not exist). It does two things, both by default:
+
+1. **Deletes the regenerable intermediate frames** in the configured `calibrate.calibratedOutputDirectory`,
+   `normalizeBackground.outputDirectory` and `align.alignedOutputDirectory`.
+2. **Compresses the original FITS frames in place** (`*.fit`/`*.fits` become `*.fit.gz`/`*.fits.gz`) in the configured
+   `format.inputDirectory` and the `calibrate` bias, dark, flat and darkflat directories.
+
+```sh
+kimage-astro-process archive --dry-run   # show what would be done, change nothing
+kimage-astro-process archive             # show the plan, ask for confirmation, then archive
+kimage-astro-process archive --yes       # no confirmation (for scripts)
+```
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | Lists what would be deleted and compressed and the bytes it would free ("would free"). Changes nothing and asks no confirmation. The numbers equal those of a real run |
+| `--yes` | Skips the confirmation prompt |
+| `--force` | Deletes the intermediates even if the final-result guard refuses |
+| `--no-intermediates` | Does not delete the intermediate directories (only compress originals) |
+| `--no-originals` | Does not compress the original frames (only delete intermediates) |
+
+Without `--yes` the plan is shown and one line is read from standard input; only `y` or `yes` (any case) proceeds.
+Any other answer, or no standard input, aborts without changes and with a non-zero exit status.
+
+### What is deleted and what is kept
+
+- **Deleted:** image frames and their preview files (and `*.transform` files) in the calibrated, normalized and aligned directories;
+  empty directories are removed afterwards.
+- **Kept:** stacked (with its `.json` metadata), enhanced, annotated and output results, the reference plate solve, calibration masters,
+  `stars.yaml` (and any other non-image file) in the aligned directory.
+- **Compressed:** only FITS files directly inside the configured frame directories. TIFF, PNG, JPEG, camera raw files,
+  files that are already `.gz` and files in subdirectories are left unchanged.
+
+After archiving, `process --from-stacked` re-runs the enhance steps from the kept stacked result (see "Starting from the stacked result"); a plain `process` recalibrates, aligns and stacks again from the original frames.
+
+Compressed frames are read directly by the pipeline like uncompressed ones (see `inputImageExtension` and gzip input support),
+so no restore step is needed.
+
+### Safety guarantees
+
+- Each `.gz` is written under a temporary name (`*.gz.tmp`), re-read and compared byte for byte with the original,
+  and only then renamed; the original is deleted last. A failed file keeps its original, is named in the report,
+  and the other files are still processed. A stale `*.gz.tmp` from an interrupted run is overwritten.
+- Only directories whose canonical path lies strictly inside the working directory are touched. Calibration directories in
+  parent directories (shared with other targets), absolute paths outside, and symbolic links leaving the working directory
+  are never modified. Directories configured as `.` or `..` are never deleted.
+- Guard: intermediates are deleted only if the configured output directory contains a file and the configured stacked
+  directory contains a file. Otherwise the message states what is missing and the intermediates are kept; the originals are
+  still compressed. Use `--force` to bypass the guard.
+- Missing directories are skipped. Running the command twice is harmless (the second run reports zero files).
+
+### Report and exit status
+
+One line per action with file count and bytes freed (compression: original minus compressed size), followed by a total.
+The exit status is 0 on success (including nothing to do) and non-zero on a missing configuration file, a refused guard,
+a declined confirmation, or any failed file.
+
 ## `init` Command
 
 `init` selects a workflow template, applies smart detection of your directory's files, and writes `kimage-astro-process.yaml`.
 
 ### Workflow Templates
 
-Six built-in workflow templates are available:
+Eight built-in workflow templates are available:
 
 | Workflow name | Best for |
 |---|---|
 | `osc-broadband` | OSC camera, broadband RGB targets (galaxies, nebulae) — **default** |
 | `osc-narrowband-ha-oiii` | OSC camera, two-band narrowband (HOO palette) |
 | `osc-narrowband-ha-oiii-sii` | OSC camera, three-band narrowband (SHO palette) |
+| `osc-narrowband-ha-oiii-starnet` | Like `osc-narrowband-ha-oiii`, but the stars are separated with StarNet++ (must be installed): small neutral stars, a stretch tuned to the nebula only, and a starless HOO output |
+| `osc-narrowband-ha-oiii-sii-starnet` | Like `osc-narrowband-ha-oiii-sii`, but the stars are separated with StarNet++ (must be installed): small neutral stars on a stretch tuned to the nebula only, and a starless SHO output |
 | `osc-small-object` | OSC camera, small objects — includes crop and drizzle steps |
 | `starless` | Separate star/nebulosity processing with recombination |
 | `mono-rgb` | Mono camera, pre-debayered RGB or luminance frames |
@@ -92,6 +195,8 @@ Templates are extracted to a per-user directory on first use so you can inspect 
 | Galaxies, star clusters, emission nebulae under dark skies | `osc-broadband` ← default |
 | Narrowband with Ha + OIII filters (HOO palette) | `osc-narrowband-ha-oiii` |
 | Narrowband with Ha + OIII + SII filters (SHO palette) | `osc-narrowband-ha-oiii-sii` |
+| Narrowband with Ha + OIII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-starnet` |
+| Narrowband with Ha + OIII + SII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-sii-starnet` |
 | A small/compact target and want 2× resolution via drizzle | `osc-small-object` |
 | Any target where you want to process stars and nebulosity independently | `starless` |
 
@@ -132,10 +237,11 @@ To create your own workflow:
 2. Edit the YAML — any valid `kimage-astro-process.yaml` is a valid workflow file
 3. Use it with `init`: `kimage-astro-process init my-workflow`
 
-The only required field is `description:` (shown by `--list`). Everything else inherits the `osc-broadband` defaults. A minimal custom workflow that only overrides the enhancement steps:
+The required fields are `description:` (shown by `--list`) and `version:` (see [Configuration Version](#configuration-version)). Everything else inherits the `osc-broadband` defaults. A minimal custom workflow that only overrides the enhancement steps:
 
 ```yaml
 description: "My custom workflow"
+version: "4.0.0"
 enhance:
   steps:
     - autoStretch:
@@ -152,6 +258,7 @@ Running `init osc-broadband` writes this pipeline (plus calibrate/align/stack se
 
 ```yaml
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
+version: "4.0.0"
 
 quick: false                    # Set to true for testing (processes quickCount frames only)
 quickCount: 3
@@ -160,7 +267,7 @@ format:
   debayer:
     enabled: true               # Convert Bayer mosaic to RGB
     bayerPattern: RGGB          # Your sensor pattern: RGGB, GRBG, GBRG, BGGR
-  inputImageExtension: fit      # Input format (fit, tif, jpg, png, …)
+  inputImageExtension: fit      # Input format (fit, tif, jpg, png, …); gzip compressed files (*.fit.gz) are read like *.fit
   outputImageExtension: tif     # Intermediate format (tif recommended)
   filenameTokens:               # Extract metadata from structured filenames
     enabled: false              # Set true if filenames encode target/exposure/etc.
@@ -186,14 +293,11 @@ enhance:
       method: Polynomial
       degree: 2
 
-  # Step 3 — White balance: neutralise colour cast before stretching
+  # Step 3 — White balance: make the median star neutral, before stretching
   - whitebalance:
       enabled: true
-      type: Local               # Local (sample corners) or Global (whole image) or Custom
-      fixPoints:
-        type: FourCorners
-        borderDistance: 100     # how far from the edge to sample
-      localMedianRadius: 50
+      type: Stars               # Stars (neutral stars), Local (sample corners), Global (whole image) or Custom
+      minStars: 20              # fewer usable stars: warning, image unchanged
 
   # Step 4 — Linear percentile stretch: lift the black point gently
   - linearPercentile:
@@ -234,7 +338,7 @@ enhance:
       finalSky: 0.02            # spread the result so that the sky ends up here (nearly black)
       finalObject: 0.85         # ... and the object here, using the full range
       finalGamma: 1.35          # darken the mid-tones (1.0 = linear spread, higher = more contrast)
-      finalShoulder: 0.0        # roll the highlights off smoothly instead of clipping (0.0 = from the object level)
+      finalShoulder: 0.6        # roll the highlights off smoothly instead of clipping (0.0 = from the object level)
 
   # Saturation — averaging the exposures reduces the colour
   - saturation:
@@ -264,17 +368,30 @@ output:
 |---|---|---|
 | **Input file extension** | Counts image files by extension; picks the most common | `format.inputImageExtension` |
 | **Light frame subdirectory** | Looks for a `light/` or `lights/` folder (any case) | `format.inputDirectory` |
-| **Calibration directories** | Checks for `bias/biases/`, `dark/darks/`, `flat/flats/`, `darkflat/darkflats/dark_flat/` (case-insensitive) | `calibrate.*Directory` |
+| **Calibration directories** | Checks for `bias/biases/`, `dark/darks/`, `flat/flats/`, `darkflat/darkflats/dark_flat/` (case-insensitive) in the working directory and, if not found there, in its two parent directories | `calibrate.*Directory` |
 | **Bayer pattern** | Reads `BAYERPAT` FITS header from the first light frame | `format.debayer.bayerPattern` |
 | **Debayer on/off** | Disabled for TIFF/PNG/JPEG (already RGB); disabled for 3-channel FITS | `format.debayer.enabled` |
 | **Target name** | Reads `OBJECT` FITS header from the first light frame | `annotate.decorate.title` |
 | **File name tokens** | All light frames have ASIAIR names (`Light_M 42_180.0s_Bin1_533MC_gain100_20261217-002810_144deg_-10.0C_0001`, rotation optional) | `format.filenameTokens.enabled`, `names` |
 
+**Standard layout.** `init` is built for this layout and recognizes only small variations of it:
+
+```
+<session>/
+  bias/  dark/  darkflat/  flat/      shared by all targets of the session (optional)
+  <target>/                           working directory: run init and process here
+    Light_*.fit                       light frames (or in a light/ subdirectory)
+```
+
+The calibration directories may also be inside the target directory, or up to two levels above it (the nearest one wins). Aliases are the plural names and different case (`Flats`, `darks`). Anything else (dated folders such as `2024-08-10 Flat`, `Flat_OFF`) is not guessed: set `calibrate.*Directory` in the configuration yourself.
+
 With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{stackedCount}x_{calibration}`.
+
+**Dual-band filter hint.** `init` cannot read the filter from the files, so it also looks at the stars of the first light frame (debayered, not calibrated). With a dual-band (Ha/OIII) filter, blue and green record the same line, so the blue/green ratio is almost the same for every star while the red/green ratio still changes from star to star. Broadband stars change both. If the stars look like that and you chose a workflow that is not a narrowband one, `init` prints a hint to use `init osc-narrowband-ha-oiii --force` instead. It is only a hint, `init` never switches the workflow by itself, and it can be wrong (it needs at least 30 usable stars). Any problem reading the frame is ignored.
 
 Calibration is never explicitly disabled — the pipeline skips any calibration stage whose directory does not exist. If `init` writes a non-default directory name (e.g. `darkDirectory: darks`), it found that directory on disk; otherwise it writes the default name and the stage is silently skipped when that directory is absent.
 
-If the detection is wrong, just edit `kimage-astro-process.yaml` before running `process`.
+If the detection is wrong, just edit `kimage-astro-process.yaml` before running `process`. If `process` finds no light frames (wrong `format.inputImageExtension` or `format.inputDirectory`, or `init` run in the wrong directory) it stops with an error message and exit code 1.
 
 ## Basic Workflow
 
@@ -313,7 +430,7 @@ The most important settings you might want to change:
 ```yaml
 format:
   inputImageExtension: "fit"    # Your image format (fit, tif, jpg, etc.)
-  inputDirectory: "."           # Where your images are located
+  inputDirectory: "."           # Where your light frames are located, relative to the working directory
 ```
 
 ### Calibration Frames
@@ -346,6 +463,10 @@ align:
     minSnrRatio: 0.5            # Reject frames with a star SNR below 50% of the median SNR (clouds, haze, bright sky)
 ```
 Run `kimage-astro-process stars` to see which frames would be rejected and why.
+During `process` the log lists all frames sorted by score, each rated `pass` or `REJECTED: <reason>`.
+The calibrated preview image of a rejected frame is renamed to `<name>_preview_REJECTED.jpg`
+(and back to `<name>_preview.jpg` if a later run accepts it), so the rejected frames can be checked visually
+in `astro-process/calibrated/` by sorting or searching for `REJECTED`.
 Only put frames of the same target, filter and exposure time into one session, otherwise a whole group may be rejected
 (e.g. the short exposures for having fewer stars).
 
@@ -530,6 +651,20 @@ Typical range is 0.05 (dark/subtle) to 0.3 (bright). The subsequent `sigmoid` st
 
 - Enable quick mode: `quick: true, quickCount: 3`
 - Reduce `maxStars` to 50
+- Calibration, background normalization, alignment and the star quality analysis process several frames at the same time.
+  Check the line `Processing frames with N threads (...)` in the log: if it says `limited by memory` give the program
+  more memory (see below) to use more cores. If the disk is slow, more threads do not help.
+
+**Problem: `WARNING: Processing frames with N threads (limited by memory, M wanted)`**
+
+Every frame in flight needs several copies of the image in memory (alignment needs the most, 24 copies counted: 17 measured plus headroom for the garbage collector, because the
+star finding auto stretch boxes every pixel). The default heap of the JVM is a quarter of the physical memory. Raise it with
+the environment variable `JAVA_OPTS` of the start script (`KIMAGE_ASTRO_PROCESS_OPTS` works too):
+```sh
+JAVA_OPTS=-Xmx24g kimage-astro-process process
+```
+Use `performance.threads: 1` to go back to one frame at a time if the machine runs out of memory anyway.
+The enhancement of `stack.perFrame` (one enhancement per aligned frame) is not parallelised, only the calibrate, normalize and align stages before it.
 
 **Problem: Stacking runs out of disk space in system temp**
 
@@ -579,24 +714,23 @@ The software automatically skips steps where output files already exist, so dele
 ```sh
 kimage-astro-process stars
 ```
-Each line shows the star quality of a frame, measured on the linear data (the green pixels if `format.debayer` is enabled). Example:
+The frames are listed sorted by descending score, with the rating `pass` or `REJECTED: <reason>`. Example:
 ```
-light001.fit : FWHM 3.28 px, roundness 0.91, 5148 stars (100 measured), SNR 454.0, background 0.0957, noise 0.00181, score 0.2761  <- best
+ 1. light001 : score 0.2761, FWHM 3.28 px, roundness 0.91, 5148 stars, SNR 454.0  pass
+ 2. light042 : score 0.1200, FWHM 6.50 px, roundness 0.80, 6012 stars, SNR 380.0  REJECTED: FWHM 6.50 > 1.80 x median FWHM 3.46
 ```
+The star quality is measured on the linear data (the green pixels if `format.debayer` is enabled).
 - **FWHM**: median full width at half maximum of the 100 brightest isolated, unsaturated stars, in pixels (lower = sharper)
 - **roundness**: median ratio of minor to major star axis (1.0 = round, lower = elongated by tracking errors or wind)
 - **stars**: number of stars at least 5 sigma above the background (drops with clouds, haze or bright sky)
 - **SNR**, **background**, **noise**: median star signal to noise ratio, background level and background noise
 - **score**: roundness / FWHM (higher is better)
 
-The best frame is marked; `align.reference: Best` uses the same selection for the alignment reference.
-Frames that `align.reject` would reject are marked with the reason, for example:
-```
-light042.fit : FWHM 6.50 px, roundness 0.80, 6012 stars (100 measured), ...  <- rejected: FWHM 6.50 > 1.80 x median FWHM 3.46
-```
+The best frame is logged after the list; `align.reference: Best` uses the same selection for the alignment reference.
+Note that the score only measures sharpness and roundness: frames rejected because of clouds or haze (low SNR or star count) can still have a good score.
 
 **Best Practices:**
-- **Use Good Calibration Frames** - Quality bias, dark, and flat frames make a huge difference
+- **Use Good Calibration Frames** - Quality bias, dark, and flat frames make a huge difference; never use flats without bias frames or `calibrate.blackLevel`
 - **Quick Mode for Testing** - Set `quick: true` to process just 3 images while experimenting
 - **Check the Max File** - The stacked `max` file in `astro-process/stacked/` reveals alignment problems - look for elongated or streaky stars
 - **Default Settings Work Well** - The included enhancement pipeline handles most cases automatically
@@ -605,7 +739,7 @@ light042.fit : FWHM 6.50 px, roundness 0.80, 6012 stars (100 measured), ...  <- 
 ## How It Works
 
 The software automatically handles these steps:
-1. **Calibration** - Subtracts bias and dark current; divides by the normalized (darkflat- or bias-subtracted) flat
+1. **Calibration** - Subtracts bias and dark current; divides by the normalized (darkflat- or bias-subtracted) flat, or by a measured vignette curve
 2. **Alignment** - Uses star positions to align all images
 3. **Stacking** - Combines aligned images (reduces noise)
 4. **Enhancement** - Applies contrast stretching, noise reduction, color balance
@@ -743,7 +877,7 @@ enhance:
         factor: 2.0                              # FwhmEllipse / GaussianPsfFit: radius multiplier × FWHM
         softMaskBlurRadius: 5                    # Gaussian feather radius applied to all mask algorithms
         inpaint: Erosion                         # Background fill: None | Annulus | Erosion | Polynomial | RBF | Telea
-        starImageAlgorithm: Subtract             # Star image creation: Copy | Subtract | SoftMaskedMultiply
+        starImageAlgorithm: Subtract             # Star image creation: Copy | Subtract | SoftMaskedMultiply | StarNet
         mergeAlgorithm: AdditiveMerge            # Branch merge: LinearSoftBlend | AdditiveMerge
         starThreshold: 0.2                       # findStars threshold (FwhmEllipse / GaussianPsfFit / RegionGrowing)
         channel: Gray                            # Channel for star detection / mask computation
@@ -787,6 +921,52 @@ enhance:
 | `Copy` | Legacy method: copy star pixels only (hard edges, zero elsewhere) |
 | `Subtract` | Subtract inpainted background from original (default) |
 | `SoftMaskedMultiply` | Multiply original by soft star mask (feathered edges) |
+| `StarNet` | Remove the stars with the external [StarNet++](https://www.starnetastro.com/) program: the background is the starless image, the star image is `original − starless`. Needs no star mask or `findStars`. Params: `starnetExecutable`, `starnetStride` |
+
+**Using StarNet++:** install the StarNet++ command line version (v2, 16 bit TIFF, needs a CPU with AVX) and make `starnet++` available on the `PATH`, or set `starnetExecutable` to the full path of the executable (for example `C:/Apps/StarNetv2CLI_Win/starnet++.exe`). StarNet++ loads its network weights from the directory of its executable, so `kimage` starts it there. The run fails at the start (before calibrating) with an error if a step needs StarNet++ and it is not found. StarNet++ works best on a stretched (non-linear) image: either place `extractStars` after the stretch, or use it on linear data with `starnetStretch` (see below). `starnetStride` (default 256) is the tile stride; a smaller value is slower but reduces tile seams.
+
+**StarNet++ on linear data:** StarNet++ removes too much from a linear image (dark rings and holes in the star cores). Set `starnetStretch` (for example `0.25`) to stretch the image temporarily so that its median becomes that value; the stretch is undone on the starless result, so the split stays linear and `star image = original − starless` is exact. An image that is already brighter than that is not stretched. Default: no stretch. `starMaskAlgorithm` is only used if `mergeAlgorithm` is `LinearSoftBlend`.
+
+```yaml
+    - extractStars:
+        starImageAlgorithm: StarNet
+        # starnetExecutable: C:/Apps/StarNetv2CLI_Win/starnet++.exe   # optional, default: starnet++ on the PATH
+        starsBranch:
+          steps:
+            - saturation: { factor: 0.5 }
+```
+
+**Same stars on every palette, and starless outputs.** `extractStars` can run once in the common steps and keep the stars aside: with `mergeAlgorithm: None` it returns only the processed starless image, and `starsOutputName` stores the processed stars under a name. The branches then work on the starless image only (so palette formulas never touch the stars), and a `mergeWith` step puts the stars back at the end. Nested branches give both a starless and a with-stars output of every palette. StarNet++ runs once. The stars are also written to `astro-process/enhanced/registry/<name>`, so a resumed run finds them again.
+
+```yaml
+enhance:
+  steps:
+    - removeBackground: { method: Polynomial, degree: 2 }   # linear steps first
+    - extractStars:
+        starImageAlgorithm: StarNet
+        starnetStretch: 0.25               # StarNet++ needs a stretched image, the result is linear again
+        mergeAlgorithm: None               # return the starless image
+        starsOutputName: stars
+        starsBranch:
+          steps:
+            - arcsinh: { beta: 1500 }      # gentle stretch: small stars, not overblown
+            - saturation: { factor: 0.3 } # dual-band star colours carry little information, desaturate them
+        backgroundBranch:
+          steps:
+            - targetStretch: { targetBackground: 0.15, targetHighlight: 0.9 }
+            - reduceNoise: { thresholds: [0.03, 0.01, 0.003] }
+  branches:
+    - name: HOO
+      steps:
+        - remapChannels: { red: { red: 1.0 }, green: { green: 0.5, blue: 0.5 }, blue: { green: 0.5, blue: 0.5 } }
+      branches:
+        - name: starless                    # output: HOO_starless
+          outputName: HOO_starless
+        - name: stars                       # output: HOO
+          outputName: HOO
+          steps:
+            - mergeWith: { image: stars, method: Screen }
+```
 
 **`mergeAlgorithm` options:**
 
@@ -794,6 +974,7 @@ enhance:
 |---|---|
 | `LinearSoftBlend` | Blend branches using soft star mask (default) |
 | `AdditiveMerge` | Add processed background + stars (no mask needed, faster) |
+| `None` | Do not merge: the step returns the processed background (the starless image) only. Use it with `starsOutputName` to put the stars back later |
 
 Star positions are read from `astro-process/aligned/stars.yaml` (written after alignment). If that file does not exist, `findStars` runs on the stacked image.
 
@@ -967,6 +1148,25 @@ enhance:
 
 Signal values are clamped to [0, 1] after the transform; output channel values are clamped again after mixing. `remapChannels` is most effective before stretching, while channel data is still linear.
 
+**Balance Ha and OIII before stretching.** On most OSC cameras Ha is several times stronger than OIII. If the weaker signal is not scaled up, the HOO result is a red image with noisy cyan stars, and a stretch that is bright enough for the OIII clips the Ha core. The `osc-narrowband-ha-oiii` workflow therefore matches the OIII signal to Ha on the linear data (background and bright pixels), stretches once with `targetStretch` and derives the other palettes (`Ha`, `Oiii`, `Sii ...`, `SHO ...`) from the balanced and stretched image:
+
+```yaml
+enhance:
+  steps:
+    - removeBackground: { method: Polynomial, degree: 2 }
+    - remapChannels:
+        signals:
+          ha:      { from: { red: 1.0 } }
+          oiiiRaw: { from: { green: 0.7, blue: 0.3 } }
+          oiii:
+            expression: "median(ha) + (oiiiRaw - median(oiiiRaw)) * (p999(ha) - median(ha)) / (p999(oiiiRaw) - median(oiiiRaw))"
+        red:   { ha: 1.0 }
+        green: { oiii: 1.0 }
+        blue:  { oiii: 1.0 }
+    - targetStretch: { look: Natural, targetBackground: 0.15, targetHighlight: 0.9 }
+    - saturation: { factor: 2.0 }
+```
+
 **Exposure-Bracket HDR**
 ```yaml
 sources:
@@ -990,20 +1190,20 @@ Exposure time is read from the FITS `EXPTIME` header. Files without this header 
 ```yaml
 sources:
   - name: "night1"
-    calibrate: { inputDir: "night1/" }
+    format: { inputDirectory: "night1/" }
   - name: "night2"
-    calibrate: { inputDir: "night2/" }
+    format: { inputDirectory: "night2/" }
 
 enhance:
   steps:
     - stackSources:
         images: ["night1", "night2"]
-        algorithm: WeightedAverage
+        algorithm: Average
         weights: [0.6, 0.4]
     - sigmoid: { midpoint: 0.3, strength: 1.0 }
 ```
 
-`stackSources` uses any existing stacking algorithm and optional per-source weights. If `outputName` is set, the result is also stored in the registry under that name for later reference by other steps.
+`stackSources` uses any existing stacking algorithm. The optional `weights` (one per image, only their ratio matters) work with `Average`, `SigmaClipAverage`, `SigmaWinsorizeAverage` and `WinsorizedSigmaClipAverage`; with other algorithms they are ignored with a warning. If `outputName` is set, the result is also stored in the registry under that name for later reference by other steps.
 
 ---
 
@@ -1028,8 +1228,55 @@ For power users, the software also supports:
 
 ### Top-Level Configuration
 ```yaml
+version: "4.0.0"            # Version of kimage-astro-process this file was written for (see below)
 quick: false                 # Enable quick mode (process limited images)
 quickCount: 3               # Number of images to process in quick mode
+performance:
+  threads: 0                # Frames processed at the same time (0 = automatic)
+```
+
+#### Configuration Version
+
+The program and its configuration share one [semantic version](https://semver.org) (`kimage-astro-process version` shows it).
+All commands that read `kimage-astro-process.yaml` check its `version` first, and `init` checks the workflow template:
+
+| `version` of the file | Result |
+|---|---|
+| Same major version, not newer than the program | Accepted |
+| Older major version | Fails and prints all changes since that version |
+| Newer major or minor version than the program | Fails, upgrade the program |
+| Missing, or `1` | Treated as `1.0.0` |
+
+If the check fails for an older file, review the printed changes, adapt the file if needed and set `version` to the
+printed version. The check does not look at which settings the file uses, so some changes may not affect you.
+
+The major version is increased if a key is removed, renamed or changes its meaning, or if a default value changes.
+The changes of all versions are listed in `src/main/resources/version-history.yaml`.
+
+### Performance Configuration
+```yaml
+performance:
+  threads: 0                # 0 = automatic, 1 = one frame at a time, n = n frames at the same time
+```
+
+`threads` is the number of frames processed at the same time in the stages calibrate lights, normalize background (both
+passes), align and in the star quality analysis (used by `stars`, frame rejection, frame weighting and `align.reference: Best`).
+The master frames, the stacking and the enhancement steps are not affected. The results are identical for every number of
+threads. Range: `0` or greater.
+
+- `0` (default, also if the section is missing) uses one thread per processor core, but never more than the memory allows.
+- `1` processes one frame at a time (the behaviour before version 2.4.0).
+- `n` requests `n` threads; this is also reduced if the memory is too small.
+
+Every frame in flight needs several copies of the image in memory. The program estimates this from the size of the first
+frame and the heap size (`Runtime.maxMemory()`). If the heap is too small the number of threads is reduced and the log
+contains a line `WARNING: Processing frames with N threads (limited by memory, M wanted)`; the run never fails because of this decision.
+The log states the number of threads and what limited it.
+
+The installed start script sets no `-Xmx`, so the JVM default of a quarter of the physical memory applies.
+Give the program more memory with the environment variable `JAVA_OPTS` (`KIMAGE_ASTRO_PROCESS_OPTS` works too), for example:
+```sh
+JAVA_OPTS=-Xmx24g kimage-astro-process process
 ```
 
 ### Target Configuration
@@ -1053,8 +1300,9 @@ platesolve:
 #### Solver Types
 - **Astap**: Uses the external `astap_cli` tool (industry standard).
 - **Internal**: A native Kotlin solver.
-  - Automatically downloads star data from **Gaia DR3** via the VizieR API.
+  - Automatically downloads star data from **Gaia DR3** via the VizieR API (CDS server first, the Harvard mirror if it fails).
   - Caches star catalog data locally in `~/.kimage-astro-process/star-catalog/`.
+  - Requests only the brighter stars (Gaia G < 15) and searches in a radius of 0.75 * `target.fov` around the target position (2 degrees without `target.fov`): set `target.fov` to the field of view of the image in degrees.
   - Uses gnomonic projection and robust quad-based pattern matching.
 - **Custom**: Placeholder for user-defined external solvers.
 
@@ -1066,6 +1314,10 @@ is used to automatically mark deep sky objects from the NGC catalog in annotated
   in degrees, or looked up from `target.name`) is passed to ASTAP as search hint, `target.fov` as field of view (`-fov`).
 - The solution is written to `astro-process/reference.wcs`. It is recomputed on every run; a solution from a previous
   run is never used, so if solving fails (or `platesolve.enabled` is `false`) no WCS is available.
+- ASTAP solves a TIFF copy of the reference frame, so the result does not depend on the format of the input frames
+  (ASTAP numbers the pixels differently for FITS and TIFF files). `astro-process/reference.wcs` is the raw solution
+  of ASTAP; the WCS that the pipeline uses (stack metadata, annotated `.wcs` files) is converted to the pixel coordinates
+  of the image: origin at the top left, pixels counted from 0, `y` increasing downwards.
 - The WCS follows the geometry of the image: it is adjusted for drizzle (`stack.drizzle.scale`, `stack.drizzle.crop`)
   and for the `crop`, `rotate` and `scale` enhance steps, separately for every branch.
   If another enhance step changes the image size, or `enhance.input` selects another source, the WCS is dropped.
@@ -1077,7 +1329,8 @@ is used to automatically mark deep sky objects from the NGC catalog in annotated
 format:
   inputImageExtension: "fit"    # Input file extension (fit, tif, jpg, png, etc.)
   outputImageExtension: "tif"   # Intermediate file extension
-  inputDirectory: "."           # Directory containing input images
+  inputDirectory: "."           # Directory containing the light frames, relative to the working directory
+                                # (calibration directories and outputs stay relative to the working directory)
   minExposureSeconds: null      # Include only FITS files with EXPTIME >= this value
   maxExposureSeconds: null      # Include only FITS files with EXPTIME <= this value
                                 # (files without EXPTIME header are always included)
@@ -1130,9 +1383,17 @@ calibrate:
                                 # With a bias master only (dark - bias) is scaled; without bias the whole dark is scaled.
   pedestal: 0.01                # Offset added to the lights if a bias or dark is subtracted, so that the noise
                                 # of a faint background is not clipped at 0 (set 0.0 to disable)
+  blackLevel: null              # Constant offset of the camera (0.0 to < 1.0), used like a bias if there are no bias frames.
+                                # Important if you use flats or vignette without bias or dark frames (see below)
+  vignette:                     # Correct the darkening towards the corners without flats (ignored if there is a flat)
+    enabled: false              # Measure the values with the command: kimage-astro-process vignette
+    centerX: 0.5                # Center of the vignette relative to the image width (0.0 to 1.0, 0.5 = middle)
+    centerY: 0.5                # Center of the vignette relative to the image height (0.0 to 1.0, 0.5 = middle)
+    quadratic: 0.0              # Brightness = 1 + quadratic * r^2 + quartic * r^4, as measured by the command;
+    quartic: 0.0                # r is the distance from the center, 1 = half of the image diagonal
   calibratedOutputDirectory: "astro-process/calibrated" # Output directory for calibrated images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each calibrated file
-    enabled: true              # Set false to suppress preview generation entirely
+    enabled: false             # Set true to write a preview (default: false)
     shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
     targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
     perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
@@ -1142,9 +1403,47 @@ calibrate:
 
 Calibration math (all master frames are median stacks):
 
-- **Master flat** = `(flat − darkflat) / mean`, per channel. If there is no darkflat, the bias is subtracted instead (a darkflat already contains the bias, so both are never subtracted).
+- **Master flat** = `(flat − darkflat) / mean`, per channel. If there is no darkflat, the bias (or `blackLevel`) is subtracted instead (a darkflat already contains the bias, so both are never subtracted).
 - **Calibrated light** = `(light − bias − (dark − bias) × darkScalingFactor) / masterFlat`. The master dark is assumed to contain the bias. Without a bias master this becomes `(light − dark × darkScalingFactor) / masterFlat`. With `darkskip: true` the dark term is omitted.
+- Without a bias master, `blackLevel` is used in its place in all these formulas.
+- With `vignette.enabled: true` and no flat, the light is divided by the radial curve instead of the master flat.
 - Pixels where the master flat is zero or negative are left undivided. The result is clamped to [0, 1].
+
+#### Flats without bias frames
+
+Cameras add a constant offset to every pixel. It is not light and therefore not darkened by the optics. If it is not
+subtracted, dividing by a flat (or by `vignette`) makes the corners too bright, and usually coloured (for example purple).
+A warning is printed in this case. Add bias frames, or set `calibrate.blackLevel` to the median of a bias frame taken with the
+same camera, gain and offset, for example `0.0427` for an ASI533MC at gain 100 and offset 70. The `vignette` command prints
+the value if it finds bias frames. (In a program that shows 16 bit values, divide the median by 65535.)
+
+#### Sessions without flats
+
+The vignette of a telescope and camera hardly changes, so it can be measured once and used for sessions without flats:
+
+1. In a directory with a `flat` and a `bias` directory (taken with the same telescope, reducer and camera), run
+   `kimage-astro-process vignette`, or `kimage-astro-process vignette <flat directory>`. Like `process` it stores the master frames in
+   these directories.
+2. Copy the printed `calibrate` section into the `kimage-astro-process.yaml` of the session without flats:
+
+   ```yaml
+   calibrate:
+     blackLevel: 0.0427
+     vignette:
+       enabled: true
+       centerX: 0.5269
+       centerY: 0.6575
+       quadratic: -0.2523
+       quartic: 0.0708
+   ```
+
+3. If the session was already processed, delete its `astro-process` directory: finished frames are not calibrated again
+   when these settings change.
+
+- Matching flats are better: the curve does not correct dust, and it is the same for all colours.
+- The values are only valid for the same telescope, reducer, camera and camera orientation in the drawtube. The command warns
+  if the flat is not radial or if its colours darken differently.
+- Light pollution and moonlight are not vignetting: keep a `removeBackground` step.
 
 ### Background Correction Configuration
 Runs on calibrated frames before alignment. Combines level equalization across frames and per-frame gradient removal.
@@ -1182,17 +1481,17 @@ align:
                                 # Lanczos3 (default) and Bicubic keep stars sharper than Bilinear, which softens them,
                                 # most noticeable with undersampled data (short focal length, large pixels).
                                 # Both are clamped to the 4 nearest pixels, so bright stars get no dark rings.
+  starSeparation: 10.0          # Maximum radius (pixels) to merge duplicate detections of one star (saturated stars)
+  maxScaleDeviation: 0.01       # Frames whose scale differs more than 1% from the reference are not aligned
+  minMatchFraction: 0.3         # Reject frames where fewer than 30% of the stars match the reference
   alignedOutputDirectory: "astro-process/aligned" # Output directory for aligned images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each aligned file
-    enabled: true              # Set false to suppress preview generation entirely
+    enabled: false             # Set true to write a preview (default: false)
     shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
     targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
     perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
                                # Preview files are named: {stem}_preview.jpg
                                # Skip logic: if the preview already exists it is not overwritten
-                               # To disable preview generation entirely:
-                               #   autoStretchPreview:
-                               #     enabled: false
 ```
 
 All frames are aligned to the reference frame, so it defines the geometry of the stacked image, and it is the frame
@@ -1208,6 +1507,20 @@ Nothing is rejected with fewer than 3 frames, if the frames have too few measura
 or if every frame would be rejected.
 The star quality is cached in `astro-process/aligned/frame-quality.tsv` (reanalyzed if a frame changes) and the accepted
 frames are remembered in `astro-process/aligned/frames.txt`; if the accepted frames change, the stack is recomputed.
+
+Frames that cannot be aligned (too few matching stars, e.g. clouds) are not stacked. They are remembered in
+`astro-process/aligned/failed.txt`, so later runs skip them instead of trying again. They are tried again if `starThreshold`,
+`maxStars` or `positionTolerance` change, if the reference frame changes, if the frame itself is recreated, or if you delete
+`failed.txt`.
+
+Saturated stars often produce several detections each. They are merged before alignment (`starSeparation`), otherwise the
+duplicates give wrong alignments a high score. After aligning, the fraction of stars that match the reference
+is checked: frames below `minMatchFraction` are rejected (and not stacked) instead of being stacked misaligned.
+A meridian flip (rotation by 180 degrees) is aligned normally; rotation and scale are only reported.
+`astro-process/aligned/alignment-report.tsv` lists for every frame the status (`reference`, `aligned`, `rejected`, `failed`,
+`skipped`), the matched stars, the match fraction, rotation, scale, translation and the reason for a rejection.
+The alignment settings and algorithm version are remembered in `astro-process/aligned/alignment-settings.txt`;
+if they change (or after a program update changes the alignment algorithm) all frames are aligned again.
 
 ### Stacking Configuration
 ```yaml
@@ -1253,15 +1566,12 @@ stack:
                                 #   2000000000   – 2 GB
                                 #   10000000000  – 10 GB
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each stacked file
-    enabled: true              # Set false to suppress preview generation entirely
+    enabled: false             # Set true to write a preview (default: false; the init templates enable it for stack)
     shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
     targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
     perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
                                # Preview files are named: {stem}_preview.jpg
                                # Skip logic: if the preview already exists it is not overwritten
-                               # To disable preview generation entirely:
-                               #   autoStretchPreview:
-                               #     enabled: false
   autoCrop:                     # Remove the ragged borders left by alignment
     enabled: false              # Set true to activate
     minCoverage: 1.0            # Fraction of frames that must cover each pixel (0.0-1.0]:
@@ -1371,7 +1681,7 @@ enhance:
     # White Balance Step
     - whitebalance:
         enabled: true
-        type: "Local"           # Global, Local, Custom
+        type: "Local"           # Global, Local, Custom, Stars (neutral stars, use it after removeBackground and before stretching)
         fixPoints:              # Fix points for local white balance
           type: "FourCorners"   # Grid, FourCorners, EightCorners, Custom
           borderDistance: 100   # Distance from image border
@@ -1379,10 +1689,13 @@ enhance:
           customPoints: []      # Custom point coordinates (for Custom type)
         localMedianRadius: 50   # Radius for local median calculation
         valueRangeMin: 0.0      # Minimum value range for white balance
-        valueRangeMax: 0.9      # Maximum value range for white balance
+        valueRangeMax: 0.9      # Maximum value range for white balance (for Stars: saturation limit, fraction of the channel maximum)
         customRed: 1.0          # Custom red multiplier (for Custom type)
         customGreen: 1.0        # Custom green multiplier (for Custom type)
         customBlue: 1.0         # Custom blue multiplier (for Custom type)
+        minStars: 20            # Fewer usable stars: warning, image unchanged (for Stars type, >= 1)
+        starSigma: 10.0         # Star detection limit in multiples of the background noise (for Stars type, > 0)
+        starApertureRadius: 3   # Half size of the square in which a star is measured, 3 = 7x7 pixels (for Stars type, 1-20)
     # Background Removal Step
     - removeBackground:
         fixPoints:              # Fix points for background sampling
@@ -1487,7 +1800,15 @@ annotate:
     subtitle: "{stackedCount}x{exposureTime}" # Subtitle (supports tokens)
     text: "Object Description"  # Additional text
     colorTheme: "Cyan"          # White, Cyan, Red, Green, Blue
-    grid: false                 # Overlay a coordinate grid on the image
+    grid: false                 # Same as coordinates.grid (kept for older configurations)
+    coordinates:                # Coordinate grid (needs a plate solved image)
+      grid: false               # Overlay a RA/Dec grid on the image
+      spacing: 0.0              # Grid spacing in degrees (0 = automatic, adapted to the field of view)
+      ticks: false              # Short tick marks where the grid lines cross the image border
+      labels: false             # RA/Dec labels at the image border (enlarges the margin)
+      scaleBar: false           # Angular scale bar in a corner of the image
+      scaleBarLength: 0.0       # Length of the scale bar in degrees (0 = automatic round value)
+      scaleBarPosition: "BottomLeft" # BottomLeft, BottomRight, TopLeft, TopRight
     platesolveMarkers:          # Auto-markers from plate solve results
       enabled: true             # Whether to add markers for detected objects
       magnitude: 10.0           # Only show objects brighter than this magnitude
@@ -1532,6 +1853,50 @@ annotate:
           y: 20                 # Y coordinate
           text: "Hello World"   # Text to draw (supports tokens)
 ```
+
+### Coordinate Grid, Ticks, Labels and Scale Bar
+
+`annotate.decorate.coordinates` draws the sky coordinates (RA/Dec) and the angular size onto the annotated image.
+It has four independent parts that can be combined freely:
+
+| Key | Effect |
+|---|---|
+| `grid` | Thin lines of constant RA and Dec across the image. |
+| `ticks` | Short marks at the image border where the grid lines cross it. |
+| `labels` | The RA/Dec value of each line, written next to the border. The margin around the image is enlarged to make room. |
+| `scaleBar` | A bar in a corner of the image with the angle it covers, for example `10′`, to judge sizes on the sky. |
+
+For example, to get only labelled ticks at the border without lines across the image:
+
+```yaml
+annotate:
+  enabled: true
+  decorate:
+    enabled: true
+    coordinates:
+      ticks: true
+      labels: true
+```
+
+Requirements and behaviour:
+
+- The image must be plate solved (see Platesolve Configuration) and `annotate.decorate.enabled` must be `true`.
+  Without a plate solution nothing is drawn (the title, markers etc. are still created).
+- `spacing: 0` (the default) chooses the spacing from the field of view, aiming at about 5 lines across the image.
+  RA lines are placed at round steps of hours, minutes or seconds, Dec lines at round steps of degrees, arcminutes or arcseconds.
+  A `spacing` greater than 0 (in degrees) is used exactly for the Dec lines. The RA lines use the round time step that is
+  closest to the same angular distance at the declination of the image center, so the grid cells stay roughly square.
+- The labels show only as much precision as the spacing needs, for example `5h35m` and `-5°30′`, or `5h35m20s` and `-5°00′20″` for a fine grid.
+  Dec labels are on the left border and RA labels on the bottom border. In a rotated image, a line that does not reach
+  that border is labelled at the border it does cross (right or top).
+- Lines never wrap around the sky: parts of the sky that cannot be shown (more than 90° from the image center) are not drawn.
+  This also works for images that contain a celestial pole or cross RA 0h.
+- The scale bar is placed in the image corner given by `scaleBarPosition` and does not change the size of the image.
+  With `scaleBarLength: 0` its length is a round angle (arcseconds, arcminutes or degrees) that covers about a fifth of the image width;
+  a `scaleBarLength` greater than 0 (in degrees) is used exactly. The bar is omitted if it would cover more than 90% of the image width.
+  The length is measured on the sky at the image center, so it does not depend on the rotation of the image.
+- The colors follow `colorTheme`.
+- `annotate.decorate.grid: true` from older configurations still works and is the same as `coordinates.grid: true`.
 
 ### Output Configuration
 ```yaml
@@ -1593,6 +1958,98 @@ The enhancement pipeline supports these step types (use exactly one per step):
   ```
 
 - **`whitebalance`** - Apply color correction
+
+  Selected with `type`:
+  - `Global` (default): makes the median of the whole image neutral, using the values between `valueRangeMin` and `valueRangeMax`.
+  - `Local`: makes the median around the `fixPoints` neutral, usually the sky in the corners.
+  - `Custom`: multiplies the channels by `customRed`, `customGreen` and `customBlue`.
+  - `Stars`: makes the median star neutral. The light above the sky level is multiplied in every channel, the sky keeps its level and color.
+  - `Catalog`: calibrates the star colors with the colors of the same stars in the Gaia DR3 catalog (needs a plate solved image and the catalog from the network or the cache, see below). Without plate solution, or without catalog stars, a warning is logged and the image is not changed.
+
+  `Stars` needs a linear image without background gradients: use it after `removeBackground` and before the first stretch.
+
+  ```yaml
+  - removeBackground: { method: Polynomial, degree: 2 }
+  - whitebalance:
+      type: Stars
+      minStars: 20           # at least this many usable stars are required (>= 1)
+      starSigma: 10.0        # detection limit in multiples of the background noise (> 0); lower it to find fainter stars
+      starApertureRadius: 3  # half size of the measured square (1-20), 3 = 7x7 pixels; raise it for large stars (oversampled or drizzled images)
+      valueRangeMax: 0.9     # ignore stars with a pixel above this fraction of the channel maximum (saturated)
+  - linearPercentile: { minPercentile: 0.0001, maxPercentile: 0.9999 }
+  ```
+
+  The average star is assumed to be neutral: a hot star stays bluish and a cool star reddish, but the color of a field that is
+  dominated by a young blue cluster or by stars reddened by dust is pulled towards neutral.
+  Galaxies and nebulae are corrected with the same gains as the stars.
+
+  At most the 2000 brightest stars are measured. These stars are ignored:
+  - saturated stars (`valueRangeMax`), stars too close to the image border and stars without light in one of the channels
+  - faint stars (`starSigma`), because of their noise
+  - stars whose color is far from the median (more than 2.5 sigma), such as very red stars or blended objects
+
+  The sky level is measured in the darkest quarter of the image, so that a large nebula is not mistaken for sky.
+  Saturated star cores become white: the color fades out where all channels are above `valueRangeMax` times their maximum.
+
+  With fewer than `minStars` usable stars, or without red, green and blue channels, a warning is logged and processing continues with the unchanged image.
+  Lower `minStars` to calibrate with fewer stars at your own risk.
+
+  The log shows the number of used stars, their median color and the applied gains (the smallest gain is always 1):
+
+  ```
+  Star colours: 262 stars, median R/G 1.039, B/G 0.511 -> gains red 1.000, green 1.039, blue 2.036
+  ```
+
+  To process several images identically, use the logged gains as `customRed`, `customGreen` and `customBlue` of the type `Custom`.
+  `Custom` multiplies the whole value including the sky, which would color the sky. Remove the sky completely before with `offset: 0.0`
+  (as below), or add another `removeBackground` after the `Custom` step:
+
+  ```yaml
+  - removeBackground: { method: Polynomial, degree: 2, offset: 0.0 }
+  - whitebalance: { type: Custom, customRed: 1.0, customGreen: 1.039, customBlue: 2.036 }
+  ```
+
+  **`Catalog`** does not assume that the average star is neutral: it looks up the stars of the image in the Gaia DR3 catalog
+  (VizieR `I/355/gaiadr3`), converts the catalog color BP-RP of each star into the colors that a typical RGB sensor should record,
+  and fits the gains for red and blue (relative to green) that bring the measured star colors to these expected colors.
+  A field full of blue or red stars therefore keeps its true colors. As with `Stars`, the light above the sky level is multiplied,
+  the sky keeps its level and color, so use it on a linear image without background gradients (after `removeBackground`, before the first stretch).
+
+  ```yaml
+  - removeBackground: { method: Polynomial, degree: 2 }
+  - whitebalance:
+      type: Catalog
+      minStars: 20                # at least this many matched stars are required (>= 1)
+      catalogMinMagnitude: 8.0    # brightest Gaia G magnitude that is used (brighter stars are usually saturated)
+      catalogMaxMagnitude: 17.0   # faintest Gaia G magnitude that is used (fainter stars are noisy)
+      catalogMatchRadius: 3.0     # maximal distance in pixels between a detected star and its catalog position (> 0)
+      catalogClippingSigma: 2.5   # matched stars whose color is farther than this many sigma from the median are ignored (> 0)
+      starSigma: 10.0             # detection limit in multiples of the background noise (> 0)
+      starApertureRadius: 3       # half size of the measured square (1-20), 3 = 7x7 pixels
+      valueRangeMax: 0.9          # ignore stars with a pixel above this fraction of the channel maximum (saturated)
+  - linearPercentile: { minPercentile: 0.0001, maxPercentile: 0.9999 }
+  ```
+
+  Requirements:
+  - The image must be plate solved (see Platesolve Configuration). The plate solution follows `crop` and auto crop;
+    after a geometry change that cannot be tracked (such as `rotate`) a warning is logged and the image is not changed.
+  - The catalog is downloaded from VizieR (network access) and stored in the cache `~/.kimage-astro-process/star-catalog/`;
+    a second run of the same field reads the cache and needs no network.
+  - The image needs red, green and blue channels.
+
+  A detected star is only used if it has exactly one catalog star within `catalogMatchRadius`, no other catalog star inside the
+  aperture ring (blended stars), a G magnitude between `catalogMinMagnitude` and `catalogMaxMagnitude` and a BP-RP color.
+  Saturated stars (`valueRangeMax`) are ignored.
+
+  If the catalog is not available (no network and no cache), there is no plate solution, or fewer than `minStars` stars can be matched,
+  a warning with the reason is logged, the image is not changed and processing continues.
+
+  The log shows the number of matched stars, how many were rejected and why, the color spread and the applied gains (the smallest gain is always 1):
+
+  ```
+  Catalog colours: 85 matched stars (rejected: 12 outside the magnitude range, 3 without color, 9 with a neighbour, 4 color outliers), spread R/G 0.052, B/G 0.071 -> gains red 1.000, green 1.021, blue 1.634
+  ```
+
 - **`removeGreenNoise`** - Remove the green cast and green noise of color cameras (SCNR, average neutral): green above the average of red and blue is reduced to that average. Parameter: `amount` (0.0–1.0, default 1.0). Apply after white balance, usually after stretching. Requires a color image. It also affects really green-dominated pixels, such as the OIII signal of some narrowband palettes.
 - **`saturation`** - Change the color saturation while keeping luminance and hue. Parameter: `factor` (0.0 = gray, 1.0 = unchanged, default 1.0; try 1.2–1.8). Colors that would clip are only saturated up to the limit. Apply after stretching. Requires a color image.
 
@@ -1604,7 +2061,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`removeBackground`** - Remove background gradients
 
   Two methods, selected with `method`:
-  - `Interpolate` (default): interpolates between the `fixPoints`, controlled by `power`.
+  - `Interpolate` (default): interpolates smoothly between the `fixPoints` (inverse distance weighting, exact at each fix point), controlled by `power`: a lower `power` gives a smoother background, a higher `power` follows the nearest fix point more closely. With only the four corners the background is a smooth gradient; use `Polynomial` or more fix points for more complex gradients.
   - `Polynomial`: fits a smooth surface to a grid of sky samples, separately per channel. Samples that hit large stars or nebulae are excluded from the fit. Usually the better choice for light pollution gradients. Apply it to the linear image, before stretching.
 
     ```yaml
@@ -1621,6 +2078,12 @@ The enhancement pipeline supports these step types (use exactly one per step):
     ```
 
     An object that fills most of the frame cannot be told apart from the background: use custom sample points or a low degree.
+
+    Choosing the `degree`:
+    - `2` for nebulae that fill most of the frame; a higher degree subtracts parts of the nebula and creates false colours.
+    - `4` for a compact target with a lot of empty sky, if degree 2 leaves a dark ring or bright corners (vignetting without matching flats).
+      Check the corners of the result: if one of them gets a strong colour or brightness, go back to `2`.
+    - `6` with `sampleGrid: 24` and `kappa: 1.5` for a compact target (a galaxy, a planetary nebula, a globular cluster) with coloured glows in the corners or along the edges that degree 2 and 4 leave. The denser grid and the stricter `kappa` keep stars and the target out of the fit, so the high degree follows the colour gradients and not the object. Check that faint outer parts of the target are still there.
 
 
   ![before](docs/images/enhance_removebackground_before.png) → ![after](docs/images/enhance_removebackground_after.png)
@@ -1683,13 +2146,13 @@ The enhancement pipeline supports these step types (use exactly one per step):
   `finalObject` the result is spread linearly so that its sky lands on `finalSky` and its object on `finalObject`
   (both are needed). Here the sky is the peak of the brightness histogram (ignoring stars), so a darker vignetted corner or
   noise below the sky does not move the black point; anything darker than the sky ends up black. `finalGamma` (default 1.0) changes the mid-tones in between without moving sky and object:
-  above 1.0 gives more contrast. With `finalShoulder` (0.0–1.0, set to 0.0 in the workflow templates, off if absent) pixels brighter than the object are rolled
+  above 1.0 gives more contrast. With `finalShoulder` (0.0–1.0, set to 0.6 in the workflow templates, off if absent) pixels brighter than the object are rolled
   off smoothly towards white instead of clipping, which keeps the structure in a bright core. The roll-off starts below
   `finalObject` by this fraction of the range between `finalSky` and `finalObject` (0.0 = starts at `finalObject`). This is independent of `skyTarget`, which only defines the brightness of the exposures.
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_highdynamicrange_after.png)
 
-- **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply`, default `Subtract`), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge`, default `AdditiveMerge`). `inpaint: None` uses the legacy copy-and-subtract method.
+- **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply` | `StarNet`, default `Subtract`; `StarNet` runs the external StarNet++ program, configured by `starnetExecutable` (default: `starnet++` on the PATH) and `starnetStride` (default 256)), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge`, default `AdditiveMerge`). `inpaint: None` uses the legacy copy-and-subtract method.
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_extractstars_after.png)
 
@@ -1717,6 +2180,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
       - `max(name)` — image-wide maximum; e.g. `red / max(red)` normalizes to peak
       - `median(name)` — image-wide median; e.g. `ha - median(ha)` subtracts sky background
       - `avg(name)` — image-wide arithmetic mean
+      - `p99(name)`, `p999(name)` — image-wide 99th / 99.9th percentile, a robust measure of how bright the signal gets; e.g. `median(ha) + (oiiiRaw - median(oiiiRaw)) * (p999(ha) - median(ha)) / (p999(oiiiRaw) - median(oiiiRaw))` matches the strength of `oiiiRaw` to `ha`
       - Combining them: `(ha - min(ha)) / (max(ha) - min(ha))` produces a full linear stretch
       - The argument must be a bare name — `max(red + green)` is rejected at pipeline start with a descriptive error
     - Division by zero, `sqrt` of a negative, or `log(0)` silently produces `0.0` (no crash)
@@ -1778,8 +2242,8 @@ The enhancement pipeline supports these step types (use exactly one per step):
   `min(ha)` and `max(ha)` each scan all pixels of the `ha` signal once before the per-pixel loop begins, so every output pixel sees the same globally computed scalar. Aggregate functions work on computed (expression) signals too — `max(ha-norm)` would scan the fully-evaluated `ha-norm` matrix.
 
   > **Note:** Expression signals are most meaningful when the data is still linear (before stretching). Ratio formulas such as `ha / oiii` behave very differently on stretched vs. linear data — apply `remapChannels` early in the enhance step list, before any `sigmoid` or `autoStretch` step.
-- **`mergeWith`** - HDR-blend a named source into the current image
-- **`stackSources`** - Combine named sources using any stack algorithm
+- **`mergeWith`** - Merge a named source (a `sources` entry or the stars stored by `extractStars.starsOutputName`) into the current image. `method`: `Hdr` (HDR-blend, default), `Screen` (`1-(1-a)(1-b)`, adds without clipping) or `Add` (sum, clipped at 1)
+- **`stackSources`** - Combine named sources using any stack algorithm, with optional `weights` for the average based algorithms
 - **`maskedProcess`** - Apply different steps inside/outside a spatial mask
 - **`quantize`** - Reduce image to a fixed number of intensity levels per channel (posterization)
 - **`edge`** - Detect or enhance edges using configurable kernel filters

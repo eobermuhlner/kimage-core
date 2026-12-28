@@ -11,7 +11,7 @@ class InitListCommandTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `handleInitListCommand contains all 6 workflow names`() {
+    fun `handleInitListCommand contains all 8 workflow names`() {
         val registry = WorkflowRegistry(tempDir)
         val lines = mutableListOf<String>()
         handleInitListCommand(registry) { lines.add(it) }
@@ -22,6 +22,8 @@ class InitListCommandTest {
             "osc-broadband",
             "osc-narrowband-ha-oiii",
             "osc-narrowband-ha-oiii-sii",
+            "osc-narrowband-ha-oiii-sii-starnet",
+            "osc-narrowband-ha-oiii-starnet",
             "osc-small-object",
             "starless",
         ).forEach { name ->
@@ -40,6 +42,8 @@ class InitListCommandTest {
             "osc-broadband",
             "osc-narrowband-ha-oiii",
             "osc-narrowband-ha-oiii-sii",
+            "osc-narrowband-ha-oiii-sii-starnet",
+            "osc-narrowband-ha-oiii-starnet",
             "osc-small-object",
             "starless",
         )
@@ -75,6 +79,8 @@ class InitListCommandTest {
             "osc-broadband",
             "osc-narrowband-ha-oiii",
             "osc-narrowband-ha-oiii-sii",
+            "osc-narrowband-ha-oiii-sii-starnet",
+            "osc-narrowband-ha-oiii-starnet",
             "osc-small-object",
             "starless",
         )

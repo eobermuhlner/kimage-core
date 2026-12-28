@@ -1,5 +1,5 @@
 description: "Separate star/nebulosity processing with recombination"
-version: 1
+version: "4.0.0"
 
 # kimage Astrophotography Processing Configuration - Starless Workflow
 #
@@ -40,6 +40,11 @@ format:
       - dateTime                # e.g., "20240115", "2024-01-15"
       - temperature             # e.g., "-10C", "5C", "15C"
       - sequenceNumber          # e.g., "001", "042", "999"
+
+# Auto-stretched JPEG preview of the stacked image (previews are disabled by default)
+stack:
+  autoStretchPreview:
+    enabled: true
 
 # Enhancement Pipeline - Applied in order after calibration/alignment/stacking
 enhance:

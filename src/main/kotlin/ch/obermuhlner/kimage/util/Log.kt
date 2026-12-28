@@ -65,14 +65,58 @@ object Log {
         }
     }
 
-    private fun write(message: String) {
-        synchronized(lock) {
-            System.out.println(message)
-            val fileWriter = writer ?: return
-            val timestamp = clock().format(lineFormat)
-            for (line in message.lines()) {
-                fileWriter.println("$timestamp $line".trimEnd())
+    /** Lines of the current thread collected by [buffered], with the time they were logged. */
+    private val buffer = ThreadLocal<MutableList<Pair<LocalDateTime, String>>?>()
+
+    /**
+     * Runs [block] and writes all lines logged by the current thread as one uninterrupted block,
+     * starting with the marker line `--- <frameName> ---`, when the block ends (also by exception).
+     *
+     * Lines of other threads never appear inside the block.
+     * The timestamp of every line is taken when it is logged.
+     * With [enabled] `false` the lines are written immediately and without marker.
+     * A nested call joins the buffer of the outer call.
+     */
+    fun <T> buffered(frameName: String, enabled: Boolean = true, block: () -> T): T {
+        if (!enabled || buffer.get() != null) return block()
+
+        val lines = mutableListOf<Pair<LocalDateTime, String>>()
+        buffer.set(lines)
+        try {
+            return block()
+        } finally {
+            buffer.remove()
+            val marker = (lines.firstOrNull()?.first ?: currentTime()) to "--- $frameName ---"
+            if (lines.isNotEmpty()) {
+                synchronized(lock) {
+                    for ((time, message) in listOf(marker) + lines) {
+                        output(time, message)
+                    }
+                }
             }
+        }
+    }
+
+    private fun write(message: String) {
+        val lines = buffer.get()
+        if (lines != null) {
+            lines.add(currentTime() to message)
+            return
+        }
+        synchronized(lock) {
+            output(clock(), message)
+        }
+    }
+
+    private fun currentTime(): LocalDateTime = synchronized(lock) { clock() }
+
+    /** Must be called holding [lock]. */
+    private fun output(time: LocalDateTime, message: String) {
+        System.out.println(message)
+        val fileWriter = writer ?: return
+        val timestamp = time.format(lineFormat)
+        for (line in message.lines()) {
+            fileWriter.println("$timestamp $line".trimEnd())
         }
     }
 }

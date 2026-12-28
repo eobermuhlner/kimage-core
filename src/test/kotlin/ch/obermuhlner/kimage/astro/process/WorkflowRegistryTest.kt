@@ -14,12 +14,12 @@ class WorkflowRegistryTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `list on empty temp dir seeds exactly 6 files and returns 6 WorkflowEntry values with non-empty descriptions`() {
+    fun `list on empty temp dir seeds exactly 8 files and returns 8 WorkflowEntry values with non-empty descriptions`() {
         val registry = WorkflowRegistry(tempDir)
         val entries = registry.list()
-        assertEquals(6, entries.size, "Should seed and return 6 entries")
+        assertEquals(8, entries.size, "Should seed and return 8 entries")
         assertTrue(entries.all { it.description.isNotEmpty() }, "All entries should have non-empty descriptions")
-        assertEquals(6, tempDir.listDirectoryEntries("*.yaml").size, "Should have created 6 yaml files")
+        assertEquals(8, tempDir.listDirectoryEntries("*.yaml").size, "Should have created 8 yaml files")
     }
 
     @Test
@@ -34,7 +34,7 @@ class WorkflowRegistryTest {
         val registry2 = WorkflowRegistry(tempDir)
         val entries = registry2.list()
 
-        assertEquals(6, entries.size, "Should still return 6 entries")
+        assertEquals(8, entries.size, "Should still return 8 entries")
         assertTrue(
             tempDir.resolve("osc-broadband.yaml").readText().endsWith("# custom user comment"),
             "Custom comment should be preserved"
@@ -67,13 +67,15 @@ class WorkflowRegistryTest {
     }
 
     @Test
-    fun `all 6 bundled templates parse without exception via SnakeYAML`() {
+    fun `all 8 bundled templates parse without exception via SnakeYAML`() {
         val yaml = Yaml()
         val names = listOf(
             "mono-rgb",
             "osc-broadband",
             "osc-narrowband-ha-oiii",
             "osc-narrowband-ha-oiii-sii",
+            "osc-narrowband-ha-oiii-sii-starnet",
+            "osc-narrowband-ha-oiii-starnet",
             "osc-small-object",
             "starless",
         )
@@ -110,7 +112,7 @@ class WorkflowRegistryTest {
         val registry = WorkflowRegistry(tempDir)
         val names = registry.list().map { it.name }
         assertEquals(
-            listOf("mono-rgb", "osc-broadband", "osc-narrowband-ha-oiii", "osc-narrowband-ha-oiii-sii", "osc-small-object", "starless"),
+            listOf("mono-rgb", "osc-broadband", "osc-narrowband-ha-oiii", "osc-narrowband-ha-oiii-sii", "osc-narrowband-ha-oiii-sii-starnet", "osc-narrowband-ha-oiii-starnet", "osc-small-object", "starless"),
             names
         )
     }
@@ -121,5 +123,20 @@ class WorkflowRegistryTest {
         val fromDisk = registry.load("osc-broadband")
         val fromClasspath = WorkflowRegistry.loadFromClasspath("osc-broadband")
         assertEquals(fromClasspath, fromDisk)
+    }
+
+    @Test
+    fun `workflows with branches write a separate output file for every branch`() {
+        val workflows = listOf("mono-rgb", "osc-broadband", "osc-narrowband-ha-oiii", "osc-narrowband-ha-oiii-sii", "osc-narrowband-ha-oiii-sii-starnet", "osc-narrowband-ha-oiii-starnet", "osc-small-object", "starless")
+        val withBranches = workflows
+            .associateWith { Yaml().loadAs(WorkflowRegistry.loadFromClasspath(it), ProcessConfig::class.java) }
+            .filterValues { !it.enhance.branches.isNullOrEmpty() }
+
+        assertTrue("osc-broadband" in withBranches)
+        for ((name, config) in withBranches) {
+            assertTrue("{branchName}" in config.output.outputName, "$name: ${config.output.outputName}")
+            val branchNames = config.enhance.branches!!.map { it.name }
+            assertTrue(branchNames.size == branchNames.distinct().size, "$name: $branchNames")
+        }
     }
 }

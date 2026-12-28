@@ -1,5 +1,5 @@
 description: "OSC camera, small objects — includes crop and drizzle steps"
-version: 1
+version: "4.0.0"
 
 # kimage Astrophotography Processing Configuration - Small Object Workflow
 #
@@ -38,6 +38,8 @@ format:
 
 # Stacking Configuration - Drizzle for maximum resolution
 stack:
+  autoStretchPreview:
+    enabled: true            # Write an auto-stretched JPEG preview of the stacked image
   algorithm: Drizzle            # Drizzle resamples sub-frames to a higher-resolution grid
   drizzle:
     scale: 2.0                  # Output scale factor (2.0 = double resolution)
@@ -65,16 +67,13 @@ enhance:
       method: Polynomial        # A low degree polynomial does not eat extended nebulae
       degree: 2
 
-  # Step 3: White Balance - Correct color casts
+  # Step 3: White Balance - Make the median star neutral, the sky keeps its level
+  # Needs the linear image: keep it after removeBackground and before the first stretch
   - whitebalance:
       enabled: true
-      type: Local               # Local (recommended), Global, or Custom
-      fixPoints:                # Points used for local white balance
-        type: FourCorners       # FourCorners (recommended), Grid, EightCorners, Custom
-        borderDistance: 100     # Distance from image edges for corner sampling
-      localMedianRadius: 50     # Radius for local median calculation
-      valueRangeMin: 0.2        # Minimum value range for white balance
-      valueRangeMax: 0.9        # Maximum value range for white balance
+      type: Stars               # Stars (recommended), Local, Global, or Custom
+      minStars: 20              # Fewer usable stars: warning, image unchanged
+      starApertureRadius: 3     # Half size of the measured square; raise it if the stars are large after drizzle
 
   # Step 4: Initial Histogram Stretch - Bring out initial detail
   - linearPercentile:
@@ -125,7 +124,7 @@ enhance:
       finalSky: 0.02            # Spread the result so that the sky ends up here (nearly black)
       finalObject: 0.85         # ... and the object here, using the full range
       finalGamma: 1.35          # Darken the mid-tones (1.0 = linear spread, higher = more contrast)
-      finalShoulder: 0.0        # Roll the highlights off smoothly instead of clipping (0.0 = from the object level, off if removed)
+      finalShoulder: 0.6        # Roll the highlights off smoothly instead of clipping (0.0 = from the object level, off if removed)
 
   # Saturation - The HDR combination averages the exposures, which reduces the colour
   - saturation:

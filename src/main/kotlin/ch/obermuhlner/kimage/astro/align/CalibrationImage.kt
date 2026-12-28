@@ -9,6 +9,7 @@ import ch.obermuhlner.kimage.core.image.bayer.debayer
 import ch.obermuhlner.kimage.core.image.bayer.findBayerBadPixels
 import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.io.ImageWriter
+import ch.obermuhlner.kimage.core.image.io.imageExtension
 import ch.obermuhlner.kimage.core.image.stack.stack
 import ch.obermuhlner.kimage.core.matrix.values.values
 import ch.obermuhlner.kimage.util.elapsed
@@ -52,7 +53,7 @@ fun processCalibrationImages(
 
     val imageSuppliers =
         imageDirectoryFiles
-        .filter { file -> file.extension == inputImageExtension }
+        .filter { file -> file.imageExtension == inputImageExtension.lowercase() }
         .map { file ->
             {
                 elapsed(if (debayer) "Reading and debayering $file" else "Reading $file") {
@@ -75,18 +76,20 @@ fun processCalibrationImages(
  * Builds the master flat used to divide light frames.
  *
  * The additive offset of the flat is removed first (the darkflat, which already contains the bias,
- * or otherwise the bias), then every channel is normalized to a mean of 1.
+ * or otherwise the bias or the [blackLevel]), then every channel is normalized to a mean of 1.
  * With [bayerMosaic] the four positions of the 2x2 Bayer cell are normalized separately,
  * so that the color of the flat light source does not change the colors of the light frames.
  * The input images are not modified.
  */
-fun prepareMasterFlat(flat: Image, bias: Image?, darkflat: Image?, bayerMosaic: Boolean = false): Image {
+fun prepareMasterFlat(flat: Image, bias: Image?, darkflat: Image?, bayerMosaic: Boolean = false, blackLevel: Double? = null): Image {
     val offset = darkflat ?: bias
     val result = MatrixImage(flat.width, flat.height, flat.channels) { channel, _, _ ->
         val m = flat[channel].copy()
         if (offset != null) {
             val o = offset[channel]
             m.applyEach { row, col, v -> v - o[row, col] }
+        } else if (blackLevel != null) {
+            m.applyEach { v -> v - blackLevel }
         }
         if (bayerMosaic) {
             val sums = DoubleArray(4)
@@ -116,7 +119,9 @@ fun prepareMasterFlat(flat: Image, bias: Image?, darkflat: Image?, bayerMosaic: 
  *
  * The master dark is assumed to contain the bias, so only the dark current is scaled.
  * Without a bias the full dark is scaled.
- * The [pedestal] is added if a bias or dark is subtracted, so that the noise of a faint background
+ * The [blackLevel] is the constant value of a bias and is only used without a [bias].
+ * The [vignette] is divided like a flat.
+ * The [pedestal] is added if a bias, black level or dark is subtracted, so that the noise of a faint background
  * does not become negative (and clipped when the image is saved).
  * The [flat] must already be normalized (see [prepareMasterFlat]); pixels where the flat
  * is zero or negative are left undivided.
@@ -129,6 +134,8 @@ fun calibrateLight(
     flat: Image?,
     darkScalingFactor: Double = 1.0,
     pedestal: Double = 0.0,
+    blackLevel: Double? = null,
+    vignette: RadialVignette? = null,
 ): Image {
     return MatrixImage(light.width, light.height, light.channels) { channel, _, _ ->
         val m = light[channel].copy()
@@ -137,11 +144,12 @@ fun calibrateLight(
         val f = flat?.get(channel)
         m.applyEach { row, col, v ->
             var value = v
-            if (b != null) {
-                value -= b[row, col]
+            val biasValue = if (b != null) b[row, col] else blackLevel
+            if (biasValue != null) {
+                value -= biasValue
             }
             if (d != null) {
-                val darkCurrent = if (b != null) d[row, col] - b[row, col] else d[row, col]
+                val darkCurrent = if (biasValue != null) d[row, col] - biasValue else d[row, col]
                 value -= darkCurrent * darkScalingFactor
             }
             if (f != null) {
@@ -150,7 +158,10 @@ fun calibrateLight(
                     value /= flatValue
                 }
             }
-            if (b != null || d != null) {
+            if (vignette != null) {
+                value /= vignette.factor(col, row, light.width, light.height)
+            }
+            if (biasValue != null || d != null) {
                 value += pedestal
             }
             value

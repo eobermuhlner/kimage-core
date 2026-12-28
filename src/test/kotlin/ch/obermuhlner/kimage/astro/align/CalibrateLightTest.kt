@@ -13,6 +13,32 @@ class CalibrateLightTest {
     private val eps = 1e-5
 
     @Test
+    fun `vignette is divided after the black level is subtracted`() {
+        val vignette = RadialVignette(0.5, 0.5, -0.2, 0.0)
+        val light = MatrixImage(20, 20, Channel.Gray)
+        light[Channel.Gray].applyEach { row, col, _ -> 0.1 + 0.4 * vignette.factor(col, row, 20, 20) }
+
+        val result = calibrateLight(light, null, null, null, pedestal = 0.01, blackLevel = 0.1, vignette = vignette)
+
+        assertUniform(0.41, result)
+    }
+
+    @Test
+    fun `black level replaces a missing bias but not a real one`() {
+        assertUniform(0.4, calibrateLight(uniform(0.5), bias = null, dark = null, flat = null, blackLevel = 0.1))
+        assertUniform(0.45, calibrateLight(uniform(0.5), bias = uniform(0.05), dark = null, flat = null, blackLevel = 0.1))
+        // the dark contains the black level, which must not be subtracted twice
+        assertUniform(0.35, calibrateLight(uniform(0.5), bias = null, dark = uniform(0.15), flat = null, blackLevel = 0.1))
+        assertUniform(0.3, calibrateLight(uniform(0.5), bias = null, dark = uniform(0.15), flat = null, darkScalingFactor = 2.0, blackLevel = 0.1))
+    }
+
+    @Test
+    fun `master flat subtracts the black level if there is no darkflat and no bias`() {
+        assertPixels(1.25, 0.75, prepareMasterFlat(twoPixels(0.6, 0.4), bias = null, darkflat = null, blackLevel = 0.1))
+        assertPixels(1.25, 0.75, prepareMasterFlat(twoPixels(0.6, 0.4), bias = uniform(0.1, width = 2), darkflat = null, blackLevel = 0.3))
+    }
+
+    @Test
     fun `bias and dark do not subtract bias twice`() {
         // dark master contains bias (0.1) + dark current (0.05)
         val result = calibrateLight(uniform(0.5), bias = uniform(0.1), dark = uniform(0.15), flat = null)

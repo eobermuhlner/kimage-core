@@ -1,0 +1,215 @@
+description: "OSC camera, two-band narrowband (HOO palette), stars separated with StarNet++ (needs StarNet++)"
+version: "4.0.0"
+
+# kimage Astrophotography Processing Configuration - Narrowband Ha+OIII (HOO Palette), stars separated with StarNet++
+#
+# Use this template instead of osc-narrowband-ha-oiii when StarNet++ is installed (the command line
+# version, `starnet++` on the PATH, or set extractStars.starnetExecutable). The run fails at the start if
+# StarNet++ is not found. Use osc-narrowband-ha-oiii if you do not have it.
+#
+# The stars are separated from the nebula on the linear data. The nebula (starless image) gets the stretch,
+# saturation and noise reduction that bring out faint emission, without the stars distorting the statistics
+# of the stretch, and the palettes are derived from it. The stars get their own gentle stretch (small, not
+# overblown stars) and a reduced saturation. Every palette gets the same stars on top,
+# and the starless HOO image is written as well (output HOO_starless).
+
+# Quick Mode Settings - Process limited images for testing
+quick: false                    # Set to true for testing with fewer images
+quickCount: 3                   # Number of images to process in quick mode
+
+# Input/Output Format Configuration
+format:
+  debayer:                      # Debayering configuration for raw camera files
+    enabled: true               # Convert Bayer pattern to RGB (disable if already RGB)
+    bayerPattern: RGGB          # Camera sensor pattern: RGGB, GRBG, GBRG, BGGR
+  inputImageExtension: fit      # Input file format (fit, tif, jpg, png, etc.)
+  outputImageExtension: tif     # Intermediate file format (tif recommended)
+  filenameTokens:               # Extract metadata from structured filenames
+    enabled: false              # Set to true if filenames contain structured info
+    separator: "_"              # Character separating tokens in filenames
+    names:                      # Token names matching filename order (separated by separator)
+      - targetType              # e.g., "Light", "Dark", "Flat"
+      - targetName              # e.g., "M42", "NGC7000", "Orion"
+      - exposureTime            # e.g., "300s", "120s", "60s"
+      - binLevel                # e.g., "1x1", "2x2", "3x3"
+      - camera                  # e.g., "ASI294MC", "Canon5D", "ZWO"
+      - iso                     # e.g., "ISO800", "ISO1600", "ISO3200"
+      - dateTime                # e.g., "20240115", "2024-01-15"
+      - temperature             # e.g., "-10C", "5C", "15C"
+      - sequenceNumber          # e.g., "001", "042", "999"
+
+# Auto-stretched JPEG preview of the stacked image (previews are disabled by default)
+stack:
+  autoStretchPreview:
+    enabled: true
+
+# Enhancement Pipeline - Applied in order after calibration/alignment/stacking
+enhance:
+  steps:
+  # Step 1: Rotation - Correct image orientation
+  - rotate:
+      angle: 0                  # Rotation angle in degrees (90, 180, 270, or any value)
+
+  # Step 2: Cropping - Remove edge artifacts and unwanted borders
+  - crop:
+      x: 100                    # Left crop (pixels from left edge)
+      y: 100                    # Top crop (pixels from top edge)
+      width: -100               # Width (negative = image_width - x + width)
+      height: -100              # Height (negative = image_height - y + height)
+
+  # Background - Flatten vignetting and gradients (also makes the sky level of the stretch meaningful)
+  - removeBackground:
+      method: Polynomial        # A low degree polynomial does not eat extended nebulae
+      degree: 2
+
+  # Balance - Match the OIII signal to the Ha signal while the data is still linear.
+  # OIII = Ha background + (OIII - OIII background) x (Ha range / OIII range), the range
+  # being the 99.9th percentile above the background. Without this the weaker OIII vanishes.
+  - remapChannels:
+      signals:
+        ha:
+          from:
+            red: 1.0
+        oiiiRaw:
+          from:
+            green: 0.7
+            blue: 0.3
+        oiii:
+          expression: "median(ha) + (oiiiRaw - median(oiiiRaw)) * (p999(ha) - median(ha)) / (p999(oiiiRaw) - median(oiiiRaw))"
+      red:
+        ha: 1.0
+      green:
+        oiii: 1.0
+      blue:
+        oiii: 1.0
+
+  # Stars - Separate the stars from the nebula with StarNet++ and process them independently
+  - extractStars:
+      starImageAlgorithm: StarNet
+      # starnetExecutable: C:/Apps/StarNetv2CLI_Win/starnet++.exe   # default: starnet++ on the PATH
+      starnetStretch: 0.25      # StarNet++ needs a stretched image: stretch temporarily, undone on the result
+      mergeAlgorithm: None      # Return the starless image, the stars are put back at the end of each branch
+      starsOutputName: stars    # Name of the processed stars, see mergeWith in the branches
+      starsBranch:
+        name: stars
+        steps:
+          # Stars: gentle stretch for small, not overblown stars
+          - arcsinh:
+              beta: 1500        # Higher = brighter and larger faint stars
+          # Stars: dual-band star colours carry little information, desaturate them (1.0 = unchanged)
+          - saturation:
+              factor: 0.3
+      backgroundBranch:
+        name: background
+        steps:
+          # Stretch - One stretch of the starless nebula to the target sky and highlight level
+          - targetStretch:
+              look: Natural     # Natural or FaintDetail (brighter sky, shows more faint detail and noise)
+              targetBackground: 0.15    # Brightness of the sky (lower = darker sky)
+              targetHighlight: 0.9      # Limit of the bright regions, they are compressed instead of clipped
+
+          # Saturation - Narrowband colours are subtle after the stretch
+          - saturation:
+              factor: 2.0       # Colour saturation (1.0 = unchanged)
+
+          # Noise Reduction - The balancing amplifies the noise of the weaker OIII signal
+          - reduceNoise:
+              thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
+              thresholds:               # Multiple scales for different noise types
+                - 0.03                  # Coarse noise threshold
+                - 0.01                  # Medium noise threshold
+                - 0.003                 # Fine noise threshold
+
+  # Every palette is derived from the starless image, and the same stars are put on top at the end.
+  # The HOO palette also writes the starless image (sub-branch 'starless', output HOO_starless). The SHO palettes
+  # do not: their synthetic SII amplifies the small residuals that StarNet++ leaves where the stars were.
+  branches:
+    - name: "HOO"
+      steps:
+        - remapChannels:
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+            red:
+              ha: 1.0
+            green:
+              oiii: 1.0
+            blue:
+              oiii: 1.0
+      branches:
+        - name: "stars"
+          outputName: "HOO"
+          steps:
+            - mergeWith: { image: stars, method: Screen }
+        - name: "starless"
+          outputName: "HOO_starless"
+
+    - name: "SHO Dominance"
+      steps:
+        - remapChannels:
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+              sii:
+                expression: "ha * ha / (oiii + 0.05)"
+            red:
+              sii: 1.0
+            green:
+              ha: 1.0
+            blue:
+              oiii: 1.0
+        - mergeWith: { image: stars, method: Screen }
+
+    - name: "SHO Softmask"
+      steps:
+        - remapChannels:
+            signals:
+              ha:
+                from:
+                  red: 1.0
+              oiii:
+                from:
+                  green: 0.7
+                  blue: 0.3
+              sii:
+                expression: "ha * pow(1 - oiii, 1.5)"
+            red:
+              sii: 1.0
+            green:
+              ha: 1.0
+            blue:
+              oiii: 1.0
+        - mergeWith: { image: stars, method: Screen }
+
+# Annotation Configuration - Add titles, markers, and graphics to final images
+annotate:
+  enabled: false                # Set to true to create annotated versions
+  decorate:                     # Text and marker decorations
+    enabled: true               # Enable decorative elements
+    title: "Object Name"        # Main title (use tokens like {targetName})
+    subtitle: "{stackedCount}x{exposureTime}" # Subtitle with dynamic info
+    text: "Object Description"  # Additional descriptive text
+    markerStyle: Square         # Marker shape: Square, Rectangle, Circle
+    markerLabelStyle: Index     # Label style: Index, Name, Info1, Info2, None
+    colorTheme: Cyan            # Color scheme: Cyan, Green, Red, Blue, Yellow, Magenta
+
+# Output Configuration - Final file naming and formats
+output:
+  # Output filename pattern using tokens
+  # Available tokens: {parentDir}, {firstInput}, {inputCount}, {stackedCount},
+  # {calibration}, plus any custom tokens from filenameTokens
+  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}_{branchName}"
+  outputImageExtensions:        # Generate multiple formats
+    - tif                       # TIFF - Best quality, large files
+    - jpg                       # JPEG - Good for sharing, smaller files
+    - png                       # PNG - Good for web, lossless compression

@@ -9,6 +9,11 @@ import ch.obermuhlner.kimage.astro.annotate.WCSConverter
 import ch.obermuhlner.kimage.astro.annotate.WCSParser
 import ch.obermuhlner.kimage.astro.background.*
 import ch.obermuhlner.kimage.astro.background.removePolynomialBackground
+import ch.obermuhlner.kimage.astro.color.CatalogColorSettings
+import ch.obermuhlner.kimage.astro.color.ColorStarCatalog
+import ch.obermuhlner.kimage.astro.color.StarColorSettings
+import ch.obermuhlner.kimage.astro.color.calibrateCatalogColors
+import ch.obermuhlner.kimage.astro.color.calibrateStarColors
 import ch.obermuhlner.kimage.astro.color.adjustSaturation
 import ch.obermuhlner.kimage.astro.color.removeGreenNoise
 import ch.obermuhlner.kimage.astro.color.StretchLook
@@ -20,6 +25,10 @@ import ch.obermuhlner.kimage.astro.cosmetic.CosmeticCorrectionMode
 import ch.obermuhlner.kimage.astro.cosmetic.cosmeticCorrect
 import ch.obermuhlner.kimage.astro.platesolve.AstapPlateSolver
 import ch.obermuhlner.kimage.astro.platesolve.PlateSolver
+import ch.obermuhlner.kimage.astro.platesolve.VizieRColorStarCatalog
+import ch.obermuhlner.kimage.astro.starremoval.CommandRunner
+import ch.obermuhlner.kimage.astro.starremoval.ProcessCommandRunner
+import ch.obermuhlner.kimage.astro.starremoval.StarNetStarRemover
 import ch.obermuhlner.kimage.astro.annotate.PixelTransform
 import ch.obermuhlner.kimage.astro.quality.FrameQuality
 import ch.obermuhlner.kimage.astro.quality.FrameWeighting
@@ -27,6 +36,10 @@ import ch.obermuhlner.kimage.astro.quality.frameWeights
 import ch.obermuhlner.kimage.astro.quality.analyzeFrameQuality
 import ch.obermuhlner.kimage.astro.quality.selectBestFrame
 import ch.obermuhlner.kimage.astro.quality.rejectFrames
+import ch.obermuhlner.kimage.astro.quality.FrameReviewEntry
+import ch.obermuhlner.kimage.astro.quality.formatFrameRanking
+import ch.obermuhlner.kimage.astro.quality.markRejectedPreviews
+import ch.obermuhlner.kimage.astro.quality.previewExists
 import ch.obermuhlner.kimage.astro.quality.RejectionCriteria
 import ch.obermuhlner.kimage.astro.annotate.transformPixels
 import ch.obermuhlner.kimage.core.image.*
@@ -41,6 +54,11 @@ import ch.obermuhlner.kimage.core.image.hdr.highDynamicRange
 import ch.obermuhlner.kimage.core.image.histogram.histogramImage
 import ch.obermuhlner.kimage.core.image.io.ImageReader
 import ch.obermuhlner.kimage.core.image.io.ImageWriter
+import ch.obermuhlner.kimage.core.image.io.deleteTemporaryFiles
+import ch.obermuhlner.kimage.core.image.io.writeAtomically
+import ch.obermuhlner.kimage.core.image.io.writeImageAtomically
+import ch.obermuhlner.kimage.core.image.io.imageExtension
+import ch.obermuhlner.kimage.core.image.io.imageNameWithoutExtension
 import ch.obermuhlner.kimage.core.image.lrgb.replaceBrightness
 import ch.obermuhlner.kimage.core.image.noise.*
 import ch.obermuhlner.kimage.core.image.remap.SignalSpec
@@ -62,6 +80,10 @@ import ch.obermuhlner.kimage.core.matrix.FloatMatrix
 import ch.obermuhlner.kimage.core.matrix.values.values
 import ch.obermuhlner.kimage.util.Log
 import ch.obermuhlner.kimage.util.elapsed
+import ch.obermuhlner.kimage.util.frameBytes
+import ch.obermuhlner.kimage.util.frameThreadLimit
+import ch.obermuhlner.kimage.util.parallelMapOrdered
+import ch.obermuhlner.kimage.util.ThreadLimitReason
 import org.yaml.snakeyaml.Yaml
 import java.io.File
 import java.nio.file.Paths
@@ -69,9 +91,37 @@ import java.util.*
 import kotlin.math.*
 import ch.obermuhlner.kimage.core.image.stack.StackConfig as CoreStackConfig
 
+/** Safety margin of the heap not available for frames in flight. */
+private const val MEMORY_MARGIN_BYTES = 256L * 1024 * 1024
+
+/** Copies of a frame in memory while its star quality is analyzed (measured, see requirements.md). */
+private const val COPIES_ANALYZE = 16
+private const val COPIES_CALIBRATE = 6
+private const val COPIES_NORMALIZE = 4
+private const val COPIES_ALIGN = 24
+
+/** Channels of a frame while it is processed: a single channel mosaic that is debayered becomes a colour image with three channels. */
+internal fun channelsInFlight(readChannels: Int, debayerEnabled: Boolean): Int =
+    if (debayerEnabled && readChannels == 1) 3 else readChannels
+
+/** Result of calibrating one light frame: the calibrated [file] and whether it was (re)created in this run. */
+private data class CalibratedFrame(val file: File, val wasProcessed: Boolean)
+private data class NormalizedFrame(val file: File, val wasProcessed: Boolean)
+
+/**
+ * Result of aligning one frame, computed by a worker and merged in frame order by the calling thread.
+ *
+ * @param outputFile the aligned file to stack, or null if the frame is not stacked
+ * @param reportRow the row for the alignment report, or null if the frame was already aligned in an earlier run
+ * @param failed the frame could not be aligned (or was skipped because of an earlier failure)
+ * @param aligned the frame was aligned and written in this run
+ */
+private data class AlignFrameResult(val outputFile: File?, val reportRow: AlignReportRow?, val failed: Boolean, val aligned: Boolean)
+
 data class ProcessConfig(
     var description: String? = null,
-    var version: Int = 1,
+    /** The version of kimage-astro-process this configuration was written for, see [checkConfigVersion]. */
+    var version: String? = null,
     var quick: Boolean = false,
     var quickCount: Int = 3,
     var target: TargetConfig = TargetConfig(),
@@ -85,6 +135,12 @@ data class ProcessConfig(
     var annotate: AnnotateConfig = AnnotateConfig(),
     var output: OutputFormatConfig = OutputFormatConfig(),
     var sources: MutableList<SourceConfig>? = null,
+    var performance: PerformanceConfig = PerformanceConfig(),
+)
+
+data class PerformanceConfig(
+    /** Number of frames processed at the same time: 0 = automatic from cores and memory, 1 = one frame at a time. */
+    var threads: Int = 0,
 )
 
 data class TargetConfig(
@@ -122,9 +178,20 @@ data class DecorationConfig(
     var colorTheme: ColorTheme = Green,
     var platesolveMarkers: PlatesolveMarkersConfig = PlatesolveMarkersConfig(),
     var grid: Boolean = false,
+    var coordinates: CoordinatesConfig = CoordinatesConfig(),
     var markerStyle: MarkerStyle = MarkerStyle.Rectangle,
     var markerLabelStyle: MarkerLabelStyle = MarkerLabelStyle.Index,
     var markers: MutableList<MarkerConfig> = mutableListOf()
+)
+
+data class CoordinatesConfig(
+    var grid: Boolean = false,
+    var spacing: Double = 0.0,
+    var ticks: Boolean = false,
+    var labels: Boolean = false,
+    var scaleBar: Boolean = false,
+    var scaleBarLength: Double = 0.0,
+    var scaleBarPosition: AnnotateZoom.ScaleBarPosition = AnnotateZoom.ScaleBarPosition.BottomLeft,
 )
 
 data class PlatesolveMarkersConfig(
@@ -255,9 +322,23 @@ data class CalibrateConfig(
     var darkskip: Boolean = false,
     var darkScalingFactor: Double = 1.0,
     var pedestal: Double = 0.01,
+    /** Constant offset of the camera (0..1), used if there are no bias frames. */
+    var blackLevel: Double? = null,
+    var vignette: VignetteConfig = VignetteConfig(),
     var calibratedOutputDirectory: String = "astro-process/calibrated",
     var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
 )
+
+/** Radial vignette that is corrected if there is no flat, see [RadialVignette]. The `vignette` command measures the values. */
+data class VignetteConfig(
+    var enabled: Boolean = false,
+    var centerX: Double = 0.5,
+    var centerY: Double = 0.5,
+    var quadratic: Double = 0.0,
+    var quartic: Double = 0.0,
+) {
+    fun toRadialVignette() = RadialVignette(centerX, centerY, quadratic, quartic)
+}
 
 data class NormalizeBackgroundConfig(
     var enabled: Boolean = true,
@@ -302,12 +383,18 @@ data class AlignConfig(
     var maxStars: Int = 100,
     var positionTolerance: Double = 2.0,
     var resampling: Resampling = Resampling.Lanczos3,
+    /** Detections of stars closer than this many pixels are one star (a saturated star is detected several times). */
+    var starSeparation: Double = 10.0,
+    /** The scale of a transformation may differ at most this much from 1.0 (the same telescope has the same scale in all frames). */
+    var maxScaleDeviation: Double = 0.01,
+    /** Frames where less than this fraction of the stars in the overlap match the reference stars are not stacked. */
+    var minMatchFraction: Double = 0.3,
     var alignedOutputDirectory: String = "astro-process/aligned",
     var autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(),
 )
 
 data class AutoStretchPreviewConfig(
-    var enabled: Boolean = true,
+    var enabled: Boolean = false,
     var shadowClipping: Double = 2.8,
     var targetBackground: Double = 0.1,
     var perChannel: Boolean = false,
@@ -600,13 +687,24 @@ data class WhitebalanceConfig(
     var valueRangeMax: Double = 0.9,
     var customRed: Double = 1.0,
     var customGreen: Double = 1.0,
-    var customBlue: Double = 1.0
+    var customBlue: Double = 1.0,
+    /** Only for type Stars, see [StarColorSettings]. */
+    var minStars: Int = 20,
+    var starSigma: Double = 10.0,
+    var starApertureRadius: Int = 3,
+    /** Only for type Catalog, see [CatalogColorSettings]. Also uses minStars, starSigma, starApertureRadius and valueRangeMax. */
+    var catalogMinMagnitude: Double = 8.0,
+    var catalogMaxMagnitude: Double = 17.0,
+    var catalogMatchRadius: Double = 3.0,
+    var catalogClippingSigma: Double = 2.5,
 )
 
 enum class WhitebalanceType {
     Global,
     Local,
-    Custom
+    Custom,
+    Stars,
+    Catalog
 }
 
 data class AutoStretchConfig(
@@ -727,9 +825,20 @@ data class SourceConfig(
     var stack: StackConfig = StackConfig(),
 )
 
-enum class StarImageAlgorithm { Copy, Subtract, SoftMaskedMultiply }
+enum class StarImageAlgorithm {
+    Copy,
+    Subtract,
+    SoftMaskedMultiply,
+    /** Separate stars and background with the external StarNet++ program (see `starnetExecutable`). */
+    StarNet,
+}
 
-enum class MergeAlgorithm { LinearSoftBlend, AdditiveMerge }
+enum class MergeAlgorithm {
+    LinearSoftBlend,
+    AdditiveMerge,
+    /** Do not merge: the step returns the processed background only, the stars are available via `starsOutputName`. */
+    None,
+}
 
 data class ExtractStarsConfig(
     var factor: Double = 2.0,
@@ -759,6 +868,14 @@ data class ExtractStarsConfig(
     var percentile: Double = 0.98,
     // RegionGrowing: fraction of (peak - background) used as growth stop threshold
     var growthFactor: Double = 0.5,
+    // StarNet: path of the StarNet++ executable, null to find `starnet++` on the PATH
+    var starnetExecutable: String? = null,
+    // StarNet: tile stride passed to StarNet++
+    var starnetStride: Int = 256,
+    // StarNet: stretch a linear image so that its median becomes this value before StarNet++ sees it (undone on the result), null = no stretch
+    var starnetStretch: Double? = null,
+    // name under which the processed stars image is stored, to be merged into other branches with `mergeWith`
+    var starsOutputName: String? = null,
 )
 
 data class RemoveStarsConfig(
@@ -786,7 +903,13 @@ data class CompositeChannelsConfig(
     var blue: String = "",
 )
 
-enum class MergeMethod { Hdr }
+enum class MergeMethod {
+    Hdr,
+    /** Screen blend `1-(1-a)(1-b)`, adds the image without clipping, for stars on a background. */
+    Screen,
+    /** Adds the image and clips at 1. */
+    Add,
+}
 
 data class MergeWithConfig(
     var image: String = "",
@@ -866,34 +989,66 @@ internal fun handleInitCommand(
         return 1
     }
 
+    try {
+        checkConfigVersion(templateText, registry.workflowsDir.resolve("$workflowName.yaml").toString())
+    } catch (e: IncompatibleConfigException) {
+        log(e.message!!)
+        return 1
+    }
+
     val effectiveDetection = detection ?: detectSmartInitConfig()
     printDetectionSummary(effectiveDetection)
     configFile.writeText(generateSmartConfigText(effectiveDetection, templateText))
     log("Created ${configFile.name}")
+    if (effectiveDetection.dualBandLikely && !workflowName.contains("narrowband")) {
+        log("Hint: the star colours of the first light frame look like a dual-band filter (Ha/OIII). If that is the case, use 'init osc-narrowband-ha-oiii --force' instead of '$workflowName'.")
+    }
     return 0
 }
 
-fun main(args: Array<String>) {
-    val yaml = Yaml()
-    val configFile = File("kimage-astro-process.yaml")
-    val defaultConfig = yaml.loadAs(WorkflowRegistry.loadFromClasspath("osc-broadband"), ProcessConfig::class.java)
-
-    val config = if (configFile.exists()) {
-        configFile.inputStream().use { input ->
-            yaml.loadAs(input, ProcessConfig::class.java)
+private fun loadConfigOrExit(configFile: File): ProcessConfig =
+    if (configFile.exists()) {
+        try {
+            loadProcessConfig(configFile)
+        } catch (e: IncompatibleConfigException) {
+            System.err.println(e.message)
+            kotlin.system.exitProcess(1)
         }
     } else {
-        defaultConfig
+        Yaml().loadAs(WorkflowRegistry.loadFromClasspath("osc-broadband"), ProcessConfig::class.java)
     }
 
+fun main(args: Array<String>) {
+    val configFile = File("kimage-astro-process.yaml")
     val command = if (args.isNotEmpty()) args[0] else "process"
 
     when(command) {
         "process" -> {
-            AstroProcess(config).processAstro()
+            val options = try {
+                parseProcessArgs(args.drop(1))
+            } catch (e: IllegalArgumentException) {
+                System.err.println(e.message)
+                kotlin.system.exitProcess(2)
+            }
+            val config = loadConfigOrExit(configFile)
+            if (options.fromStacked) {
+                try {
+                    AstroProcess(config).processAstroFromStacked(options.stackedFile)
+                } catch (e: IllegalStateException) {
+                    System.err.println(e.message)
+                    kotlin.system.exitProcess(1)
+                }
+            } else {
+                try {
+                    AstroProcess(config).processAstro()
+                } catch (e: IllegalStateException) {
+                    System.err.println(e.message)
+                    kotlin.system.exitProcess(1)
+                }
+            }
         }
         "config" -> {
-            println(yaml.dumpAsMap(config))
+            println(Yaml().dumpAsMap(loadConfigOrExit(configFile)))
         }
         "init" -> {
             val initArgs = args.drop(1)
@@ -905,7 +1060,26 @@ fun main(args: Array<String>) {
             if (exitCode != 0) kotlin.system.exitProcess(exitCode)
         }
         "stars" -> {
-            AstroProcess(config).imageAnalysis()
+            AstroProcess(loadConfigOrExit(configFile)).imageAnalysis()
+        }
+        "version" -> {
+            println("kimage-astro-process ${currentVersion()}")
+        }
+        "vignette" -> {
+            if (args.size > 2) {
+                System.err.println("Usage: vignette [<flat directory>]")
+                kotlin.system.exitProcess(2)
+            }
+            try {
+                println(AstroProcess(loadConfigOrExit(configFile)).measureVignette(args.getOrNull(1)))
+            } catch (e: IllegalStateException) {
+                System.err.println(e.message)
+                kotlin.system.exitProcess(1)
+            }
+        }
+        "archive" -> {
+            val exitCode = runArchiveCommand(args.drop(1), configFile, File("."))
+            if (exitCode != 0) kotlin.system.exitProcess(exitCode)
         }
         else -> {
             println("""
@@ -914,6 +1088,9 @@ fun main(args: Array<String>) {
                 - process
                 - config
                 - stars
+                - vignette
+                - archive
+                - version
             """.trimIndent())
         }
     }
@@ -944,6 +1121,9 @@ internal fun enhanceStepPixelTransform(step: EnhanceStepConfig, inputWidth: Int,
 }
 
 /** Returns the solved (RA, DEC) in degrees of a plate solve result, or `null` if it contains no position. */
+/** Creates the catalog of the white balance type `Catalog`, replaceable for tests. */
+internal var colorStarCatalogProvider: () -> ColorStarCatalog = { VizieRColorStarCatalog() }
+
 internal fun solvedCenter(wcs: Map<String, String>): Pair<Double, Double>? {
     val ra = wcs["RA"]?.toDoubleOrNull()
     val dec = wcs["DEC"]?.toDoubleOrNull()
@@ -974,54 +1154,373 @@ class AstroProcess(val config: ProcessConfig) {
                 workingDirectory.resolve("astro-process"),
                 config.target.fov,
             )
-            PlatesolveType.Internal -> ch.obermuhlner.kimage.astro.platesolve.InternalPlateSolver()
+            PlatesolveType.Internal -> ch.obermuhlner.kimage.astro.platesolve.InternalPlateSolver(fov = config.target.fov)
             PlatesolveType.Custom -> throw UnsupportedOperationException("Custom plate solver not yet implemented")
         }
     }
 
     data class ImageAnalysis(val frames: List<Pair<File, FrameQuality>>, val best: File?, val rejected: Map<File, String>)
 
+    private fun inputDirectory(): File = workingDirectory.resolve(config.format.inputDirectory)
+
+    /** The light frames in `format.inputDirectory`, sorted by name. */
+    private fun findInputFiles(): List<File> =
+        inputDirectory().listFiles().orEmpty()
+            .filter { it.isFile && it.imageExtension == config.format.inputImageExtension.lowercase() }
+            .sorted()
+
     /** Analyzes the star quality of all input frames (the `stars` command). */
     fun imageAnalysis(): ImageAnalysis {
-        val files = (workingDirectory.listFiles() ?: emptyArray())
-            .filter { it.isFile && it.extension == config.format.inputImageExtension }
-            .sorted()
+        val files = findInputFiles()
         val cfaPattern = if (config.format.debayer.enabled) config.format.debayer.bayerPattern else null
         val qualities = analyzeFrames(files, cfaPattern)
         val selection = selectFrames(files, qualities)
 
-        for ((file, quality) in files.zip(qualities)) {
-            val marker = when (file) {
-                in selection.rejected -> "  <- rejected: ${selection.rejected[file]}"
-                selection.best -> "  <- best"
-                else -> ""
-            }
-            Log.info("${file.name} : ${formatFrameQuality(quality)}$marker")
-        }
+        Log.info("Frames sorted by score:")
+        formatFrameRanking(files.zip(qualities).map { (file, quality) ->
+            FrameReviewEntry(file.nameWithoutExtension, quality, selection.rejected[file])
+        }).forEach { Log.info(it) }
         if (selection.rejected.isNotEmpty()) Log.info("Rejected frames: ${selection.rejected.size} of ${files.size}")
         selection.best?.let { Log.info("Best reference frame: ${it.name}") }
         return ImageAnalysis(files.zip(qualities), selection.best, selection.rejected)
     }
 
-    private fun formatFrameQuality(quality: FrameQuality): String =
-        String.format(
-            "FWHM %.2f px, roundness %.2f, %d stars (%d measured), SNR %.1f, background %.4f, noise %.5f, score %.4f",
-            quality.fwhm, quality.roundness, quality.starCount, quality.measuredStarCount, quality.snr, quality.background, quality.noise, quality.score
-        )
+    /**
+     * Measures the vignette of the flat frames in [flatDirectory] (default: `calibrate.flatDirectory`)
+     * and returns the configuration to use it for sessions without flats (the `vignette` command).
+     */
+    fun measureVignette(flatDirectory: String? = null): String {
+        requireCalibrateConfig()
+        val directory = flatDirectory ?: config.calibrate.flatDirectory
+        fun master(name: String, path: String): Image? = processCalibrationImages(
+            name,
+            workingDirectory,
+            false,
+            path,
+            config.calibrate.searchParentDirectories,
+            shouldDebayerCalibrationMasters(config),
+            config.format.debayer.bayerPattern,
+            config.calibrate.inputImageExtension,
+            config.format.outputImageExtension,
+            debayerImage = { debayerImageIfConfigured(it, config.format.debayer) },
+        ).first
 
-    /** Analyzes the frames with a few threads (each frame needs a lot of memory). */
-    private fun analyzeFrames(files: List<File>, cfaPattern: BayerPattern?): List<FrameQuality> {
-        if (files.isEmpty()) return emptyList()
-        val threads = min(4, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
-        val executor = java.util.concurrent.Executors.newFixedThreadPool(threads)
-        try {
-            val futures = files.map { file ->
-                executor.submit<FrameQuality> { analyzeFrameQuality(ImageReader.read(file), cfaPattern) }
-            }
-            return futures.map { it.get() }
-        } finally {
-            executor.shutdown()
+        val flat = checkNotNull(master("flat", directory)) { "No flat frames found in '$directory'" }
+        val bias = master("bias", config.calibrate.biasDirectory)
+        val darkflat = master("darkflat", config.calibrate.darkflatDirectory)
+        val blackLevel = bias?.let { it[it.channels[0]].values().median() } ?: config.calibrate.blackLevel
+        if (blackLevel == null) {
+            Log.warn("No bias frames found and calibrate.blackLevel is not set: the vignette is measured too weak if the camera adds a constant offset")
         }
+
+        val bayerMosaic = config.format.debayer.enabled && !config.calibrate.debayer.enabled
+        val fit = fitRadialVignette(flat, darkflat ?: bias, blackLevel, bayerMosaic)
+        Log.info("Deviation of the flat from the radial curve: %.2f%%".format(Locale.ROOT, fit.residual * 100))
+        Log.info("Largest difference between the colors: %.2f%%".format(Locale.ROOT, fit.colorDifference * 100))
+        if (fit.residual > 0.015) Log.warn("The flat is not radial, the correction will be poor: prefer the flat itself")
+        if (fit.colorDifference > 0.02) Log.warn("The colors of the flat darken differently, the correction uses the same curve for all of them")
+
+        fun number(value: Double) = "%.4f".format(Locale.ROOT, value)
+        return listOfNotNull(
+            "calibrate:",
+            blackLevel?.let { "  blackLevel: ${number(it)}" },
+            "  vignette:",
+            "    enabled: true",
+            "    centerX: ${number(fit.vignette.centerX)}",
+            "    centerY: ${number(fit.vignette.centerY)}",
+            "    quadratic: ${number(fit.vignette.quadratic)}",
+            "    quartic: ${number(fit.vignette.quartic)}",
+        ).joinToString("\n")
+    }
+
+    private fun requireCalibrateConfig() {
+        val calibrate = config.calibrate
+        calibrate.blackLevel?.let {
+            require(it >= 0.0 && it < 1.0) { "calibrate.blackLevel must be at least 0 and less than 1, but is $it" }
+        }
+        val vignette = calibrate.vignette
+        if (!vignette.enabled) return
+        for ((name, value) in listOf("centerX" to vignette.centerX, "centerY" to vignette.centerY)) {
+            require(value in 0.0..1.0) { "calibrate.vignette.$name must be between 0 and 1 (relative to the image size), but is $value" }
+        }
+        require(vignette.quadratic != 0.0 || vignette.quartic != 0.0) {
+            "calibrate.vignette is enabled, but quadratic and quartic are 0: measure them with the vignette command"
+        }
+        require(vignette.toRadialVignette().minimumFactor() > 0.1) {
+            "calibrate.vignette.quadratic ${vignette.quadratic} and quartic ${vignette.quartic} darken a corner of the image by more than 90%"
+        }
+    }
+
+    /** Provides the memory available to the program, replaced in tests. */
+    internal var maxMemoryProvider: () -> Long = { Runtime.getRuntime().maxMemory() }
+
+    /** Runs the external StarNet++ program, replaced in tests. */
+    internal var starNetRunner: CommandRunner = ProcessCommandRunner
+
+    /** Fails at the start of a run, not hours later in the enhance stage, if a step needs StarNet++ and it is not installed. */
+    private fun requireStarNetAvailable() {
+        val extractSteps = mutableListOf<ExtractStarsConfig>()
+        collectExtractStars(config.enhance.steps, config.enhance.branches, extractSteps)
+        for (cfg in extractSteps.filter { it.starImageAlgorithm == StarImageAlgorithm.StarNet }) {
+            StarNetStarRemover(cfg.starnetExecutable ?: StarNetStarRemover.DEFAULT_EXECUTABLE, cfg.starnetStride, starNetRunner).requireAvailable()
+        }
+    }
+
+    private fun collectExtractStars(steps: List<EnhanceStepConfig>, branches: List<BranchConfig>?, found: MutableList<ExtractStarsConfig>) {
+        fun branch(b: BranchConfig?) {
+            if (b != null) collectExtractStars(b.steps, b.branches, found)
+        }
+        for (step in steps.filter { it.enabled }) {
+            step.extractStars?.let {
+                found += it
+                branch(it.starsBranch)
+                branch(it.backgroundBranch)
+            }
+            step.decompose?.let {
+                listOf(it.luminance, it.color, it.red, it.green, it.blue, it.hue, it.saturation, it.brightness).forEach(::branch)
+            }
+            step.maskedProcess?.let {
+                branch(it.insideMask)
+                branch(it.outsideMask)
+            }
+        }
+        branches?.forEach { branch(it) }
+    }
+
+    private fun requirePerformanceConfig() {
+        require(config.performance.threads >= 0) {
+            "performance.threads must be 0 (automatic) or greater, but is ${config.performance.threads}"
+        }
+    }
+
+    /**
+     * Calculates the number of frames to process at the same time for a stage and logs it.
+     *
+     * @param copies estimated number of copies of the frame in memory, see the constants `COPIES_*`
+     */
+    private fun logFrameThreads(firstFrame: File, copies: Int, reservedBytes: Long = 0, debayerEnabled: Boolean = false): Int {
+        val image = ImageReader.read(firstFrame)
+        val bytes = frameBytes(image.width, image.height, channelsInFlight(image.channels.size, debayerEnabled), copies)
+        val limit = frameThreadLimit(config.performance.threads, Runtime.getRuntime().availableProcessors(), maxMemoryProvider(), reservedBytes + MEMORY_MARGIN_BYTES, bytes)
+        val unit = if (limit.threads == 1) "thread" else "threads"
+        when (limit.reason) {
+            ThreadLimitReason.Requested -> Log.info("Processing frames with ${limit.threads} $unit (requested)")
+            ThreadLimitReason.Cores -> Log.info("Processing frames with ${limit.threads} $unit (limited by cores)")
+            ThreadLimitReason.Memory -> Log.warn("Processing frames with ${limit.threads} $unit (limited by memory, ${limit.wanted} wanted); give the program more memory with JAVA_OPTS=-Xmx...")
+        }
+        return limit.threads
+    }
+
+    /** Memory of the shared master frames, which stay in memory during the frame stages. */
+    private fun masterFramesBytes(vararg masters: Image?): Long =
+        masters.filterNotNull().sumOf { frameBytes(it.width, it.height, it.channels.size, 1) }
+
+    /** Aligns one frame. Touches only the files of its own frame and returns an immutable result. */
+    private fun alignFrame(
+        calibratedFile: File,
+        referenceCalibratedFile: File,
+        usedReferenceStars: List<Star>,
+        referenceImageWidth: Int,
+        referenceImageHeight: Int,
+        failedMarkerFile: File,
+        previousFailures: Set<String>,
+        previousReport: Map<String, AlignReportRow>,
+        alignedOutputDir: File,
+        unchanged: Boolean,
+    ): AlignFrameResult {
+        val frameName = calibratedFile.nameWithoutExtension
+        val outputFile = alignedOutputDir.resolve("$frameName.${config.format.outputImageExtension}")
+        if (outputFile.exists() && unchanged) {
+            return AlignFrameResult(outputFile, null, failed = false, aligned = false)
+        }
+        if (frameName in previousFailures && unchanged) {
+            Log.info("Skipping $calibratedFile: alignment failed in an earlier run (delete ${failedMarkerFile.name} to try again)")
+            val earlier = previousReport[frameName]
+            val row = (earlier ?: AlignReportRow(frameName, "skipped"))
+                .copy(status = "skipped", reason = earlier?.reason?.takeIf { it.isNotBlank() } ?: "alignment failed in an earlier run")
+            return AlignFrameResult(null, row, failed = true, aligned = false)
+        }
+
+        Log.info()
+        Log.info("Loading $calibratedFile")
+        val light = ImageReader.read(calibratedFile)
+
+        var failureStatus = "failed"
+        var failureReason = "no transformation found"
+        var row: AlignReportRow? = null
+        val alignedImage = if (calibratedFile == referenceCalibratedFile) {
+            saveTransformMatrix(DoubleMatrix.identity(3), transformFileFor(outputFile))
+            row = AlignReportRow(frameName, "reference", rotation = 0.0, scaleX = 1.0, scaleY = 1.0, translationX = 0.0, translationY = 0.0)
+            ImageReader.read(referenceCalibratedFile)
+        } else {
+            val imageStars = elapsed("Finding image stars") {
+                deduplicateStars(findStars(prepareImageForStarFinding(light), config.align.starThreshold), config.align.starSeparation).take(config.align.maxStars)
+            }
+            val transform = elapsed("Calculating transformation matrix") {
+                calculateTransformationMatrix(
+                    usedReferenceStars,
+                    imageStars,
+                    referenceImageWidth,
+                    referenceImageHeight,
+                    positionTolerance = config.align.positionTolerance,
+                    minScale = 1.0 - config.align.maxScaleDeviation,
+                    maxScale = 1.0 + config.align.maxScaleDeviation,
+                )
+            }
+            if (transform != null) {
+                val components = decomposeTransformationMatrix(transform)
+                val quality = alignmentMatchQuality(transform, usedReferenceStars, imageStars, referenceImageWidth, referenceImageHeight, config.align.positionTolerance)
+                val matchRow = AlignReportRow(
+                    frameName, "aligned", quality.matched, quality.candidates, quality.fraction,
+                    Math.toDegrees(components.rotation), components.scaleX, components.scaleY, components.translationX, components.translationY,
+                )
+                Log.info(message = formatTransformation(components))
+                Log.info("Matched ${quality.matched} of ${quality.candidates} stars (fraction %.2f)".format(quality.fraction))
+                if (quality.fraction < config.align.minMatchFraction) {
+                    failureStatus = "rejected"
+                    failureReason = "match fraction %.2f < %.2f (%d of %d stars)".format(Locale.ROOT, quality.fraction, config.align.minMatchFraction, quality.matched, quality.candidates)
+                    row = matchRow.copy(status = "rejected", reason = failureReason)
+                    null
+                } else {
+                    row = matchRow
+                    saveTransformMatrix(transform, transformFileFor(outputFile))
+
+                    elapsed("Applying transformation to image") {
+                        applyTransformationToImage(light, transform, config.align.resampling)
+                    }
+                }
+            } else {
+                null
+            }
+        }
+
+        if (alignedImage != null) {
+            Log.info("Saving $outputFile")
+            writeImageAtomically(alignedImage, outputFile)
+
+            if (config.align.autoStretchPreview.enabled) {
+                val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
+                if (previewFile.exists()) {
+                    Log.info("Aligned preview already exists: $previewFile")
+                } else {
+                    Log.info("Saving aligned preview $previewFile")
+                    val previewImage = alignedImage.stretchAutoSTF(
+                        config.align.autoStretchPreview.shadowClipping,
+                        config.align.autoStretchPreview.targetBackground,
+                        config.align.autoStretchPreview.perChannel,
+                    )
+                    writeImageAtomically(previewImage, previewFile)
+                }
+            } else {
+                Log.info("Skipping aligned preview (autoStretchPreview disabled)")
+            }
+
+            return AlignFrameResult(outputFile, row, failed = false, aligned = true)
+        }
+
+        Log.info(if (failureStatus == "rejected") "Failed to align $calibratedFile: $failureReason" else "Failed to align $calibratedFile")
+        // a result of an earlier version must not be stacked
+        listOf(outputFile, transformFileFor(outputFile), outputFile.resolveSibling("${outputFile.nameWithoutExtension}_preview.jpg"))
+            .filter { it.exists() }
+            .forEach { it.delete() }
+        return AlignFrameResult(null, row ?: AlignReportRow(frameName, failureStatus, reason = failureReason), failed = true, aligned = false)
+    }
+
+    /** Neutralizes and normalizes the background of one calibrated frame. Touches only its own output file. */
+    private fun normalizeBackgroundFrame(calibratedFile: File, outputFile: File, minBackground: Map<Channel, Double>) {
+        Log.info()
+        Log.info("Loading calibrated $calibratedFile")
+        val light = elapsed("Reading calibrated frame") { ImageReader.read(calibratedFile) }
+
+        if (config.normalizeBackground.neutralize.enabled) {
+            val cfg = config.normalizeBackground.neutralize
+            elapsed("Neutralizing background of $calibratedFile") {
+                for (channel in light.channels) {
+                    val median = light[channel].values().median()
+                    light[channel].applyEach { v -> v - median + cfg.offset }
+                }
+            }
+        }
+
+        if (config.normalizeBackground.normalize.enabled) {
+            elapsed("Normalizing background of $calibratedFile") {
+                for (channel in light.channels) {
+                    val lowestBackground = minBackground[channel]
+                    if (lowestBackground != null) {
+                        val background = light[channel].values().median()
+                        val delta = background - lowestBackground - config.normalizeBackground.normalize.offset
+                        light[channel].applyEach { v -> v - delta }
+                    }
+                }
+            }
+        }
+
+        light.applyEach { v -> clamp(v, 0.0, 1.0) }
+
+        Log.info("Saving $outputFile")
+        elapsed("Writing normalized frame") { writeImageAtomically(light, outputFile) }
+    }
+
+    /** Reads, calibrates and writes one light frame. Touches only its own files and reads the master frames. */
+    private fun calibrateLightFrame(inputFile: File, outputFile: File, bias: Image?, dark: Image?, flat: Image?, vignette: RadialVignette?) {
+        Log.info()
+        Log.info("Loading $inputFile")
+        var light = elapsed("Reading light frame $inputFile") { ImageReader.read(inputFile) }
+
+        if (config.format.debayer.enabled && config.calibrate.debayer.enabled) {
+            light = elapsed("Debayering light frame $inputFile") {
+                debayerImageIfConfigured(light, config.format.debayer)
+            }
+        }
+
+        elapsed("Calibrating light frame $inputFile") {
+            light = calibrateLight(
+                light,
+                bias,
+                if (config.calibrate.darkskip) null else dark,
+                flat,
+                config.calibrate.darkScalingFactor,
+                config.calibrate.pedestal,
+                if (config.calibrate.enabled) config.calibrate.blackLevel else null,
+                vignette,
+            )
+
+            if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) {
+                light = elapsed("Debayering light frame $inputFile") {
+                    debayerImageIfConfigured(light, config.format.debayer)
+                }
+            }
+
+            light.applyEach { v -> clamp(v, 0.0, 1.0) }
+        }
+
+        Log.info("Saving $outputFile")
+        elapsed("Writing calibrated light frame") { writeImageAtomically(light, outputFile) }
+
+        if (config.calibrate.autoStretchPreview.enabled) {
+            val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
+            if (previewExists(outputFile.parentFile, outputFile.nameWithoutExtension)) {
+                Log.info("Calibrated preview already exists: $previewFile")
+            } else {
+                Log.info("Saving calibrated preview $previewFile")
+                val previewImage = light.stretchAutoSTF(
+                    config.calibrate.autoStretchPreview.shadowClipping,
+                    config.calibrate.autoStretchPreview.targetBackground,
+                    config.calibrate.autoStretchPreview.perChannel,
+                )
+                writeImageAtomically(previewImage, previewFile)
+            }
+        } else {
+            Log.info("Skipping calibrated preview (autoStretchPreview disabled)")
+        }
+    }
+
+    /** Analyzes the frames in parallel (each frame needs a lot of memory, see [logFrameThreads]). */
+    private fun analyzeFrames(files: List<File>, cfaPattern: BayerPattern?): List<FrameQuality> {
+        requirePerformanceConfig()
+        if (files.isEmpty()) return emptyList()
+        val threads = logFrameThreads(files.first(), COPIES_ANALYZE)
+        return files.parallelMapOrdered(threads) { _, file -> analyzeFrameQuality(ImageReader.read(file), cfaPattern) }
     }
 
     private val frameQualityColumns = listOf("name", "size", "lastModified", "cfa", "starCount", "measuredStarCount", "fwhm", "roundness", "background", "noise", "snr")
@@ -1043,7 +1542,7 @@ class AstroProcess(val config: ProcessConfig) {
         }
 
         fun fromCache(file: File): FrameQuality? {
-            val columns = cached[file.nameWithoutExtension] ?: return null
+            val columns = cached[file.imageNameWithoutExtension] ?: return null
             if (columns[1] != file.length().toString() || columns[2] != file.lastModified().toString() || columns[3] != cfa) return null
             return FrameQuality(
                 starCount = columns[4].toInt(),
@@ -1063,8 +1562,8 @@ class AstroProcess(val config: ProcessConfig) {
         val qualities = files.map { fromCache[it] ?: analyzed.getValue(it) }
 
         for ((file, quality) in files.zip(qualities)) {
-            cached[file.nameWithoutExtension] = listOf(
-                file.nameWithoutExtension, file.length().toString(), file.lastModified().toString(), cfa,
+            cached[file.imageNameWithoutExtension] = listOf(
+                file.imageNameWithoutExtension, file.length().toString(), file.lastModified().toString(), cfa,
                 quality.starCount.toString(), quality.measuredStarCount.toString(), quality.fwhm.toString(), quality.roundness.toString(),
                 quality.background.toString(), quality.noise.toString(), quality.snr.toString(),
             )
@@ -1103,6 +1602,9 @@ class AstroProcess(val config: ProcessConfig) {
     }
 
     private fun processAstroSteps() {
+        requirePerformanceConfig()
+        requireCalibrateConfig()
+        requireStarNetAvailable()
         val infoTokens = mutableMapOf<String, String>()
         var dirty = false
         val currentDir = workingDirectory
@@ -1123,6 +1625,7 @@ class AstroProcess(val config: ProcessConfig) {
         var flat: Image? = null
         var darkflat: Image? = null
         var dark: Image? = null
+        var vignette: RadialVignette? = null
 
         if (config.calibrate.enabled) {
             Log.info("### Processing calibration images ...")
@@ -1218,14 +1721,26 @@ class AstroProcess(val config: ProcessConfig) {
             if (darkflat != null) Log.info("- darkflat frame")
             if (flat != null) Log.info("- flat frame")
             if (bias == null && dark == null && darkflat == null && flat == null) Log.info("- no calibration frames used ")
+            if (config.calibrate.vignette.enabled) {
+                if (flat == null) {
+                    vignette = config.calibrate.vignette.toRadialVignette()
+                    Log.info("- vignette")
+                    infoTokens.merge(InfoTokens.calibration.name, "vignette") { old, new -> "$old,$new" }
+                } else {
+                    Log.info("calibrate.vignette is ignored because there is a flat")
+                }
+            }
+            config.calibrate.blackLevel?.let { Log.info(if (bias == null) "- black level $it" else "calibrate.blackLevel is ignored because there is a bias") }
+            if ((flat != null || vignette != null) && bias == null && (dark == null || config.calibrate.darkskip) && config.calibrate.blackLevel == null) {
+                Log.warn("No bias or dark is subtracted from the light frames before the ${if (flat != null) "flat" else "vignette"} is applied. If the camera adds a constant offset, the corners become too bright: add bias frames or set calibrate.blackLevel")
+            }
         } else {
             Log.info("### Calibration disabled - skipping bias/dark/flat/darkflat frames")
             Log.info("- no calibration frames used ")
         }
 
-        val files = currentDir.listFiles() ?: return
-
         currentDir.resolve(config.calibrate.calibratedOutputDirectory).mkdirs()
+        deleteTemporaryFiles(currentDir.resolve(config.calibrate.calibratedOutputDirectory))
         currentDir.resolve(config.align.alignedOutputDirectory).mkdirs()
         currentDir.resolve(config.stack.stackedOutputDirectory).mkdirs()
 
@@ -1236,10 +1751,10 @@ class AstroProcess(val config: ProcessConfig) {
             }
             Log.info("Normalizing flat")
             val bayerMosaic = config.format.debayer.enabled && !config.calibrate.debayer.enabled
-            flat = prepareMasterFlat(rawFlat, bias, darkflat, bayerMosaic)
+            flat = prepareMasterFlat(rawFlat, bias, darkflat, bayerMosaic, config.calibrate.blackLevel)
         }
 
-        var inputFiles = files.filter { it.extension == config.format.inputImageExtension }.filterNotNull().sorted()
+        var inputFiles = findInputFiles()
         if (config.quick) {
             Log.info()
             Log.info("Quick mode: only processing ${config.quickCount} input file")
@@ -1248,14 +1763,13 @@ class AstroProcess(val config: ProcessConfig) {
 
         infoTokens[InfoTokens.inputCount.name] = inputFiles.size.toString()
         if (inputFiles.isEmpty()) {
-            Log.info("No input files found with extension '${config.format.inputImageExtension}' in $currentDir")
-            return
+            throw IllegalStateException("No input files found with extension '${config.format.inputImageExtension}' in ${inputDirectory().absoluteFile.normalize()}. Check format.inputImageExtension and format.inputDirectory, or run 'init' in the directory with the light frames.")
         }
         inputFiles[0].let {
-            infoTokens[InfoTokens.firstInput.name] = it.nameWithoutExtension
+            infoTokens[InfoTokens.firstInput.name] = it.imageNameWithoutExtension
             if (config.format.filenameTokens.enabled) {
-                val tokens = it.nameWithoutExtension.split(config.format.filenameTokens.separator)
-                require(tokens.size == config.format.filenameTokens.names.size) { "Wrong number of tokens in filename '${it.nameWithoutExtension}', expected ${config.format.filenameTokens.names.size} but found ${tokens.size}" }
+                val tokens = it.imageNameWithoutExtension.split(config.format.filenameTokens.separator)
+                require(tokens.size == config.format.filenameTokens.names.size) { "Wrong number of tokens in filename '${it.imageNameWithoutExtension}', expected ${config.format.filenameTokens.names.size} but found ${tokens.size}" }
                 for (i in tokens.indices) {
                     infoTokens[config.format.filenameTokens.names[i]] = tokens[i]
                 }
@@ -1265,79 +1779,42 @@ class AstroProcess(val config: ProcessConfig) {
         Log.info()
         Log.info("### Calibrating ${inputFiles.size} images ...")
 
-        var dirtyCalibrated = false
-        val dirtyCalibratedFiles = mutableSetOf<File>()
-        val calibratedFiles = elapsed("Calibrating ${inputFiles.size} light frames") {
-            inputFiles.map { inputFile ->
+        requirePerformanceConfig()
+        val calibrateThreads = logFrameThreads(inputFiles.first(), COPIES_CALIBRATE, reservedBytes = masterFramesBytes(bias, dark, flat), debayerEnabled = config.format.debayer.enabled)
+        val dirtyAtCalibrate = dirty
+        val calibratedFrames = elapsed("Calibrating ${inputFiles.size} light frames") {
+            inputFiles.parallelMapOrdered(calibrateThreads) { _, inputFile ->
                 val outputFile = currentDir.resolve(config.calibrate.calibratedOutputDirectory)
-                    .resolve("${inputFile.nameWithoutExtension}.${config.format.outputImageExtension}")
-                if (outputFile.exists() && !dirty) {
-                    return@map outputFile
+                    .resolve("${inputFile.imageNameWithoutExtension}.${config.format.outputImageExtension}")
+                if (outputFile.exists() && !dirtyAtCalibrate) {
+                    return@parallelMapOrdered CalibratedFrame(outputFile, wasProcessed = false)
                 }
-                dirtyCalibrated = true
-                dirtyCalibratedFiles.add(outputFile)
 
-                Log.info()
-                Log.info("Loading $inputFile")
-                var light = elapsed("Reading light frame $inputFile") { ImageReader.read(inputFile) }
-
-                if (config.format.debayer.enabled && config.calibrate.debayer.enabled) {
-                    light = elapsed("Debayering light frame $inputFile") {
-                        debayerImageIfConfigured(light, config.format.debayer)
+                try {
+                    Log.buffered(inputFile.name, enabled = calibrateThreads > 1) {
+                        calibrateLightFrame(inputFile, outputFile, bias, dark, flat, vignette)
                     }
+                } catch (e: Exception) {
+                    throw IllegalStateException("Failed to process frame ${inputFile.name}: ${e.message ?: e.javaClass.name}", e)
                 }
-
-                elapsed("Calibrating light frame $inputFile") {
-                    light = calibrateLight(
-                        light,
-                        bias,
-                        if (config.calibrate.darkskip) null else dark,
-                        flat,
-                        config.calibrate.darkScalingFactor,
-                        config.calibrate.pedestal,
-                    )
-
-                    if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) {
-                        light = elapsed("Debayering light frame $inputFile") {
-                            debayerImageIfConfigured(light, config.format.debayer)
-                        }
-                    }
-
-                    light.applyEach { v -> clamp(v, 0.0, 1.0) }
-                }
-
-                Log.info("Saving $outputFile")
-                elapsed("Writing calibrated light frame") { ImageWriter.write(light, outputFile) }
-
-                if (config.calibrate.autoStretchPreview.enabled) {
-                    val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
-                    if (previewFile.exists()) {
-                        Log.info("Calibrated preview already exists: $previewFile")
-                    } else {
-                        Log.info("Saving calibrated preview $previewFile")
-                        val previewImage = light.stretchAutoSTF(
-                            config.calibrate.autoStretchPreview.shadowClipping,
-                            config.calibrate.autoStretchPreview.targetBackground,
-                            config.calibrate.autoStretchPreview.perChannel,
-                        )
-                        ImageWriter.write(previewImage, previewFile)
-                    }
-                } else {
-                    Log.info("Skipping calibrated preview (autoStretchPreview disabled)")
-                }
-
-                outputFile
+                CalibratedFrame(outputFile, wasProcessed = true)
             }
         }
+        val calibratedFiles = calibratedFrames.map { it.file }
+        val dirtyCalibratedFiles = calibratedFrames.filter { it.wasProcessed }.map { it.file }.toSet()
+        val dirtyCalibrated = dirtyCalibratedFiles.isNotEmpty()
 
         Log.info()
         Log.info("### Normalizing backgrounds for ${calibratedFiles.size} images ...")
 
-        var dirtyNormalized = false
-        val dirtyNormalizedFiles = mutableSetOf<File>()
-        val preAlignFiles = if (config.normalizeBackground.enabled) {
+        val preAlignFiles: List<File>
+        val dirtyNormalizedFiles: Set<File>
+        if (config.normalizeBackground.enabled) {
             val normalizedOutputDir = currentDir.resolve(config.normalizeBackground.outputDirectory)
             normalizedOutputDir.mkdirs()
+            deleteTemporaryFiles(normalizedOutputDir)
+            val normalizeThreads = logFrameThreads(calibratedFiles.first(), COPIES_NORMALIZE)
+            val dirtyAtNormalize = dirty
 
             val minBackground: Map<Channel, Double> = if (config.normalizeBackground.normalize.enabled) {
                 val minBackgroundFile = normalizedOutputDir.resolve("minBackground.yaml")
@@ -1348,18 +1825,32 @@ class AstroProcess(val config: ProcessConfig) {
                 } else {
                     val minBg = mutableMapOf<Channel, Double>()
                     elapsed("Computing minimum background from ${calibratedFiles.size} calibrated frames") {
-                        calibratedFiles.forEach { calibratedFile ->
+                        val frameBackgrounds = calibratedFiles.parallelMapOrdered(normalizeThreads) { _, calibratedFile ->
                             val normalizedFile = normalizedOutputDir
                                 .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
-                            if (!normalizedFile.exists() || dirty) {
-                                val light = elapsed("Reading calibrated frame $calibratedFile") {
-                                    ImageReader.read(calibratedFile)
+                            if (!normalizedFile.exists() || dirtyAtNormalize) {
+                                try {
+                                    Log.buffered(calibratedFile.name, enabled = normalizeThreads > 1) {
+                                        val light = elapsed("Reading calibrated frame $calibratedFile") {
+                                            ImageReader.read(calibratedFile)
+                                        }
+                                        light.channels.map { channel ->
+                                            val median = light[channel].values().median()
+                                            Log.info("Background $channel: $median")
+                                            channel to median
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    throw IllegalStateException("Failed to process frame ${calibratedFile.name}: ${e.message ?: e.javaClass.name}", e)
                                 }
-                                for (channel in light.channels) {
-                                    val median = light[channel].values().median()
-                                    Log.info("Background $channel: $median")
-                                    minBg[channel] = minBg[channel]?.let { min(it, median) } ?: median
-                                }
+                            } else {
+                                emptyList()
+                            }
+                        }
+                        // exact min reduction on the calling thread in input order
+                        for (medians in frameBackgrounds) {
+                            for ((channel, median) in medians) {
+                                minBg[channel] = minBg[channel]?.let { min(it, median) } ?: median
                             }
                         }
                     }
@@ -1371,58 +1862,36 @@ class AstroProcess(val config: ProcessConfig) {
                 emptyMap()
             }
 
-            calibratedFiles.map { calibratedFile ->
+            val normalizedFrames = calibratedFiles.parallelMapOrdered(normalizeThreads) { _, calibratedFile ->
                 val outputFile = normalizedOutputDir
                     .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
-                if (outputFile.exists() && !dirty && !dirtyCalibratedFiles.contains(calibratedFile)) {
-                    return@map outputFile
+                if (outputFile.exists() && !dirtyAtNormalize && !dirtyCalibratedFiles.contains(calibratedFile)) {
+                    return@parallelMapOrdered NormalizedFrame(outputFile, wasProcessed = false)
                 }
-                dirtyNormalized = true
-                dirtyNormalizedFiles.add(outputFile)
 
-                Log.info()
-                Log.info("Loading calibrated $calibratedFile")
-                var light = elapsed("Reading calibrated frame") { ImageReader.read(calibratedFile) }
-
-                if (config.normalizeBackground.neutralize.enabled) {
-                    val cfg = config.normalizeBackground.neutralize
-                    elapsed("Neutralizing background of $calibratedFile") {
-                        for (channel in light.channels) {
-                            val median = light[channel].values().median()
-                            light[channel].applyEach { v -> v - median + cfg.offset }
-                        }
+                try {
+                    Log.buffered(calibratedFile.name, enabled = normalizeThreads > 1) {
+                        normalizeBackgroundFrame(calibratedFile, outputFile, minBackground)
                     }
+                } catch (e: Exception) {
+                    throw IllegalStateException("Failed to process frame ${calibratedFile.name}: ${e.message ?: e.javaClass.name}", e)
                 }
-
-                if (config.normalizeBackground.normalize.enabled) {
-                    elapsed("Normalizing background of $calibratedFile") {
-                        for (channel in light.channels) {
-                            val lowestBackground = minBackground[channel]
-                            if (lowestBackground != null) {
-                                val background = light[channel].values().median()
-                                val delta = background - lowestBackground - config.normalizeBackground.normalize.offset
-                                light[channel].applyEach { v -> v - delta }
-                            }
-                        }
-                    }
-                }
-
-                light.applyEach { v -> clamp(v, 0.0, 1.0) }
-
-                Log.info("Saving $outputFile")
-                elapsed("Writing normalized frame") { ImageWriter.write(light, outputFile) }
-                outputFile
+                NormalizedFrame(outputFile, wasProcessed = true)
             }
+            preAlignFiles = normalizedFrames.map { it.file }
+            dirtyNormalizedFiles = normalizedFrames.filter { it.wasProcessed }.map { it.file }.toSet()
         } else {
-            calibratedFiles
+            preAlignFiles = calibratedFiles
+            dirtyNormalizedFiles = emptySet()
         }
-        dirty = dirty || dirtyNormalized
+        dirty = dirty || dirtyNormalizedFiles.isNotEmpty()
 
         Log.info()
         Log.info("### Aligning ${preAlignFiles.size} images ...")
 
         val alignedOutputDir = currentDir.resolve(config.align.alignedOutputDirectory)
         alignedOutputDir.mkdirs()
+        deleteTemporaryFiles(alignedOutputDir)
 
         val requestedReferenceFile = config.align.referenceFile?.let { name ->
             val wanted = File(name).nameWithoutExtension
@@ -1435,14 +1904,16 @@ class AstroProcess(val config: ProcessConfig) {
             val cfaPattern = if (config.format.debayer.enabled && !config.calibrate.debayer.enabled) config.format.debayer.bayerPattern else null
             val qualities = analyzeFramesCached(preAlignFiles, cfaPattern, alignedOutputDir.resolve("frame-quality.tsv"))
             val selection = selectFrames(preAlignFiles, qualities, keep = requestedReferenceFile)
-            for ((index, file) in preAlignFiles.withIndex()) {
-                val marker = when (file) {
-                    in selection.rejected -> "  <- rejected: ${selection.rejected[file]}"
-                    selection.best -> "  <- best"
-                    else -> ""
-                }
-                Log.info("${file.name} : ${formatFrameQuality(qualities[index])}$marker")
-            }
+            Log.info("Frames sorted by score:")
+            formatFrameRanking(preAlignFiles.mapIndexed { index, file ->
+                FrameReviewEntry(file.nameWithoutExtension, qualities[index], selection.rejected[file])
+            }).forEach { Log.info(it) }
+            selection.best?.let { Log.info("Best reference frame: ${it.name}") }
+            markRejectedPreviews(
+                currentDir.resolve(config.calibrate.calibratedOutputDirectory),
+                preAlignFiles.map { it.nameWithoutExtension },
+                selection.rejected.keys.map { it.nameWithoutExtension }.toSet(),
+            )
             FrameSelection(selection.accepted, selection.rejected, selection.best, preAlignFiles.map { it.nameWithoutExtension }.zip(qualities).toMap())
         } else {
             FrameSelection(preAlignFiles, emptyMap(), null)
@@ -1473,6 +1944,18 @@ class AstroProcess(val config: ProcessConfig) {
         if (referenceChanged) {
             Log.info("Reference changed from $previousReference to ${referenceCalibratedFile.nameWithoutExtension}, aligning all frames")
         }
+
+        // Aligned frames of another version of the algorithm or with other alignment settings are aligned again
+        val alignSignature = "version=$ALIGN_ALGORITHM_VERSION starThreshold=${config.align.starThreshold} maxStars=${config.align.maxStars} " +
+            "positionTolerance=${config.align.positionTolerance} starSeparation=${config.align.starSeparation} " +
+            "maxScaleDeviation=${config.align.maxScaleDeviation} minMatchFraction=${config.align.minMatchFraction} resampling=${config.align.resampling}"
+        val alignSettingsFile = alignedOutputDir.resolve("alignment-settings.txt")
+        val alignSettingsChanged = !alignSettingsFile.exists() || alignSettingsFile.readText().trim() != alignSignature
+        val hadAlignedFrames = alignedOutputDir.listFiles { f -> f.extension == config.format.outputImageExtension }?.isNotEmpty() == true
+        if (alignSettingsChanged && hadAlignedFrames) {
+            Log.info("The alignment settings changed or the frames were aligned by an older version, aligning all frames again")
+        }
+        val realign = referenceChanged || alignSettingsChanged
         Log.info("Alignment reference: $referenceCalibratedFile")
 
         val correctedTargetConfig = resolvedTarget(config.target)
@@ -1483,7 +1966,7 @@ class AstroProcess(val config: ProcessConfig) {
             referenceWcsFile.delete()
         }
 
-        val referenceInputFile = inputFiles.firstOrNull { it.nameWithoutExtension == referenceCalibratedFile.nameWithoutExtension } ?: inputFiles[0]
+        val referenceInputFile = inputFiles.firstOrNull { it.imageNameWithoutExtension == referenceCalibratedFile.nameWithoutExtension } ?: inputFiles[0]
         val wcsData: Map<String, String>? = referenceInputFile.let { referenceInputFile ->
             if (config.platesolve.enabled) {
                 Log.info()
@@ -1527,90 +2010,85 @@ class AstroProcess(val config: ProcessConfig) {
             infoTokens["dec"] = decToString(it)
         }
 
-        var referenceStars: List<Star> = emptyList<Star>()
-        var referenceImageWidth = 0
-        var referenceImageHeight = 0
+        var foundReferenceStars: List<Star> = emptyList<Star>()
 
         Log.info()
         Log.info("Loading reference $referenceCalibratedFile")
         val referenceLight = ImageReader.read(referenceCalibratedFile)
 
         elapsed("Finding reference stars") {
-            referenceStars = findStars(prepareImageForStarFinding(referenceLight), config.align.starThreshold)
-            referenceImageWidth = referenceLight.width
-            referenceImageHeight = referenceLight.height
+            val foundStars = findStars(prepareImageForStarFinding(referenceLight), config.align.starThreshold)
+            foundReferenceStars = deduplicateStars(foundStars, config.align.starSeparation)
+            Log.info("Reference stars: ${foundReferenceStars.size} distinct stars (${foundStars.size} detections)")
         }
+        val referenceStars = foundReferenceStars
+        val referenceImageWidth = referenceLight.width
+        val referenceImageHeight = referenceLight.height
+        val usedReferenceStars = referenceStars.take(config.align.maxStars)
 
-        var dirtyAligned = false
-        val alignedFiles = acceptedFiles
-            .mapNotNull { calibratedFile ->
-                val outputFile = currentDir.resolve(config.align.alignedOutputDirectory)
-                    .resolve("${calibratedFile.nameWithoutExtension}.${config.format.outputImageExtension}")
-                if (outputFile.exists() && !dirty && !referenceChanged && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile)) {
-                    return@mapNotNull outputFile
-                }
+        // Frames that cannot be aligned are remembered, so that later runs do not try them again.
+        // They are tried again if the alignment settings, the reference or the frame itself changed.
+        val failedMarkerFile = alignedOutputDir.resolve("failed.txt")
+        val previousFailures: Set<String> = if (failedMarkerFile.exists() && !alignSettingsChanged) {
+            val lines = failedMarkerFile.readLines()
+            if (lines.firstOrNull() == alignSignature) lines.drop(1).filter { it.isNotBlank() }.toSet() else emptySet()
+        } else {
+            emptySet()
+        }
+        val failedNames = mutableListOf<String>()
+        val reportFile = alignedOutputDir.resolve("alignment-report.tsv")
+        val previousReport = readAlignReport(reportFile)
+        val reportRows = mutableMapOf<String, AlignReportRow>()
 
-                Log.info()
-                Log.info("Loading $calibratedFile")
-                val light = ImageReader.read(calibratedFile)
+        val alignThreads = logFrameThreads(acceptedFiles.first(), COPIES_ALIGN, reservedBytes = masterFramesBytes(referenceLight))
+        val dirtyAtAlign = dirty
 
-                val alignedImage = if (calibratedFile == referenceCalibratedFile) {
-                    saveTransformMatrix(DoubleMatrix.identity(3), transformFileFor(outputFile))
-                    ImageReader.read(referenceCalibratedFile)
-                } else {
-                    val imageStars = elapsed("Finding image stars") { findStars(prepareImageForStarFinding(light), config.align.starThreshold) }
-                    val transform = elapsed("Calculating transformation matrix") {
-                        calculateTransformationMatrix(
-                            referenceStars.take(config.align.maxStars),
-                            imageStars.take(config.align.maxStars),
-                            referenceImageWidth,
-                            referenceImageHeight,
-                            positionTolerance = config.align.positionTolerance
-                        )
-                    }
-                    if (transform != null) {
-                        Log.info(message = formatTransformation(decomposeTransformationMatrix(transform)))
-                        saveTransformMatrix(transform, transformFileFor(outputFile))
-
-                        elapsed("Applying transformation to image") {
-                            applyTransformationToImage(light, transform, config.align.resampling)
-                        }
-                    } else {
-                        null
-                    }
-                }
-
-                if (alignedImage != null) {
-                    dirtyAligned = true
-                    Log.info("Saving $outputFile")
-                    ImageWriter.write(alignedImage, outputFile)
-
-                    if (config.align.autoStretchPreview.enabled) {
-                        val previewFile = outputFile.parentFile.resolve("${outputFile.nameWithoutExtension}_preview.jpg")
-                        if (previewFile.exists()) {
-                            Log.info("Aligned preview already exists: $previewFile")
-                        } else {
-                            Log.info("Saving aligned preview $previewFile")
-                            val previewImage = alignedImage.stretchAutoSTF(
-                                config.align.autoStretchPreview.shadowClipping,
-                                config.align.autoStretchPreview.targetBackground,
-                                config.align.autoStretchPreview.perChannel,
-                            )
-                            ImageWriter.write(previewImage, previewFile)
-                        }
-                    } else {
-                        Log.info("Skipping aligned preview (autoStretchPreview disabled)")
-                    }
-
-                    outputFile
-                } else {
-                    Log.info("Failed to align $calibratedFile")
-                    null
+        // Phase A: one frame per worker, each worker writes only the files of its own frame
+        val alignResults = acceptedFiles.parallelMapOrdered(alignThreads) { _, calibratedFile ->
+            Log.buffered(calibratedFile.name, enabled = alignThreads > 1) {
+                try {
+                    alignFrame(
+                        calibratedFile, referenceCalibratedFile, usedReferenceStars, referenceImageWidth, referenceImageHeight,
+                        failedMarkerFile, previousFailures, previousReport, alignedOutputDir,
+                        unchanged = !dirtyAtAlign && !realign && !dirtyNormalizedFiles.contains(calibratedFile) && !dirtyCalibratedFiles.contains(calibratedFile),
+                    )
+                } catch (e: Exception) {
+                    throw IllegalStateException("Failed to process frame ${calibratedFile.name}: ${e.message}", e)
                 }
             }
+        }
+
+        // Phase B: calling thread, in frame order
+        var dirtyAligned = false
+        for ((calibratedFile, result) in acceptedFiles.zip(alignResults)) {
+            val frameName = calibratedFile.nameWithoutExtension
+            if (result.failed) failedNames.add(frameName)
+            result.reportRow?.let { reportRows[frameName] = it }
+            if (result.aligned) dirtyAligned = true
+        }
+        val alignedFiles = alignResults.mapNotNull { it.outputFile }
+        if (failedNames.isEmpty()) {
+            failedMarkerFile.delete()
+        } else {
+            failedMarkerFile.writeText((listOf(alignSignature) + failedNames).joinToString("\n", postfix = "\n"))
+            val shown = failedNames.take(10).joinToString(", ") + if (failedNames.size > 10) ", ..." else ""
+            Log.info("WARNING: ${failedNames.size} of ${acceptedFiles.size} frames are not stacked because they could not be aligned ($shown), see ${reportFile.name}")
+        }
+        alignSettingsFile.writeText(alignSignature + "\n")
+        writeAlignReport(
+            reportFile,
+            preAlignFiles.map { file ->
+                val name = file.nameWithoutExtension
+                val qualityReason = frameSelection.rejected[file]
+                when {
+                    qualityReason != null -> AlignReportRow(name, "rejected", reason = "frame quality: $qualityReason")
+                    else -> reportRows[name] ?: previousReport[name]?.takeIf { it.status == "aligned" || it.status == "reference" } ?: AlignReportRow(name, "aligned")
+                }
+            },
+        )
         referenceMarkerFile.writeText("${referenceSelectionMode()}\n${referenceCalibratedFile.nameWithoutExtension}\n")
         acceptedMarkerFile.writeText(acceptedFiles.joinToString("") { "${it.nameWithoutExtension}\n" })
-        dirty = dirty || dirtyCalibrated || dirtyAligned || referenceChanged || acceptedChanged
+        dirty = dirty || dirtyCalibrated || dirtyAligned || realign || acceptedChanged
 
         val sourceRegistry = mutableMapOf<String, Image>()
 
@@ -1762,132 +2240,201 @@ class AstroProcess(val config: ProcessConfig) {
             } else {
                 null
             }
-            fun autoCropped(image: Image): Image =
-                if (crop != null && image.width == stackedImage.width && image.height == stackedImage.height) {
-                    copyImage(image.crop(crop.x, crop.y, crop.width, crop.height))
-                } else {
-                    image
-                }
-            val mainImage = autoCropped(stackedImage)
-            sourceRegistry["main"] = mainImage
 
-            // Multi-source enhancement: load stacked images for named sources
-            for (source in config.sources ?: emptyList()) {
-                val sourceCacheDir = currentDir.resolve("astro-process/${source.name}")
-                val sourceStackDir = sourceCacheDir.resolve("stacked")
-                val sourceStackFiles = sourceStackDir.listFiles()?.filter {
-                    it.extension == config.format.outputImageExtension
-                } ?: emptyList()
-                if (sourceStackFiles.isNotEmpty()) {
-                    sourceRegistry[source.name] = autoCropped(ImageReader.read(sourceStackFiles.first()))
-                }
-            }
+            // Everything the enhance steps need from the earlier stages, so that `process --from-stacked` does not need the frames
+            writeStackedMetadata(
+                stackedMetadataFile(outputStackedFile),
+                StackedMetadata(
+                    stackedFile = outputStackedFile.name,
+                    algorithm = config.stack.algorithm.name,
+                    stackedCount = alignedFiles.size,
+                    inputCount = inputFiles.size,
+                    tokens = infoTokens.toMap(),
+                    referenceWidth = referenceImageWidth,
+                    referenceHeight = referenceImageHeight,
+                    autoCrop = crop,
+                    minCoverage = if (config.stack.autoCrop.enabled) config.stack.autoCrop.minCoverage else null,
+                    wcs = wcsData,
+                    frames = alignedFiles.map { it.nameWithoutExtension },
+                    rejected = frameSelection.rejected.entries.sortedBy { it.key.name }.associate { it.key.nameWithoutExtension to it.value },
+                )
+            )
 
-            val inputSourceName = config.enhance.input ?: "main"
-            val enhanceInputImage = sourceRegistry[inputSourceName] ?: mainImage
+            enhanceStackedImage(stackedImage, crop, wcsData, infoTokens, dirty)
+        }
+    }
 
-            // The platesolve was done on the reference frame, which has the geometry of the (non-drizzled) stacked image
-            val stackedWcs = if (config.stack.algorithm == StackAlgorithm.Drizzle) {
-                wcsData?.transformPixels(drizzlePixelTransform(config.stack.drizzle), stackedImage.width, stackedImage.height)
-            } else {
-                wcsData
-            }
-            val mainWcs = if (crop == null) {
-                stackedWcs
-            } else {
-                stackedWcs?.transformPixels(PixelTransform.translate(-crop.x.toDouble(), -crop.y.toDouble()), crop.width, crop.height)
-            }
-            val enhanceInputWcs = if (enhanceInputImage === mainImage) mainWcs else null
+    /**
+     * Enhances, outputs and annotates the stacked result of an earlier run (`process --from-stacked`),
+     * without calibrating, aligning or stacking the frames and without the original frames.
+     *
+     * [stackedName] is the name of the stacked image (or its metadata file), `null` if there is exactly one.
+     */
+    fun processAstroFromStacked(stackedName: String? = null) {
+        Log.withFile(workingDirectory.resolve("astro-process/logs")) {
+            Log.info(Yaml().dumpAsMap(config))
+            requireStarNetAvailable()
+            check(!config.stack.perFrame) { "--from-stacked cannot be used with stack.perFrame, there is no stacked result" }
+
+            val stackedDirectory = workingDirectory.resolve(config.stack.stackedOutputDirectory)
+            val metadataFile = findStackedMetadataFile(stackedDirectory, stackedName)
+            val metadata = readStackedMetadata(metadataFile)
+            val stackedImageFile = metadataFile.resolveSibling(metadata.stackedFile)
+            check(stackedImageFile.isFile) { "The stacked image ${stackedImageFile.path} named in ${metadataFile.name} does not exist" }
 
             Log.info()
-            Log.info("### Enhancing stacked image ...")
-            Log.info()
+            Log.info("### Using stacked result $stackedImageFile (${metadata.stackedCount} frames), calibrating, aligning and stacking are skipped")
+            if (config.stack.autoCrop.enabled && metadata.minCoverage != null && metadata.minCoverage != config.stack.autoCrop.minCoverage) {
+                Log.info("WARNING: stack.autoCrop.minCoverage is ${config.stack.autoCrop.minCoverage}, but the stacked result was cropped with ${metadata.minCoverage}")
+            }
 
-            if (!config.enhance.branches.isNullOrEmpty()) {
-                val (commonImage, commonDirty, commonWcs) = if (config.enhance.steps.isNotEmpty()) {
-                    val commonCacheDir = currentDir.resolve(config.enhance.enhancedOutputDirectory).resolve("common")
-                    commonCacheDir.mkdirs()
-                    elapsed("enhance common steps") {
-                        processEnhanceSteps(
-                            enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry, enhanceInputWcs
-                        )
-                    }
-                } else {
-                    EnhanceResult(enhanceInputImage, dirty, enhanceInputWcs)
-                }
+            val infoTokens = metadata.tokens.toMutableMap()
+            infoTokens[InfoTokens.stackedCount.name] = metadata.stackedCount.toString()
+            infoTokens[InfoTokens.inputCount.name] = metadata.inputCount.toString()
+            metadata.wcs?.forEach { Log.info("  wcs.${it.key} = ${it.value}") }
 
-                fun processBranch(
-                    image: Image,
-                    isDirty: Boolean,
-                    wcs: Map<String, String>?,
-                    namePath: List<String>,
-                    parentCacheDir: File,
-                    branch: BranchConfig,
-                    inheritedOutputName: String? = null,
-                    namesSinceInherited: List<String> = emptyList(),
-                ) {
-                    val segmentName = branch.name.ifEmpty { "anonymous" }
-                    val branchCacheDir = parentCacheDir.resolve(segmentName)
-                    branchCacheDir.mkdirs()
+            val crop = if (config.stack.autoCrop.enabled) metadata.autoCrop else null
+            enhanceStackedImage(ImageReader.read(stackedImageFile), crop, metadata.wcs, infoTokens, false)
+        }
+    }
 
-                    val (branchImage, branchDirty, branchWcs) = elapsed("enhance branch '${branch.name}'") {
-                        processEnhanceSteps(
-                            image, isDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry, wcs
-                        )
-                    }
+    /** Enhances the stacked image and writes the output and annotated images. */
+    private fun enhanceStackedImage(
+        stackedImage: Image,
+        crop: CropRectangle?,
+        wcsData: Map<String, String>?,
+        infoTokens: Map<String, String>,
+        dirty: Boolean,
+    ) {
+        val currentDir = workingDirectory
+        val sourceRegistry = mutableMapOf<String, Image>()
 
-                    val currentNamePath = namePath + branch.name
+        fun autoCropped(image: Image): Image =
+            if (crop != null && image.width == stackedImage.width && image.height == stackedImage.height) {
+                copyImage(image.crop(crop.x, crop.y, crop.width, crop.height))
+            } else {
+                image
+            }
+        val mainImage = autoCropped(stackedImage)
+        sourceRegistry["main"] = mainImage
 
-                    val newInheritedOutputName: String?
-                    val newNamesSinceInherited: List<String>
-                    if (branch.outputName != null) {
-                        newInheritedOutputName = branch.outputName
-                        newNamesSinceInherited = emptyList()
-                    } else {
-                        newInheritedOutputName = inheritedOutputName
-                        newNamesSinceInherited = namesSinceInherited + branch.name
-                    }
+        // Multi-source enhancement: load stacked images for named sources
+        for (source in config.sources ?: emptyList()) {
+            val sourceCacheDir = currentDir.resolve("astro-process/${source.name}")
+            val sourceStackDir = sourceCacheDir.resolve("stacked")
+            val sourceStackFiles = sourceStackDir.listFiles()?.filter {
+                it.extension == config.format.outputImageExtension
+            } ?: emptyList()
+            if (sourceStackFiles.isNotEmpty()) {
+                sourceRegistry[source.name] = autoCropped(ImageReader.read(sourceStackFiles.first()))
+            }
+        }
 
-                    if (!branch.branches.isNullOrEmpty()) {
-                        for (subBranch in branch.branches!!) {
-                            processBranch(branchImage, branchDirty, branchWcs, currentNamePath, branchCacheDir, subBranch, newInheritedOutputName, newNamesSinceInherited)
-                        }
-                    } else {
-                        val branchName = when {
-                            branch.outputName != null -> branch.outputName!!
-                            inheritedOutputName != null -> (listOf(inheritedOutputName) + namesSinceInherited + branch.name).joinToString("_")
-                            else -> currentNamePath.joinToString("_")
-                        }
-                        val branchInfoTokens = infoTokens.toMutableMap()
-                        branchInfoTokens[InfoTokens.branchName.name] = branchName
+        val inputSourceName = config.enhance.input ?: "main"
+        val enhanceInputImage = sourceRegistry[inputSourceName] ?: mainImage
 
-                        Log.info()
-                        Log.info("### Writing output images for branch '${branch.name}' ...")
-                        processOutput(branchImage, branchInfoTokens, config.output)
-                        processAnnotate(branchImage, branchInfoTokens, branchWcs, config.annotate, config.output)
-                    }
-                }
+        // The platesolve was done on the reference frame, which has the geometry of the (non-drizzled) stacked image
+        val stackedWcs = if (config.stack.algorithm == StackAlgorithm.Drizzle) {
+            wcsData?.transformPixels(drizzlePixelTransform(config.stack.drizzle), stackedImage.width, stackedImage.height)
+        } else {
+            wcsData
+        }
+        val mainWcs = if (crop == null) {
+            stackedWcs
+        } else {
+            stackedWcs?.transformPixels(PixelTransform.translate(-crop.x.toDouble(), -crop.y.toDouble()), crop.width, crop.height)
+        }
+        val enhanceInputWcs = if (enhanceInputImage === mainImage) mainWcs else null
+        val enhanceInputWcsMissingReason = if (enhanceInputImage !== mainImage && mainWcs != null) "the enhance input is not the main stacked image" else null
 
-                val enhancedBaseDir = currentDir.resolve(config.enhance.enhancedOutputDirectory)
-                for (branch in config.enhance.branches!!) {
-                    processBranch(commonImage, commonDirty, commonWcs, emptyList(), enhancedBaseDir, branch)
+        Log.info()
+        Log.info("### Enhancing stacked image ...")
+        Log.info()
+
+        if (!config.enhance.branches.isNullOrEmpty()) {
+            val (commonImage, commonDirty, commonWcs) = if (config.enhance.steps.isNotEmpty()) {
+                val commonCacheDir = currentDir.resolve(config.enhance.enhancedOutputDirectory).resolve("common")
+                commonCacheDir.mkdirs()
+                elapsed("enhance common steps") {
+                    processEnhanceSteps(
+                        enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry, enhanceInputWcs, enhanceInputWcsMissingReason
+                    )
                 }
             } else {
-                val (enhancedImage, _, enhancedWcs) = elapsed("enhance") {
-                    val cacheDir = workingDirectory.resolve(config.enhance.enhancedOutputDirectory)
-                    processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs)
+                EnhanceResult(enhanceInputImage, dirty, enhanceInputWcs)
+            }
+
+            fun processBranch(
+                image: Image,
+                isDirty: Boolean,
+                wcs: Map<String, String>?,
+                namePath: List<String>,
+                parentCacheDir: File,
+                branch: BranchConfig,
+                inheritedOutputName: String? = null,
+                namesSinceInherited: List<String> = emptyList(),
+            ) {
+                val segmentName = branch.name.ifEmpty { "anonymous" }
+                val branchCacheDir = parentCacheDir.resolve(segmentName)
+                branchCacheDir.mkdirs()
+
+                val (branchImage, branchDirty, branchWcs) = elapsed("enhance branch '${branch.name}'") {
+                    processEnhanceSteps(
+                        image, isDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry, wcs
+                    )
                 }
 
-                Log.info()
-                Log.info("### Writing output images ...")
-                Log.info()
-                processOutput(enhancedImage, infoTokens, config.output)
+                val currentNamePath = namePath + branch.name
 
-                Log.info()
-                Log.info("### Annotating image ...")
-                Log.info()
-                processAnnotate(enhancedImage, infoTokens, enhancedWcs, config.annotate, config.output)
+                val newInheritedOutputName: String?
+                val newNamesSinceInherited: List<String>
+                if (branch.outputName != null) {
+                    newInheritedOutputName = branch.outputName
+                    newNamesSinceInherited = emptyList()
+                } else {
+                    newInheritedOutputName = inheritedOutputName
+                    newNamesSinceInherited = namesSinceInherited + branch.name
+                }
+
+                if (!branch.branches.isNullOrEmpty()) {
+                    for (subBranch in branch.branches!!) {
+                        processBranch(branchImage, branchDirty, branchWcs, currentNamePath, branchCacheDir, subBranch, newInheritedOutputName, newNamesSinceInherited)
+                    }
+                } else {
+                    val branchName = when {
+                        branch.outputName != null -> branch.outputName!!
+                        inheritedOutputName != null -> (listOf(inheritedOutputName) + namesSinceInherited + branch.name).joinToString("_")
+                        else -> currentNamePath.joinToString("_")
+                    }
+                    val branchInfoTokens = infoTokens.toMutableMap()
+                    branchInfoTokens[InfoTokens.branchName.name] = branchName
+
+                    Log.info()
+                    Log.info("### Writing output images for branch '${branch.name}' ...")
+                    processOutput(branchImage, branchInfoTokens, config.output)
+                    processAnnotate(branchImage, branchInfoTokens, branchWcs, config.annotate, config.output)
+                }
             }
+
+            val enhancedBaseDir = currentDir.resolve(config.enhance.enhancedOutputDirectory)
+            for (branch in config.enhance.branches!!) {
+                processBranch(commonImage, commonDirty, commonWcs, emptyList(), enhancedBaseDir, branch)
+            }
+        } else {
+            val (enhancedImage, _, enhancedWcs) = elapsed("enhance") {
+                val cacheDir = workingDirectory.resolve(config.enhance.enhancedOutputDirectory)
+                processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs, enhanceInputWcsMissingReason)
+            }
+
+            Log.info()
+            Log.info("### Writing output images ...")
+            Log.info()
+            processOutput(enhancedImage, infoTokens, config.output)
+
+            Log.info()
+            Log.info("### Annotating image ...")
+            Log.info()
+            processAnnotate(enhancedImage, infoTokens, enhancedWcs, config.annotate, config.output)
         }
     }
 
@@ -1944,6 +2491,7 @@ class AstroProcess(val config: ProcessConfig) {
         cacheDir: File,
         sourceRegistry: MutableMap<String, Image>,
         inputWcs: Map<String, String>? = null,
+        inputWcsMissingReason: String? = null,
     ): EnhanceResult {
         val currentDir = workingDirectory
         cacheDir.mkdirs()
@@ -1951,6 +2499,7 @@ class AstroProcess(val config: ProcessConfig) {
         var image = inputImage
         var dirty = alreadyDirty
         var wcs = inputWcs
+        var wcsMissingReason = inputWcsMissingReason
         var stepIndex = 1
 
         fun step(name: String, stretchFunc: (Image) -> Image) {
@@ -2101,25 +2650,44 @@ class AstroProcess(val config: ProcessConfig) {
                     }
 
                     EnhanceStepType.Whitebalance -> {
+                        val whitebalance = enhanceStepConfig.whitebalance!!
                         // The applyWhitebalance* functions work in place: never modify the step input,
                         // it may be shared with other branches, the source registry or highDynamicRange.
-                        val result = copyImage(it)
-                        when (enhanceStepConfig.whitebalance!!.type) {
-                            WhitebalanceType.Global -> result.applyWhitebalanceGlobal(
-                                enhanceStepConfig.whitebalance!!.valueRangeMin,
-                                enhanceStepConfig.whitebalance!!.valueRangeMax
+                        when (whitebalance.type) {
+                            WhitebalanceType.Global -> copyImage(it).also { result ->
+                                result.applyWhitebalanceGlobal(whitebalance.valueRangeMin, whitebalance.valueRangeMax)
+                            }
+                            WhitebalanceType.Local -> copyImage(it).also { result ->
+                                result.applyWhitebalanceLocal(getFixPoints(result, whitebalance.fixPoints), whitebalance.localMedianRadius)
+                            }
+                            WhitebalanceType.Custom -> copyImage(it).also { result ->
+                                result.applyWhitebalanceCustom(whitebalance.customRed, whitebalance.customGreen, whitebalance.customBlue)
+                            }
+                            WhitebalanceType.Stars -> it.calibrateStarColors(
+                                StarColorSettings(
+                                    minStars = whitebalance.minStars,
+                                    starSigma = whitebalance.starSigma,
+                                    apertureRadius = whitebalance.starApertureRadius,
+                                    saturationLimit = whitebalance.valueRangeMax,
+                                )
                             )
-                            WhitebalanceType.Local -> result.applyWhitebalanceLocal(
-                                getFixPoints(result, enhanceStepConfig.whitebalance!!.fixPoints),
-                                enhanceStepConfig.whitebalance!!.localMedianRadius
-                            )
-                            WhitebalanceType.Custom -> result.applyWhitebalanceCustom(
-                                enhanceStepConfig.whitebalance!!.customRed,
-                                enhanceStepConfig.whitebalance!!.customGreen,
-                                enhanceStepConfig.whitebalance!!.customBlue
+                            // the plate solution has the geometry of the step input
+                            WhitebalanceType.Catalog -> it.calibrateCatalogColors(
+                                wcs,
+                                colorStarCatalogProvider(),
+                                CatalogColorSettings(
+                                    minStars = whitebalance.minStars,
+                                    starSigma = whitebalance.starSigma,
+                                    apertureRadius = whitebalance.starApertureRadius,
+                                    saturationLimit = whitebalance.valueRangeMax,
+                                    minMagnitude = whitebalance.catalogMinMagnitude,
+                                    maxMagnitude = whitebalance.catalogMaxMagnitude,
+                                    matchRadius = whitebalance.catalogMatchRadius,
+                                    clippingSigma = whitebalance.catalogClippingSigma,
+                                ),
+                                wcsMissingReason,
                             )
                         }
-                        result
                     }
 
                     EnhanceStepType.RemoveGreenNoise -> {
@@ -2243,9 +2811,17 @@ class AstroProcess(val config: ProcessConfig) {
 
                     EnhanceStepType.MergeWith -> {
                         val cfg = enhanceStepConfig.mergeWith!!
-                        val otherImage = sourceRegistry[cfg.image] ?: error("Source '${cfg.image}' not found in registry")
+                        val otherImage = registeredImage(cfg.image, sourceRegistry, enhanceConfig, formatConfig)
                         when (cfg.method) {
                             MergeMethod.Hdr -> highDynamicRange(listOf({ it }, { otherImage }))
+                            MergeMethod.Screen -> {
+                                require(it.width == otherImage.width && it.height == otherImage.height) { "Source '${cfg.image}' has the size ${otherImage.width}x${otherImage.height}, but the image is ${it.width}x${it.height}" }
+                                (it + otherImage - it * otherImage).onEach { v -> clamp(v, 0.0, 1.0) }
+                            }
+                            MergeMethod.Add -> {
+                                require(it.width == otherImage.width && it.height == otherImage.height) { "Source '${cfg.image}' has the size ${otherImage.width}x${otherImage.height}, but the image is ${it.width}x${it.height}" }
+                                (it + otherImage).onEach { v -> clamp(v, 0.0, 1.0) }
+                            }
                         }
                     }
 
@@ -2254,9 +2830,16 @@ class AstroProcess(val config: ProcessConfig) {
                         val sourceImages = cfg.images.map { name ->
                             sourceRegistry[name] ?: error("Source '$name' not found in registry")
                         }
-                        val weights = cfg.weights
+                        val weights = cfg.weights?.takeIf {
+                            cfg.algorithm.supportsWeights.also { supported ->
+                                if (!supported) Log.info("WARNING: stackSources.weights are ignored, algorithm ${cfg.algorithm} does not support weights")
+                            }
+                        }
+                        require(weights == null || weights.size == sourceImages.size) {
+                            "stackSources.weights needs one weight for each of the ${sourceImages.size} images, but has ${weights?.size}"
+                        }
                         val suppliers = sourceImages.map { img -> { img } }
-                        val result = stack(algorithm = cfg.algorithm, imageSuppliers = suppliers)
+                        val result = stack(suppliers, CoreStackConfig(algorithm = cfg.algorithm, weights = weights))
                         if (cfg.outputName != null) {
                             sourceRegistry[cfg.outputName!!] = result
                         }
@@ -2328,6 +2911,7 @@ class AstroProcess(val config: ProcessConfig) {
                 val pixelTransform = enhanceStepPixelTransform(enhanceStepConfig, stepInputWidth, stepInputHeight, image.width, image.height)
                 wcs = if (pixelTransform == null) {
                     Log.info("WARNING: Step $type changed the image size, the platesolve result can no longer be used")
+                    wcsMissingReason = "the step $type changed the image geometry in an unknown way"
                     null
                 } else if (pixelTransform == PixelTransform.IDENTITY) {
                     wcs
@@ -2426,6 +3010,19 @@ class AstroProcess(val config: ProcessConfig) {
         }
     }
 
+    /** File that keeps a registered image, so that it is available again when a later run skips the cached step that created it. */
+    private fun registryFile(enhanceConfig: EnhanceConfig, formatConfig: FormatConfig, name: String): File =
+        workingDirectory.resolve(enhanceConfig.enhancedOutputDirectory).resolve("registry").resolve("$name.${formatConfig.outputImageExtension}")
+
+    private fun registeredImage(name: String, sourceRegistry: MutableMap<String, Image>, enhanceConfig: EnhanceConfig, formatConfig: FormatConfig): Image {
+        sourceRegistry[name]?.let { return it }
+        val file = registryFile(enhanceConfig, formatConfig, name)
+        if (file.exists()) {
+            return ImageReader.read(file).also { sourceRegistry[name] = it }
+        }
+        error("Source '$name' not found in registry")
+    }
+
     private fun processExtractStars(
         image: Image,
         cfg: ExtractStarsConfig,
@@ -2442,6 +3039,11 @@ class AstroProcess(val config: ProcessConfig) {
         val starMaskMatrix by lazy { buildStarMask(image, { stars }, cfg) }
 
         val (starImage, backgroundImage) = when (cfg.starImageAlgorithm) {
+            StarImageAlgorithm.StarNet -> {
+                val remover = StarNetStarRemover(cfg.starnetExecutable ?: StarNetStarRemover.DEFAULT_EXECUTABLE, cfg.starnetStride, starNetRunner)
+                val starless = elapsed("  Removing stars with StarNet++") { remover.removeStars(image, cfg.starnetStretch) }.onEach { clamp(it, 0.0, 1.0) }
+                (image - starless).onEach { clamp(it, 0.0, 1.0) } to starless
+            }
             StarImageAlgorithm.Copy -> {
                 val s = copyOnlyStars(image, stars, cfg.factor)
                 s to (image - s)
@@ -2473,9 +3075,17 @@ class AstroProcess(val config: ProcessConfig) {
         val processedStars = processEnhanceSteps(starImage, dirty, cfg.starsBranch.steps, formatConfig, enhanceConfig, starsCacheDir, sourceRegistry).image
         val processedBackground = processEnhanceSteps(backgroundImage, dirty, cfg.backgroundBranch.steps, formatConfig, enhanceConfig, backgroundCacheDir, sourceRegistry).image
 
+        if (cfg.starsOutputName != null) {
+            sourceRegistry[cfg.starsOutputName!!] = processedStars
+            val file = registryFile(enhanceConfig, formatConfig, cfg.starsOutputName!!)
+            file.parentFile.mkdirs()
+            ImageWriter.write(processedStars, file)
+        }
+
         return when (cfg.mergeAlgorithm) {
             MergeAlgorithm.LinearSoftBlend -> blendWithMask(processedStars, processedBackground, starMaskMatrix)
             MergeAlgorithm.AdditiveMerge -> (processedBackground + processedStars).onEach { clamp(it, 0.0, 1.0) }
+            MergeAlgorithm.None -> processedBackground
         }
     }
 
@@ -2654,7 +3264,13 @@ class AstroProcess(val config: ProcessConfig) {
             annotateZoom.minObjectSize = config.annotate.decorate.platesolveMarkers.minObjectSize
             annotateZoom.whiteList = Optional.ofNullable(config.annotate.decorate.platesolveMarkers.whiteList)
             annotateZoom.blackList = Optional.ofNullable(config.annotate.decorate.platesolveMarkers.blackList)
-            annotateZoom.grid = config.annotate.decorate.grid
+            annotateZoom.grid = annotateConfig.decorate.grid || annotateConfig.decorate.coordinates.grid
+            annotateZoom.gridSpacing = annotateConfig.decorate.coordinates.spacing
+            annotateZoom.ticks = annotateConfig.decorate.coordinates.ticks
+            annotateZoom.labels = annotateConfig.decorate.coordinates.labels
+            annotateZoom.scaleBar = annotateConfig.decorate.coordinates.scaleBar
+            annotateZoom.scaleBarLength = annotateConfig.decorate.coordinates.scaleBarLength
+            annotateZoom.scaleBarPosition = annotateConfig.decorate.coordinates.scaleBarPosition
             for (markerConfig in annotateConfig.decorate.markers) {
                 annotateZoom.addMarker(Marker(
                     markerConfig.name,
@@ -2809,7 +3425,7 @@ class AstroProcess(val config: ProcessConfig) {
             sb.append((0 until transform.cols).joinToString(" ") { col -> transform[row, col].toString() })
             sb.append("\n")
         }
-        file.writeText(sb.toString())
+        writeAtomically(file) { it.writeText(sb.toString()) }
     }
 
     private fun loadTransformMatrix(file: File): ch.obermuhlner.kimage.core.matrix.Matrix {

@@ -1,5 +1,12 @@
 package ch.obermuhlner.kimage.astro.process
 
+import ch.obermuhlner.kimage.astro.color.measureStarColorSpread
+import ch.obermuhlner.kimage.core.image.Channel
+import ch.obermuhlner.kimage.core.image.bayer.BayerPattern
+import ch.obermuhlner.kimage.core.image.bayer.debayer
+import ch.obermuhlner.kimage.core.image.io.ImageReader
+import ch.obermuhlner.kimage.core.image.io.imageExtension
+import ch.obermuhlner.kimage.core.image.io.imageNameWithoutExtension
 import nom.tam.fits.Fits
 import nom.tam.fits.ImageHDU
 import java.io.File
@@ -16,6 +23,8 @@ data class SmartInitDetection(
     val targetName: String?,
     val lightFileCount: Int,
     val lightFileNames: List<String> = emptyList(),
+    /** The stars of the first light frame look like they were recorded through a dual-band filter. */
+    val dualBandLikely: Boolean = false,
 )
 
 private val KNOWN_IMAGE_EXTENSIONS = setOf("fit", "fits", "tif", "tiff", "jpg", "jpeg", "png", "cr2", "nef", "arw", "orf")
@@ -32,13 +41,13 @@ private val DARKFLAT_ALIASES = listOf("darkflat", "darkflats", "dark_flat", "dar
 private val EXTENSION_PRIORITY = listOf("fit", "fits", "cr2", "nef", "arw", "orf", "tif", "tiff", "png", "jpg", "jpeg")
 
 /** Thumbnails written by capture software next to the frames, like `Light_M42_0001_thn.jpg`. */
-private fun isThumbnail(file: File) = file.nameWithoutExtension.endsWith("_thn", ignoreCase = true)
+private fun isThumbnail(file: File) = file.imageNameWithoutExtension.endsWith("_thn", ignoreCase = true)
 
 /** Only the files of the most frequent image format, so thumbnails and stray images are not mistaken for light frames. */
 private fun File.imageFiles(): List<File> {
     val candidates = listFiles().orEmpty()
-        .filter { it.isFile && it.extension.lowercase() in KNOWN_IMAGE_EXTENSIONS && !isThumbnail(it) }
-    val groups = candidates.groupBy { it.extension.lowercase() }
+        .filter { it.isFile && it.imageExtension in KNOWN_IMAGE_EXTENSIONS && !isThumbnail(it) }
+    val groups = candidates.groupBy { it.imageExtension }
     val best = groups.entries.sortedWith(
         compareByDescending<Map.Entry<String, List<File>>> { it.value.size }
             .thenBy { EXTENSION_PRIORITY.indexOf(it.key) }
@@ -60,15 +69,23 @@ internal fun detectLightFiles(workingDir: File): Pair<List<File>, String> {
     return emptyList<File>() to "."
 }
 
+/** How many directories above the working directory are searched for calibration directories. */
+private const val CALIBRATION_PARENT_LEVELS = 2
+
+/**
+ * Name of the calibration directory with one of the [aliases] in the working directory or, if there is none,
+ * in the nearest of its parent directories (`process` searches the parent directories as well, by name).
+ */
 internal fun findCalibrationDir(workingDir: File, aliases: List<String>): String? {
     val lowerAliases = aliases.map { it.lowercase() }.toSet()
-    val exactMatch = workingDir.listFiles()
-        ?.firstOrNull { it.isDirectory && it.name in aliases }
-        ?.name
-    if (exactMatch != null) return exactMatch
-    return workingDir.listFiles()
-        ?.firstOrNull { it.isDirectory && it.name.lowercase() in lowerAliases }
-        ?.name
+    val directories = generateSequence(workingDir.absoluteFile.normalize()) { it.parentFile }.take(1 + CALIBRATION_PARENT_LEVELS)
+    for (directory in directories) {
+        val subdirectories = directory.listFiles()?.filter { it.isDirectory }.orEmpty()
+        val match = subdirectories.firstOrNull { it.name in aliases }
+            ?: subdirectories.firstOrNull { it.name.lowercase() in lowerAliases }
+        if (match != null) return match.name
+    }
+    return null
 }
 
 data class FitsHeaderInfo(
@@ -100,7 +117,7 @@ fun detectSmartInitConfig(workingDir: File = File(".")): SmartInitDetection {
     val (lightFiles, inputDirectory) = detectLightFiles(workingDir)
 
     val inputExtension = lightFiles
-        .groupBy { it.extension.lowercase() }
+        .groupBy { it.imageExtension }
         .maxByOrNull { it.value.size }?.key ?: "fit"
 
     val biasDirectory = findCalibrationDir(workingDir, BIAS_ALIASES) ?: "bias"
@@ -133,8 +150,24 @@ fun detectSmartInitConfig(workingDir: File = File(".")): SmartInitDetection {
         darkflatDirectory = darkflatDirectory,
         targetName = targetName,
         lightFileCount = lightFiles.size,
-        lightFileNames = lightFiles.map { it.nameWithoutExtension },
+        lightFileNames = lightFiles.map { it.imageNameWithoutExtension },
+        dualBandLikely = lightFiles.minByOrNull { it.name }?.let { looksDualBand(it, debayerEnabled, bayerPattern) } ?: false,
     )
+}
+
+/**
+ * Hint, never certain: `true` if the star colours of the light frame look like a dual-band (Ha/OIII) filter.
+ * Any problem reading or analysing the frame gives `false`, so that `init` never fails because of it.
+ */
+internal fun looksDualBand(lightFile: File, debayerEnabled: Boolean, bayerPattern: String): Boolean {
+    return try {
+        var image = ImageReader.read(lightFile)
+        if (debayerEnabled) image = image.debayer(BayerPattern.valueOf(bayerPattern))
+        if (!image.channels.containsAll(listOf(Channel.Red, Channel.Green, Channel.Blue))) return false
+        measureStarColorSpread(image).looksDualBand()
+    } catch (_: Exception) {
+        false
+    }
 }
 
 fun generateSmartConfigText(detection: SmartInitDetection, templateText: String): String {

@@ -9,8 +9,12 @@ import ch.obermuhlner.kimage.core.matrix.linearalgebra.invert
 import java.io.File
 import kotlin.math.*
 
+/**
+ * @property fov field of view of the image in degrees (the longer side), if known: it limits the catalog search radius
+ */
 class InternalPlateSolver(
-    private val catalog: StarCatalog = VizieRStarCatalog()
+    private val catalog: StarCatalog = VizieRStarCatalog(),
+    val fov: Double? = null,
 ) : PlateSolver {
 
     override fun solve(image: Image, inputFile: File, searchRa: Double?, searchDec: Double?, searchRadius: Double?): Map<String, String>? {
@@ -18,7 +22,8 @@ class InternalPlateSolver(
             return null
         }
 
-        val radius = searchRadius ?: 2.0
+        // The half diagonal of the field is 0.71 * fov, the rest is room for an inaccurate target position.
+        val radius = searchRadius ?: fov?.let { it * 0.75 } ?: 2.0
 
         // 1. Fetch catalog stars
         val allCatalogStars = catalog.getStars(searchRa, searchDec, radius)

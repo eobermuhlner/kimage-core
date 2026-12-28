@@ -1,5 +1,5 @@
 description: "OSC camera, three-band narrowband (SHO palette)"
-version: 1
+version: "4.0.0"
 
 # kimage Astrophotography Processing Configuration - Narrowband Ha+OIII+SII (SHO Palette)
 #
@@ -35,6 +35,11 @@ format:
       - dateTime                # e.g., "20240115", "2024-01-15"
       - temperature             # e.g., "-10C", "5C", "15C"
       - sequenceNumber          # e.g., "001", "042", "999"
+
+# Auto-stretched JPEG preview of the stacked image (previews are disabled by default)
+stack:
+  autoStretchPreview:
+    enabled: true
 
 # Enhancement Pipeline - Applied in order after calibration/alignment/stacking
 enhance:
@@ -139,7 +144,7 @@ enhance:
       finalSky: 0.02            # Spread the result so that the sky ends up here (nearly black)
       finalObject: 0.85         # ... and the object here, using the full range
       finalGamma: 1.35          # Darken the mid-tones (1.0 = linear spread, higher = more contrast)
-      finalShoulder: 0.0        # Roll the highlights off smoothly instead of clipping (0.0 = from the object level, off if removed)
+      finalShoulder: 0.6        # Roll the highlights off smoothly instead of clipping (0.0 = from the object level, off if removed)
 
   # Saturation - The HDR combination averages the exposures, which reduces the colour
   - saturation:

@@ -3,7 +3,12 @@ package ch.obermuhlner.kimage.astro.process
 import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.bayer.BayerPattern
 import ch.obermuhlner.kimage.core.image.bayer.DebayerInterpolation
+import ch.obermuhlner.kimage.astro.starremoval.CommandResult
+import ch.obermuhlner.kimage.astro.starremoval.CommandRunner
 import ch.obermuhlner.kimage.core.image.io.ImageReader
+import ch.obermuhlner.kimage.core.image.io.ImageWriter
+import ch.obermuhlner.kimage.core.image.values.onEach
+import java.io.File
 import ch.obermuhlner.kimage.core.image.stack.*
 import ch.obermuhlner.kimage.core.matrix.scaling.Scaling
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -1022,6 +1027,149 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
             output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
         )
         assertAstroProcess(config)
+    }
+
+    @Test
+    fun `processAstro runs with enhance using extractStars with StarNet starImageAlgorithm`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+
+        // fake StarNet++: everything brighter than 0.3 is a star
+        val starNetCalls = mutableListOf<List<String>>()
+        val fakeStarNet = CommandRunner { command, _ ->
+            starNetCalls += command
+            val input = ImageReader.read(File(command[1]))
+            ImageWriter.write(input.onEach { minOf(it, 0.3) }, File(command[2]))
+            CommandResult(0, "")
+        }
+        val starNetExecutable = testDir.resolve("starnet++.exe").also { it.writeText("fake") }
+
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            align = AlignConfig(),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                steps = mutableListOf(
+                    EnhanceStepConfig(
+                        extractStars = ExtractStarsConfig(
+                            starImageAlgorithm = StarImageAlgorithm.StarNet,
+                            starnetExecutable = starNetExecutable.absolutePath,
+                            starnetStride = 128,
+                            starsBranch = BranchConfig(
+                                name = "stars",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(sigmoid = SigmoidConfig(midpoint = 0.3, strength = 1.2))
+                                )
+                            ),
+                            backgroundBranch = BranchConfig(
+                                name = "background",
+                                steps = mutableListOf(
+                                    EnhanceStepConfig(autoStretch = AutoStretchConfig())
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_output", outputImageExtensions = mutableListOf("png"))
+        )
+        assertAstroProcess(config) { it.starNetRunner = fakeStarNet }
+
+        assertEquals(1, starNetCalls.size)
+        assertEquals("128", starNetCalls[0][3])
+        // the split images are written to the step cache
+        val stepDir = testDir.resolve("astro-process/enhanced").walkTopDown().first { it.isDirectory && it.name.endsWith("_ExtractStars") }
+        assertTrue(stepDir.resolve("stars").exists())
+        assertTrue(stepDir.resolve("background").exists())
+    }
+
+    private fun sharedStarsConfig(method: MergeMethod): ProcessConfig = ProcessConfig(
+        format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+        calibrate = CalibrateConfig(enabled = false),
+        normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+        align = AlignConfig(),
+        stack = StackConfig(algorithm = StackAlgorithm.Median),
+        enhance = EnhanceConfig(
+            steps = mutableListOf(
+                EnhanceStepConfig(
+                    extractStars = ExtractStarsConfig(
+                        starImageAlgorithm = StarImageAlgorithm.StarNet,
+                        starnetExecutable = testDir.resolve("starnet++.exe").also { it.writeText("fake") }.absolutePath,
+                        starnetStretch = 0.25,
+                        mergeAlgorithm = MergeAlgorithm.None,
+                        starsOutputName = "stars",
+                        backgroundBranch = BranchConfig(name = "background", steps = mutableListOf(EnhanceStepConfig(autoStretch = AutoStretchConfig()))),
+                    )
+                )
+            ),
+            branches = mutableListOf(
+                BranchConfig(name = "starless"),
+                BranchConfig(name = "withstars", steps = mutableListOf(EnhanceStepConfig(mergeWith = MergeWithConfig(image = "stars", method = method)))),
+            ),
+        ),
+        output = OutputFormatConfig(outputName = "{branchName}", outputImageExtensions = mutableListOf("png"))
+    )
+
+    private fun fakeStarNetCounting(calls: MutableList<List<String>>) = CommandRunner { command, _ ->
+        calls += command
+        val input = ImageReader.read(File(command[1]))
+        ImageWriter.write(input.onEach { minOf(it, 0.3) }, File(command[2]))
+        CommandResult(0, "")
+    }
+
+    @Test
+    fun `processAstro puts the same stars on top of branches with mergeAlgorithm None and starsOutputName`() {
+        for (method in listOf(MergeMethod.Screen, MergeMethod.Add)) {
+            initTestRun()
+            vignetteStrength = 0.0
+            satelliteTrailProbability = 0.0
+            createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+            val calls = mutableListOf<List<String>>()
+
+            val process = AstroProcess(sharedStarsConfig(method))
+            process.workingDirectory = testDir
+            process.starNetRunner = fakeStarNetCounting(calls)
+            process.processAstro()
+
+            val outputDir = testDir.resolve("astro-process/output")
+            val starless = ImageReader.read(outputDir.resolve("starless.png"))
+            val withStars = ImageReader.read(outputDir.resolve("withstars.png"))
+            var maxIncrease = 0.0
+            for (y in 0 until starless.height) {
+                for (x in 0 until starless.width) {
+                    val a = starless.getPixel(x, y, Channel.Red)
+                    val b = withStars.getPixel(x, y, Channel.Red)
+                    assertTrue(b >= a - 0.001, "$method: stars must not darken the image at $x,$y: $a -> $b")
+                    maxIncrease = maxOf(maxIncrease, b - a)
+                }
+            }
+            assertTrue(maxIncrease > 0.02, "$method: the stars must be added, max increase $maxIncrease")
+            assertEquals(1, calls.size, "StarNet++ runs once for all branches")
+        }
+    }
+
+    @Test
+    fun `processAstro finds the stars of a cached extractStars step when a run is resumed`() {
+        initTestRun()
+        vignetteStrength = 0.0
+        satelliteTrailProbability = 0.0
+        createRandomAstroImages(testDir, "light", 10, addBiasNoise = false)
+        val calls = mutableListOf<List<String>>()
+
+        for (run in 1..2) {
+            val process = AstroProcess(sharedStarsConfig(MergeMethod.Screen))
+            process.workingDirectory = testDir
+            process.starNetRunner = fakeStarNetCounting(calls)
+            testDir.resolve("astro-process/output").deleteRecursively()
+            process.processAstro()
+            assertTrue(testDir.resolve("astro-process/output/withstars.png").exists(), "run $run")
+        }
+
+        assertEquals(1, calls.size, "the second run reuses the cached step")
     }
 
     @Test

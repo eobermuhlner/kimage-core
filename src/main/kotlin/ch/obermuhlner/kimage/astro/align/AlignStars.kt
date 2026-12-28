@@ -317,6 +317,87 @@ fun copyOnlyStars(image: Image, stars: List<Star>, factor: Double = 3.0): Image 
     return starImage
 }
 
+/**
+ * Removes the duplicate detections of the same star: of all stars that lie within the width of a brighter star
+ * only the brightest is kept. The result is sorted by brightness, the brightest first.
+ *
+ * A saturated star has a flat, noisy top that [findStars] reports as several local maxima. Without this,
+ * the brightest "stars" of a frame with saturated stars are mostly copies of a few stars, which makes the alignment unreliable.
+ *
+ * The distance that merges two detections is the measured width (FWHM) of the brighter star, but at least
+ * [MIN_STAR_SEPARATION] and at most [maxSeparation] pixels. Small stars are therefore never merged with their neighbours.
+ */
+fun deduplicateStars(stars: List<Star>, maxSeparation: Double): List<Star> {
+    val sorted = stars.sortedByDescending { it.brightness }
+    if (maxSeparation <= 0.0) return sorted
+
+    val upper = max(maxSeparation, MIN_STAR_SEPARATION)
+    val cell = upper
+    val grid = HashMap<Long, MutableList<Star>>()
+    fun key(cx: Int, cy: Int): Long = (cx.toLong() shl 32) xor (cy.toLong() and 0xffffffffL)
+
+    val kept = mutableListOf<Star>()
+    for (star in sorted) {
+        val cx = floor(star.x / cell).toInt()
+        val cy = floor(star.y / cell).toInt()
+        var duplicate = false
+        loop@ for (dy in -1..1) {
+            for (dx in -1..1) {
+                val neighbours = grid[key(cx + dx, cy + dy)] ?: continue
+                for (other in neighbours) {
+                    val separation = max(other.fwhmX, other.fwhmY).coerceIn(MIN_STAR_SEPARATION, upper)
+                    val ddx = other.x - star.x
+                    val ddy = other.y - star.y
+                    if (ddx * ddx + ddy * ddy < separation * separation) {
+                        duplicate = true
+                        break@loop
+                    }
+                }
+            }
+        }
+        if (!duplicate) {
+            kept.add(star)
+            grid.getOrPut(key(cx, cy)) { mutableListOf() }.add(star)
+        }
+    }
+    return kept
+}
+
+/** Detections closer than this many pixels are always the same star. */
+const val MIN_STAR_SEPARATION = 1.5
+
+/**
+ * How well an alignment matches the stars of two frames.
+ *
+ * @param matched number of stars of the other frame that are within the tolerance of a reference star
+ * @param candidates number of stars that can possibly be matched: the stars of the other frame that lie inside the
+ *   reference frame after the transformation, but at most the number of reference stars (a shallow or out of focus reference
+ *   shows fewer stars than a sharp frame, which is no reason to doubt the alignment)
+ */
+data class MatchQuality(val matched: Int, val candidates: Int) {
+    /** Fraction of the possible stars that are matched, 0 if there are no stars. */
+    val fraction: Double get() = if (candidates == 0) 0.0 else matched.toDouble() / candidates
+}
+
+/**
+ * Measures how many of the stars of the other frame that are inside the reference frame are matched one-to-one
+ * to a reference star after the [transformation]. A wrong alignment matches only a few stars by chance.
+ */
+fun alignmentMatchQuality(
+    transformation: Matrix,
+    referenceStars: List<Star>,
+    otherStars: List<Star>,
+    imageWidth: Int,
+    imageHeight: Int,
+    positionTolerance: Double,
+): MatchQuality {
+    val transformed = applyTransformationToStars(otherStars, transformation, imageWidth, imageHeight)
+    val inside = transformed.filter { it.x >= 0.0 && it.x < imageWidth && it.y >= 0.0 && it.y < imageHeight }
+    val candidates = min(inside.size, referenceStars.size)
+    if (candidates == 0) return MatchQuality(0, 0)
+    return MatchQuality(matchStarsOneToOne(inside, referenceStars, positionTolerance).size, candidates)
+}
+
 const val DEFAULT_MIN_SCALE = 0.5
 const val DEFAULT_MAX_SCALE = 2.0
 
@@ -383,7 +464,9 @@ fun calculateTransformationMatrix(
                 }
                 rankConsistentQuads++
 
-                val transformation = computeTransformationMatrix(quadOther.take(3), quadReference.take(3), imageWidth, imageHeight)
+                // The quad matches are invariant to rotation, scale and shift only, so the seed is a similarity
+                // transformation. A free affine seed from 3 stars can compensate a wrong match by stretching.
+                val transformation = computeSimilarityTransformation(quadOther, quadReference, imageWidth, imageHeight)
                 if (transformation != null) {
                     val components = decomposeTransformationMatrix(transformation)
                     if (!isPlausibleScale(components, minScale, maxScale)) {
@@ -723,6 +806,47 @@ fun distance(star1: Star, star2: Star): Double {
     val dx = (star1.x - star2.x).toDouble()
     val dy = (star1.y - star2.y).toDouble()
     return sqrt(dx * dx + dy * dy)
+}
+
+/**
+ * Least squares similarity transformation (rotation, uniform scale and shift, no reflection, in image center coordinates)
+ * that maps [other] onto [reference]. The stars are paired by index.
+ */
+fun computeSimilarityTransformation(other: List<Star>, reference: List<Star>, imageWidth: Int, imageHeight: Int): Matrix? {
+    if (other.size != reference.size || other.size < 2) return null
+    val centerX = imageWidth / 2.0
+    val centerY = imageHeight / 2.0
+    val n = other.size
+    val ox = DoubleArray(n) { other[it].x - centerX }
+    val oy = DoubleArray(n) { other[it].y - centerY }
+    val rx = DoubleArray(n) { reference[it].x - centerX }
+    val ry = DoubleArray(n) { reference[it].y - centerY }
+    val meanOx = ox.average()
+    val meanOy = oy.average()
+    val meanRx = rx.average()
+    val meanRy = ry.average()
+
+    var sumSquares = 0.0
+    var dot = 0.0
+    var cross = 0.0
+    for (i in 0 until n) {
+        val px = ox[i] - meanOx
+        val py = oy[i] - meanOy
+        val qx = rx[i] - meanRx
+        val qy = ry[i] - meanRy
+        sumSquares += px * px + py * py
+        dot += px * qx + py * qy
+        cross += px * qy - py * qx
+    }
+    if (sumSquares < 1e-12) return null
+    val a = dot / sumSquares
+    val b = cross / sumSquares
+    val tx = meanRx - (a * meanOx - b * meanOy)
+    val ty = meanRy - (b * meanOx + a * meanOy)
+    return DoubleMatrix.matrixOf(3, 3,
+        a, -b, tx,
+        b, a, ty,
+        0.0, 0.0, 1.0)
 }
 
 fun computeTransformationMatrix(tripletOther: List<Star>, tripletReference: List<Star>, imageWidth: Int, imageHeight: Int): Matrix? {

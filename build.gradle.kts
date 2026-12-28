@@ -4,7 +4,10 @@ plugins {
 }
 
 group = "ch.obermuhlner.kimage"
-version = "1.0-SNAPSHOT"
+// the newest entry of the version history is the version of the program and its configuration
+version = Regex("""(?m)^- version: "(.+)"""")
+    .find(file("src/main/resources/version-history.yaml").readText())!!
+    .groupValues[1]
 
 repositories {
     mavenCentral()

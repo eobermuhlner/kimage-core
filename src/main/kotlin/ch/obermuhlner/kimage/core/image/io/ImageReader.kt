@@ -19,7 +19,7 @@ import javax.imageio.ImageIO
 object ImageReader {
 
     fun read(file: File): Image {
-        return when (file.extension.lowercase()) {
+        return when (file.imageExtension) {
             "fits", "fit" -> readFits(file)
             "json" -> readJson(file)
             "dimg" -> DoubleImageIO.readImage(file)
@@ -101,7 +101,13 @@ object ImageReader {
 
     @Suppress("UNCHECKED_CAST")
     private fun readFits(file: File): Image {
-        val fits = Fits(file)
+        Fits(file).use { fits ->
+            return readFits(fits)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun readFits(fits: Fits): Image {
         val hdu = fits.getHDU(0)
         if (hdu is ImageHDU) {
             val matrices = mutableListOf<Matrix>()

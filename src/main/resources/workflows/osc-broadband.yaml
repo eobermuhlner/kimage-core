@@ -1,5 +1,5 @@
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
-version: 1
+version: "4.0.0"
 
 # kimage Astrophotography Processing Configuration
 #
@@ -40,6 +40,11 @@ format:
       - temperature             # e.g., "-10C", "5C", "15C"
       - sequenceNumber          # e.g., "001", "042", "999"
 
+# Auto-stretched JPEG preview of the stacked image (previews are disabled by default)
+stack:
+  autoStretchPreview:
+    enabled: true
+
 # Enhancement Pipeline - Applied in order after calibration/alignment/stacking
 enhance:
   steps:
@@ -59,16 +64,12 @@ enhance:
       method: Polynomial        # A low degree polynomial does not eat extended nebulae
       degree: 2
 
-  # Step 3: White Balance - Correct color casts
+  # Step 3: White Balance - Make the median star neutral, the sky keeps its level
+  # Needs the linear image: keep it after removeBackground and before the first stretch
   - whitebalance:
       enabled: true
-      type: Local               # Local (recommended), Global, or Custom
-      fixPoints:                # Points used for local white balance
-        type: FourCorners       # FourCorners (recommended), Grid, EightCorners, Custom
-        borderDistance: 100     # Distance from image edges for corner sampling
-      localMedianRadius: 50     # Radius for local median calculation
-      valueRangeMin: 0.2        # Minimum value range for white balance
-      valueRangeMax: 0.9        # Maximum value range for white balance
+      type: Stars               # Stars (recommended), Local, Global, or Custom
+      minStars: 20              # Fewer usable stars: warning, image unchanged
 
   # Step 4: Initial Histogram Stretch - Bring out initial detail
   - linearPercentile:
@@ -119,7 +120,7 @@ enhance:
       finalSky: 0.02            # Spread the result so that the sky ends up here (nearly black)
       finalObject: 0.85         # ... and the object here, using the full range
       finalGamma: 1.35          # Darken the mid-tones (1.0 = linear spread, higher = more contrast)
-      finalShoulder: 0.0        # Roll the highlights off smoothly instead of clipping (0.0 = from the object level, off if removed)
+      finalShoulder: 0.6        # Roll the highlights off smoothly instead of clipping (0.0 = from the object level, off if removed)
 
   # Saturation - The HDR combination averages the exposures, which reduces the colour
   - saturation:
@@ -450,8 +451,9 @@ annotate:
 output:
   # Output filename pattern using tokens
   # Available tokens: {parentDir}, {firstInput}, {inputCount}, {stackedCount},
-  # {calibration}, plus any custom tokens from filenameTokens
-  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}"
+  # {calibration}, {branchName}, plus any custom tokens from filenameTokens
+  # {branchName} is needed to get a separate file for every branch
+  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}_{branchName}"
   outputImageExtensions:        # Generate multiple formats
     - tif                       # TIFF - Best quality, large files
     - jpg                       # JPEG - Good for sharing, smaller files
