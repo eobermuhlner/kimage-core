@@ -1,5 +1,5 @@
 description: "OSC camera, two-band narrowband (HOO palette), stars separated with StarNet++ (needs StarNet++)"
-version: "2.6.0"
+version: "3.0.0"
 
 # kimage Astrophotography Processing Configuration - Narrowband Ha+OIII (HOO Palette), stars separated with StarNet++
 #

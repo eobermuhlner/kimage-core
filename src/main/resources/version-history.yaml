@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "3.0.0"
+  changes:
+    - "enhance highDynamicRange finalShoulder is now 0.6 in the bundled workflows (it was 0.0): bright cores of galaxies, globular clusters and nebulae are rolled off smoothly and keep their structure instead of clipping to white, so the result is slightly flatter in the highlights; existing configurations keep their value, set finalShoulder: 0.6 to get the new behaviour or 0.0 to keep the old one."
+
 - version: "2.13.0"
   changes:
     - "platesolve type: Astap now solves a TIFF copy of the reference frame and converts the solution to the pixel coordinates of the image, so the markers, the coordinate grid and enhance whitebalance type: Catalog are no longer mirrored vertically (markers for FITS input frames) or shifted by a pixel; nothing has to be changed in configurations, delete astro-process/annotated to recreate annotated images made with an older version."

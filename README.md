@@ -241,7 +241,7 @@ The required fields are `description:` (shown by `--list`) and `version:` (see [
 
 ```yaml
 description: "My custom workflow"
-version: "2.0.0"
+version: "3.0.0"
 enhance:
   steps:
     - autoStretch:
@@ -258,7 +258,7 @@ Running `init osc-broadband` writes this pipeline (plus calibrate/align/stack se
 
 ```yaml
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
-version: "2.2.0"
+version: "3.0.0"
 
 quick: false                    # Set to true for testing (processes quickCount frames only)
 quickCount: 3
@@ -338,7 +338,7 @@ enhance:
       finalSky: 0.02            # spread the result so that the sky ends up here (nearly black)
       finalObject: 0.85         # ... and the object here, using the full range
       finalGamma: 1.35          # darken the mid-tones (1.0 = linear spread, higher = more contrast)
-      finalShoulder: 0.0        # roll the highlights off smoothly instead of clipping (0.0 = from the object level)
+      finalShoulder: 0.6        # roll the highlights off smoothly instead of clipping (0.0 = from the object level)
 
   # Saturation — averaging the exposures reduces the colour
   - saturation:
@@ -1227,7 +1227,7 @@ For power users, the software also supports:
 
 ### Top-Level Configuration
 ```yaml
-version: "2.0.0"            # Version of kimage-astro-process this file was written for (see below)
+version: "3.0.0"            # Version of kimage-astro-process this file was written for (see below)
 quick: false                 # Enable quick mode (process limited images)
 quickCount: 3               # Number of images to process in quick mode
 performance:
@@ -2078,6 +2078,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
     - `2` for nebulae that fill most of the frame; a higher degree subtracts parts of the nebula and creates false colours.
     - `4` for a compact target with a lot of empty sky, if degree 2 leaves a dark ring or bright corners (vignetting without matching flats).
       Check the corners of the result: if one of them gets a strong colour or brightness, go back to `2`.
+    - `6` with `sampleGrid: 24` and `kappa: 1.5` for a compact target (a galaxy, a planetary nebula, a globular cluster) with coloured glows in the corners or along the edges that degree 2 and 4 leave. The denser grid and the stricter `kappa` keep stars and the target out of the fit, so the high degree follows the colour gradients and not the object. Check that faint outer parts of the target are still there.
 
 
   ![before](docs/images/enhance_removebackground_before.png) → ![after](docs/images/enhance_removebackground_after.png)
@@ -2140,7 +2141,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
   `finalObject` the result is spread linearly so that its sky lands on `finalSky` and its object on `finalObject`
   (both are needed). Here the sky is the peak of the brightness histogram (ignoring stars), so a darker vignetted corner or
   noise below the sky does not move the black point; anything darker than the sky ends up black. `finalGamma` (default 1.0) changes the mid-tones in between without moving sky and object:
-  above 1.0 gives more contrast. With `finalShoulder` (0.0–1.0, set to 0.0 in the workflow templates, off if absent) pixels brighter than the object are rolled
+  above 1.0 gives more contrast. With `finalShoulder` (0.0–1.0, set to 0.6 in the workflow templates, off if absent) pixels brighter than the object are rolled
   off smoothly towards white instead of clipping, which keeps the structure in a bright core. The roll-off starts below
   `finalObject` by this fraction of the range between `finalSky` and `finalObject` (0.0 = starts at `finalObject`). This is independent of `skyTarget`, which only defines the brightness of the exposures.
 
