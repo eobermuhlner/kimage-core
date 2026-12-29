@@ -731,12 +731,18 @@ data class HighlightProtectionConfig(
 )
 
 data class GHSConfig(
-    var D: Double = 5.0,
+    // a field, because the YAML parser derives the key `d` from the accessors getD/setD
+    @JvmField var D: Double = 5.0,
     var b: Double = 5.0,
     var SP: Double = 0.1,
     var LP: Double = 0.0,
     var HP: Double = 1.0,
-)
+) {
+    /** The same as [D], the only spelling that was accepted before version 5.4.1. */
+    var d: Double
+        get() = D
+        set(value) { D = value }
+}
 
 data class LinearPercentileConfig(
     var minPercentile: Double = 0.0001,

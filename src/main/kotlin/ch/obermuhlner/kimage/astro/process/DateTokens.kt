@@ -1,5 +1,7 @@
 package ch.obermuhlner.kimage.astro.process
 
+import ch.obermuhlner.kimage.core.image.io.imageExtension
+import ch.obermuhlner.kimage.core.image.io.imageNameWithoutExtension
 import nom.tam.fits.Fits
 import java.io.File
 import java.time.LocalDate
@@ -122,11 +124,11 @@ internal fun formatProcessDate(date: LocalDate = LocalDate.now()): String =
 /** Returns the observation date of an input frame as `yyyy-MM-dd`, `null` if it cannot be determined. */
 internal fun observationDateOf(file: File, filenamePattern: String? = null): String? {
     val dateObs = try {
-        if (file.extension.lowercase() in setOf("fit", "fits")) {
+        if (file.imageExtension in setOf("fit", "fits")) {
             Fits(file).use { it.getHDU(0).header.getStringValue("DATE-OBS") }
         } else null
     } catch (e: Exception) {
         null
     }
-    return parseObservationDate(dateObs, file.nameWithoutExtension, filenamePattern)
+    return parseObservationDate(dateObs, file.imageNameWithoutExtension, filenamePattern)
 }

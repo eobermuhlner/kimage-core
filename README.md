@@ -5,9 +5,16 @@ Automated astrophotography processing: calibrate, align, stack, and enhance your
 ## 🚀 Quick Start (5 minutes)
 
 ### Prerequisites
-- Java installed on your system
+- Java 17 or later
 - Astrophotography images (FITS, TIFF, etc.)
 - Optional: calibration frames (bias, dark, flat)
+
+### Install
+Build the program from the source directory (needs a JDK 17):
+```sh
+./gradlew installDist
+```
+This creates the start script `build/install/kimage-astro-process/bin/kimage-astro-process`. Add this `bin` directory to your `PATH`.
 
 ### Get Your First Result
 ```sh
@@ -28,7 +35,6 @@ Smart init detected:
   Light frames : 42 *.fit in '.'
   Debayer      : enabled (pattern: RGGB)
   Calibration  : bias='bias', dark='dark', flat='flat', darkflat='darkflat'
-  Sigmoid      : midpoint=0.0080
   Target       : M42
 Created kimage-astro-process.yaml
 ```
@@ -55,6 +61,9 @@ quickCount: 3
 | `vignette [<flat directory>]` | Measure the vignette of the flat frames and print it as configuration for sessions without flats (see [Sessions without flats](#sessions-without-flats)) |
 | `archive [--dry-run] [--yes] [--force] [--no-intermediates] [--no-originals]` | Free disk space of a finished target: delete intermediate frames and compress the original FITS frames |
 
+Without a command, `process` is run. If there is no `kimage-astro-process.yaml` in the current directory, all commands
+except `init`, `version` and `archive` use the bundled `osc-broadband` workflow (without the detection of `init`).
+
 ### Starting from the stacked result
 
 The stacked image is the best result to keep: calibrating, aligning and stacking take hours, while the enhance steps
@@ -75,6 +84,8 @@ the frame count and input count, the tokens of the output names (first input, fi
 auto crop rectangle (with the `minCoverage` it was computed with), and the names of the stacked and rejected frames.
 Keep this file together with the stacked image.
 
+- Finished enhance steps are read from `astro-process/enhanced`. After changing the `enhance` settings delete this directory
+  first, otherwise the old results are used.
 - A plain `process` always works from the original frames and recreates a missing `.json` of an existing stacked image
   (this is also how to create it for a stack made by an earlier version).
 - If several stacked results exist, `--from-stacked` refuses until you name one.
@@ -182,7 +193,7 @@ Any other answer, or no standard input, aborts without changes and with a non-ze
 - **Deleted:** image frames and their preview files (and `*.transform` files) in the calibrated, normalized and aligned directories;
   empty directories are removed afterwards.
 - **Kept:** stacked (with its `.json` metadata), enhanced, annotated and output results, the reference plate solve, calibration masters,
-  `stars.yaml` (and any other non-image file) in the aligned directory.
+  non-image files (such as `frame-quality.tsv`) in the aligned directory.
 - **Compressed:** only FITS files directly inside the configured frame directories. TIFF, PNG, JPEG, camera raw files,
   files that are already `.gz` and files in subdirectories are left unchanged.
 
@@ -286,7 +297,9 @@ To create your own workflow:
 2. Edit the YAML — any valid `kimage-astro-process.yaml` is a valid workflow file
 3. Use it with `init`: `kimage-astro-process init my-workflow`
 
-The required fields are `description:` (shown by `--list`) and `version:` (see [Configuration Version](#configuration-version)). Everything else inherits the `osc-broadband` defaults. A minimal custom workflow that only overrides the enhancement steps:
+The required fields are `description:` (shown by `--list`) and `version:` (see [Configuration Version](#configuration-version)). Every setting that is missing gets the default value of the program (see the [reference](#complete-configuration-reference)), not the value of `osc-broadband`: for example there are no enhancement steps and no annotated images by default.
+
+`init` enters the detected values by replacing text of the bundled templates (such as `inputImageExtension: fit` or `bayerPattern: RGGB`). Keep these lines if you want the detection to work with your workflow. A minimal custom workflow, to which the detection does not apply:
 
 ```yaml
 description: "My custom workflow"
@@ -303,7 +316,7 @@ enhance:
 
 ### The Default Pipeline — `osc-broadband`
 
-Running `init osc-broadband` writes this pipeline (plus calibrate/align/stack sections filled in by smart detection). The enhancement steps are annotated below — these are the sections you will most often customise:
+Running `init osc-broadband` writes this pipeline (plus calibrate/align/stack sections filled in by smart detection). The enhancement steps are annotated below — these are the sections you will most often customise. The listing is shortened: only the first of the seven output branches is shown.
 
 ```yaml
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
@@ -322,6 +335,10 @@ format:
     enabled: false              # Set true if filenames encode target/exposure/etc.
     separator: "_"
     names: [targetType, targetName, exposureTime, binLevel, camera, iso, dateTime, temperature, sequenceNumber]
+
+stack:
+  autoStretchPreview:
+    enabled: true               # JPEG preview of the stacked image
 
 enhance:
   steps:
@@ -344,8 +361,7 @@ enhance:
 
   # Step 3 — White balance: make the median star neutral, before stretching
   - whitebalance:
-      enabled: true
-      type: Stars               # Stars (neutral stars), Local (sample corners), Global (whole image) or Custom
+      type: Stars               # Stars (neutral stars), Catalog (Gaia colors), Local (sample corners), Global (whole image) or Custom
       minStars: 20              # fewer usable stars: warning, image unchanged
 
   # Step 4 — Linear percentile stretch: lift the black point gently
@@ -393,19 +409,31 @@ enhance:
   - saturation:
       factor: 1.3               # colour saturation (1.0 = unchanged)
 
-  # Step 14 — Noise reduction: wavelet-based multi-scale denoise
+  # Noise reduction: wavelet-based multi-scale denoise
   - reduceNoise:
       thresholding: Soft        # Soft preserves detail better than Hard
-      thresholds: [0.01, 0.001] # coarse noise, then fine noise
+      thresholds: [0.01, 0.001] # one threshold per scale, from fine to coarse structures
+
+  # Every branch writes its own output file with a different colour treatment:
+  # RGB, Luminance Driven, OpponentColor, PopulationSplit, CinematicNebula, DustEnhancement, SynLRGB_Full
+  branches:
+    - name: "RGB"               # the colours unchanged
+      steps:
+        - remapChannels:
+            red: { red: 1.0 }
+            green: { green: 1.0 }
+            blue: { blue: 1.0 }
+    # ... 6 more branches, delete the ones you do not need
 
 annotate:
   enabled: true                 # Annotated copies with title, subtitle and a frame (markers and grid need platesolve)
   decorate:
+    enabled: true
     title: "{targetName}"
     subtitle: "{stackedCount}x{exposureTime}"
 
 output:
-  outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_{calibration}"
+  outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_{calibration}_{branchName}"
   outputImageExtensions: [tif, jpg, png]
 ```
 
@@ -434,7 +462,7 @@ output:
 
 The calibration directories may also be inside the target directory, or up to two levels above it (the nearest one wins). Aliases are the plural names and different case (`Flats`, `darks`). Anything else (dated folders such as `2024-08-10 Flat`, `Flat_OFF`) is not guessed: set `calibrate.*Directory` in the configuration yourself.
 
-With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{date}_{stackedCount}x_{calibration}`.
+With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{date}_{stackedCount}x_{calibration}` (followed by `_{branchName}` if the workflow has branches).
 
 **Dual-band filter hint.** `init` cannot read the filter from the files, so it also looks at the stars of the first light frame (debayered, not calibrated). With a dual-band (Ha/OIII) filter, blue and green record the same line, so the blue/green ratio is almost the same for every star while the red/green ratio still changes from star to star. Broadband stars change both. If the stars look like that and you chose a workflow that is not a narrowband one, `init` prints a hint to use `init osc-narrowband-ha-oiii --force` instead. It is only a hint, `init` never switches the workflow by itself, and it can be wrong (it needs at least 30 usable stars). Any problem reading the frame is ignored.
 
@@ -643,7 +671,7 @@ format:
 ```yaml
 output:
   outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_processed"
-  # This creates: M42_15x300s_ISO800_processed.tif
+  # This creates: M42_2024-01-15_15x300s_ISO800_processed.tif
 ```
 
 **Common filename token patterns:**
@@ -674,25 +702,25 @@ align:
 
 ### Final Image Brightness
 
-Default workflows use `autoStretch` for the initial stretch. Brightness is controlled by `targetBackground` — where the sky background lands on a 0–1 scale after stretching:
+How to change the brightness depends on the stretch that your configuration uses.
 
-**Problem: Final image too dark**
+**`highDynamicRange` with `skyTarget` and `finalSky`** (`osc-broadband`, `osc-small-object`, `mono-rgb` and the `osc-narrowband-ha-oiii-sii` workflows):
+the settings of the exposures are calculated, so changing `autoStretch.targetBackground` has no effect. Change these values of the existing step instead:
 ```yaml
-enhance:
-  steps:
-    - autoStretch:
-        targetBackground: 0.15   # Raise to brighten (default 0.1)
+  - highDynamicRange:
+      skyTarget: 0.12           # brightness of the exposures, higher shows more of the faint outer parts
+      darkObjectTarget: 0.25
+      finalSky: 0.02            # raise for a brighter sky
+      finalObject: 0.85         # raise for brighter objects
+      finalGamma: 1.35          # lower for brighter mid-tones, raise for darker ones
 ```
 
-**Problem: Final image too bright/blown out**
-```yaml
-enhance:
-  steps:
-    - autoStretch:
-        targetBackground: 0.07   # Lower to darken (default 0.1)
-```
+**`targetStretch`** (the `osc-narrowband-ha-oiii` workflows): raise `targetBackground` for a brighter sky, lower `targetHighlight` if bright cores are blown out.
 
-Typical range is 0.05 (dark/subtle) to 0.3 (bright). The subsequent `sigmoid` steps in the default pipeline fine-tune contrast and `highDynamicRange` then combines all of them; the sigmoids brighten the sky further, so the final sky is brighter than `targetBackground`. With `skyTarget` in `highDynamicRange` the `targetBackground` of the exposures is calculated instead, to land the final sky on `skyTarget`.
+**`autoStretch` without `skyTarget`** (`starless` and own configurations): `targetBackground` is where the sky background lands
+on a 0–1 scale. The typical range is 0.05 (dark) to 0.3 (bright), the default is 0.1. Following `sigmoid` steps change the brightness further.
+
+Delete `astro-process/enhanced` before running `process` again.
 
 ### Performance Issues
 
@@ -735,7 +763,7 @@ stack:
 Or set a specific limit (e.g. 4 GB) and let the pipeline decide automatically:
 ```yaml
 stack:
-  maxDiskSpaceBytes: 4000000000
+  maxDiskSpaceBytes: 4GB        # or 4000000000
 ```
 
 **Problem: Need to redo processing steps**
@@ -747,11 +775,11 @@ rm -rf astro-process/enhanced
 kimage-astro-process process
 
 # To redo everything from stacking onward
-rm -rf astro-process/stacked kimage-astro-process process
+rm -rf astro-process/stacked
 kimage-astro-process process
 
 # To redo everything from alignment onward
-rm -rf astro-process/aligned 
+rm -rf astro-process/aligned
 kimage-astro-process process
 ```
 
@@ -823,7 +851,7 @@ Any `steps` defined at the `enhance` level run once as a shared prefix before th
 ```yaml
 enhance:
   steps:
-    - reduceNoise: { strength: 0.5 }     # runs once, shared by all branches
+    - reduceNoise: { thresholds: [0.001] } # runs once, shared by all branches
   branches:
     - name: "soft"
       steps:
@@ -893,7 +921,7 @@ Resolution rules (evaluated at each leaf, innermost wins):
 
 ### Per-Frame Mode — Timelapse / Animation
 
-Skip stacking and process each aligned frame individually to produce a numbered image sequence.
+Skip stacking and process each aligned frame individually to produce a numbered image sequence. Only `enhance.steps` are used, `enhance.branches` are ignored.
 
 ```yaml
 stack:
@@ -927,7 +955,7 @@ enhance:
         softMaskBlurRadius: 5                    # Gaussian feather radius applied to all mask algorithms
         inpaint: Erosion                         # Background fill: None | Annulus | Erosion | Polynomial | RBF | Telea
         starImageAlgorithm: Subtract             # Star image creation: Copy | Subtract | SoftMaskedMultiply | StarNet
-        mergeAlgorithm: AdditiveMerge            # Branch merge: LinearSoftBlend | AdditiveMerge
+        mergeAlgorithm: AdditiveMerge            # Branch merge: LinearSoftBlend | AdditiveMerge | None
         starThreshold: 0.2                       # findStars threshold (FwhmEllipse / GaussianPsfFit / RegionGrowing)
         channel: Gray                            # Channel for star detection / mask computation
         # Algorithm-specific parameters (only the relevant ones take effect):
@@ -950,7 +978,7 @@ enhance:
     - sigmoid: { midpoint: 0.3, strength: 1.2 }
 ```
 
-**`starMaskAlgorithm` options:**
+**`starMaskAlgorithm` options** (the mask is only used with `mergeAlgorithm: LinearSoftBlend` or `starImageAlgorithm: SoftMaskedMultiply`, so it has no effect with the defaults):
 
 | Value | Needs `findStars` | Description |
 |---|---|---|
@@ -1021,11 +1049,11 @@ enhance:
 
 | Value | Description |
 |---|---|
-| `LinearSoftBlend` | Blend branches using soft star mask (default) |
-| `AdditiveMerge` | Add processed background + stars (no mask needed, faster) |
+| `LinearSoftBlend` | Blend branches using soft star mask |
+| `AdditiveMerge` | Add processed background + stars (default; no mask needed, faster) |
 | `None` | Do not merge: the step returns the processed background (the starless image) only. Use it with `starsOutputName` to put the stars back later |
 
-Star positions are read from `astro-process/aligned/stars.yaml` (written after alignment). If that file does not exist, `findStars` runs on the stacked image.
+The stars are detected in the image that the step receives, with the `starThreshold` and `channel` of the step.
 
 ---
 
@@ -1042,7 +1070,7 @@ enhance:
     - sigmoid: { midpoint: 0.3, strength: 1.2 }
 ```
 
-Star positions are read from `astro-process/aligned/stars.yaml` (written after alignment). If that file does not exist, `findStars` runs on the stacked image.
+The stars are detected in the image that the step receives, with `align.starThreshold`. At most `align.maxStars` stars (default 100) are removed: raise it for fields with more stars.
 
 **`inpaint` algorithms:**
 
@@ -1097,9 +1125,10 @@ enhance:
   steps:
     - maskedProcess:
         mask:
-          source: Luminance     # Stars | Luminance | File | Platesolve
+          source: Luminance     # Stars | Luminance | File
           threshold: 0.3        # Luminance: pixel cutoff (0–1)
-          blur: 10              # Feather radius in pixels
+          blur: 10              # Stars, Luminance: feather radius in pixels
+          factor: 2.0           # Stars: ellipse radius multiplier × FWHM
         insideMask:
           steps:
             - reduceNoise: { thresholds: [0.0001] }
@@ -1111,32 +1140,41 @@ enhance:
 
 | Mask source | How the mask is built |
 |-------------|----------------------|
-| `Stars` | Star ellipses from `stars.yaml`, Gaussian-feathered |
+| `Stars` | Ellipses (`factor` × FWHM) around the detected stars (`align.starThreshold`, at most `align.maxStars`), Gaussian-feathered |
 | `Luminance` | Pixels above `threshold` → 1, below → 0; Gaussian-feathered |
 | `File` | Load grayscale PNG from `maskFile` path (pixel values = weight) |
-| `Platesolve` | Ellipse from `objectName` in the NGC catalog |
+| `Platesolve` | **Not implemented yet:** the mask of the object `objectName` is always empty, so only `outsideMask` has an effect |
 
 ---
 
 ### Named Sources — Narrowband, HDR, Multi-Session
 
-For workflows requiring multiple independent stacks (narrowband filters, exposure brackets, multi-night sessions), declare named sources. Each source runs its own calibrate/align/stack pipeline under `astro-process/<name>/`.
+For workflows requiring multiple independent stacks (narrowband filters, exposure brackets, multi-night sessions), declare named sources and combine their stacked images in the enhance steps.
+
+> **Not implemented yet:** `process` does not calibrate, align or stack the sources itself. The settings `format`, `calibrate`,
+> `align` and `stack` of a source are accepted but ignored. Only an existing stacked image is loaded.
+
+Until then prepare the sources yourself:
+
+1. Stack every source in its own directory with its own `kimage-astro-process.yaml`. All stacked images must have the same
+   size and must be aligned to each other, this is not done when they are combined.
+2. In the directory where you combine them, copy each stacked image to `astro-process/<name>/stacked/`. Its extension must be the
+   `format.outputImageExtension` (`tif`), and it must be the only such file there (do not copy the `stacked-max` image).
+3. Run `process` in this directory. It also needs its own light frames (or a stacked result and `--from-stacked`), because
+   the main stack is always created. It is available under the name `main`.
 
 **Narrowband Palette Synthesis**
 ```yaml
 sources:
   - name: "Ha"
-    format: { inputDirectory: "ha_frames/", inputImageExtension: "fit" }
-    stack: { algorithm: Median }
   - name: "OIII"
-    format: { inputDirectory: "oiii_frames/" }
-    stack: { algorithm: Median }
+  - name: "SII"
 
 enhance:
   branches:
     - name: "SHO"
       steps:
-        - compositeChannels: { red: "Ha", green: "OIII", blue: "OIII" }
+        - compositeChannels: { red: "SII", green: "Ha", blue: "OIII" }
         - sigmoid: { midpoint: 0.3, strength: 1.2 }
     - name: "HOO"
       steps:
@@ -1220,11 +1258,7 @@ enhance:
 ```yaml
 sources:
   - name: "short"
-    format: { maxExposureSeconds: 5 }
-    stack: { algorithm: Median }
   - name: "long"
-    format: { minExposureSeconds: 30 }
-    stack: { algorithm: Median }
 
 enhance:
   input: "long"         # which source to start enhancement from
@@ -1233,15 +1267,13 @@ enhance:
     - sigmoid: { midpoint: 0.3, strength: 1.0 }
 ```
 
-Exposure time is read from the FITS `EXPTIME` header. Files without this header are always included.
+If the source named in `enhance.input` has no stacked image, the main stack is used instead.
 
 **Multi-Session Merge**
 ```yaml
 sources:
   - name: "night1"
-    format: { inputDirectory: "night1/" }
   - name: "night2"
-    format: { inputDirectory: "night2/" }
 
 enhance:
   steps:
@@ -1380,9 +1412,8 @@ format:
   outputImageExtension: "tif"   # Intermediate file extension
   inputDirectory: "."           # Directory containing the light frames, relative to the working directory
                                 # (calibration directories and outputs stay relative to the working directory)
-  minExposureSeconds: null      # Include only FITS files with EXPTIME >= this value
-  maxExposureSeconds: null      # Include only FITS files with EXPTIME <= this value
-                                # (files without EXPTIME header are always included)
+  minExposureSeconds: null      # Not implemented yet: accepted but ignored
+  maxExposureSeconds: null      # Not implemented yet: accepted but ignored
   dateFilenamePattern: null     # Where the observation date is in the file names, e.g. "dd.MM.yyyy" or "yyyyMMdd-HHmmss".
                                 # yyyy, MM and dd are required, other letters (HH, mm, ss) match digits, 'T' quotes text.
                                 # Tried first when the FITS DATE-OBS header has no date, then the built-in patterns
@@ -1420,7 +1451,8 @@ format:
 ```yaml
 calibrate:
   enabled: true                # Enable/disable frame calibration (bias/dark/flat/darkflat)
-  inputImageExtension: "fit"    # File extension for calibration frames
+  inputImageExtension: "fit"    # Only used by the vignette command, process reads
+                                # calibration frames with format.inputImageExtension
   debayer:                      # When to debayer relative to calibration
     enabled: false              # false = calibrate on the raw Bayer mosaic, then debayer the lights (recommended);
                                 #         the flat is normalized separately for each of the 4 Bayer positions
@@ -1587,6 +1619,7 @@ stack:
                                 # SigmaWinsorizeMedian, SigmaWinsorizeAverage
                                 # WinsorizedSigmaClipMedian, WinsorizedSigmaClipAverage
                                 # SigmaClipWeightedMedian, SmartMax
+                                # Drizzle (see below)
   weighting: None               # How much each frame contributes to the stacked image:
                                 #   None    – all frames are equal
                                 #   Noise   – inverse variance of the background noise
@@ -1599,7 +1632,7 @@ stack:
                                 # Changing it does not restack: delete astro-process/stacked.
   perFrame: false               # Skip stacking; process each aligned frame individually
                                 # Use with {frameIndex} token for timelapse/animation output
-                                # Drizzle (see below)
+                                # (enhance.branches are ignored)
   kappa: 2.0                    # Sigma-clip / winsorize rejection threshold in standard deviations
                                 # (used by all SigmaClip*, SigmaWinsorize*, WinsorizedSigmaClip*, SmartMax)
                                 # Lower = more aggressive rejection (try 1.5–3.0)
@@ -1609,7 +1642,7 @@ stack:
                                 #   Double – 64-bit double (~15 significant digits); use for 32-bit FITS
   tempDir: null                 # Directory for memory-mapped temp files (null = system temp dir)
                                 # Set this if your system temp partition is small (e.g. a ramdisk)
-  maxDiskSpaceBytes: 9223372036854775807  # Maximum bytes allowed for mmap temp files.
+  maxDiskSpaceBytes: max        # Maximum bytes allowed for mmap temp files (max = no limit).
                                 # The pipeline calculates the exact requirement upfront:
                                 #   numImages × numChannels × numPixels × bytesPerElement
                                 # When the requirement exceeds this limit, stacking automatically
@@ -1617,9 +1650,8 @@ stack:
                                 # for each strip of pixels, using only in-memory buffers.
                                 # Set to 0 to always use tile-based (row-by-row, zero disk usage).
                                 # Example values:
-                                #   500000000    – 500 MB
-                                #   2000000000   – 2 GB
-                                #   10000000000  – 10 GB
+                                #   500000000 or 500MB
+                                #   2GB  (units kB, MB, GB, TB or KiB, MiB, GiB, TiB)
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each stacked file
     enabled: false             # Set true to write a preview (default: false; the init templates enable it for stack)
     shadowClipping: 2.8        # AutoSTF shadow-clipping factor (standard deviations below median)
@@ -1683,7 +1715,7 @@ Set `tempDir` to a path on a partition with sufficient space when the system tem
 ```yaml
 enhance:
   enhancedOutputDirectory: "astro-process/enhanced" # Output directory for enhanced images
-  input: null                   # Named source to start from (null = first source or "main")
+  input: null                   # Named source to start from (null = "main", the main stack)
   branches: null                # If set, takes precedence over steps; each branch is an
                                 # independent step sequence producing its own output file.
                                 # Use {branchName} token to distinguish outputs. Each branch entry:
@@ -1710,12 +1742,12 @@ enhance:
     histogramHeight: 400        # Height of histogram images
     printPercentiles: false     # Whether to print percentile values
   steps:                        # Processing steps (executed in order)
-    # Each step supports an optional top-level "enabled" flag to skip it:
-    #   - sigmoid:
-    #       enabled: false        # Temporarily disable this step without removing it
+    # Each step supports an optional "enabled" flag to skip it, at the same level as the step name:
+    #   - enabled: false            # Temporarily disable this step without removing it
+    #     sigmoid:
     #       midpoint: 0.01
-    - debayer:
-        enabled: false  # usually done earlier in calibration step
+    - enabled: false            # usually done earlier in calibration step
+      debayer:
         cleanupBadPixels: true
         bayerPattern: "RGGB"
         interpolation: "RCD"    # Debayer algorithm: None, SuperPixel, SuperPixelHalf, Monochrome, Nearest, Bilinear, AHD, GLI, AMaZE, VNG, PPG, RCD
@@ -1725,8 +1757,8 @@ enhance:
         angle: 0.0              # Rotation angle: 90, 180, 270, or any angle in degrees
     # Cropping Step
     - crop:
-        x: 100                  # X coordinate (negative values count from right)
-        y: 100                  # Y coordinate (negative values count from bottom)
+        x: 100                  # Left edge (0 or greater)
+        y: 100                  # Top edge (0 or greater)
         width: -100             # Width (negative = image_width - x + width)
         height: -100            # Height (negative = image_height - y + height)
     # Scaling Step
@@ -1735,8 +1767,7 @@ enhance:
         scaling: Bicubic        # Interpolation algorithm: Nearest, Bilinear, Bicubic
     # White Balance Step
     - whitebalance:
-        enabled: true
-        type: "Local"           # Global, Local, Custom, Stars (neutral stars, use it after removeBackground and before stretching)
+        type: "Local"           # Global, Local, Custom, Stars, Catalog (use Stars and Catalog after removeBackground and before stretching)
         fixPoints:              # Fix points for local white balance
           type: "FourCorners"   # Grid, FourCorners, EightCorners, Custom
           borderDistance: 100   # Distance from image border
@@ -1744,13 +1775,17 @@ enhance:
           customPoints: []      # Custom point coordinates (for Custom type)
         localMedianRadius: 50   # Radius for local median calculation
         valueRangeMin: 0.0      # Minimum value range for white balance
-        valueRangeMax: 0.9      # Maximum value range for white balance (for Stars: saturation limit, fraction of the channel maximum)
+        valueRangeMax: 0.9      # Maximum value range for white balance (for Stars and Catalog: saturation limit, fraction of the channel maximum)
         customRed: 1.0          # Custom red multiplier (for Custom type)
         customGreen: 1.0        # Custom green multiplier (for Custom type)
         customBlue: 1.0         # Custom blue multiplier (for Custom type)
-        minStars: 20            # Fewer usable stars: warning, image unchanged (for Stars type, >= 1)
-        starSigma: 10.0         # Star detection limit in multiples of the background noise (for Stars type, > 0)
-        starApertureRadius: 3   # Half size of the square in which a star is measured, 3 = 7x7 pixels (for Stars type, 1-20)
+        minStars: 20            # Fewer usable stars: warning, image unchanged (for Stars and Catalog type, >= 1)
+        starSigma: 10.0         # Star detection limit in multiples of the background noise (for Stars and Catalog type, > 0)
+        starApertureRadius: 3   # Half size of the square in which a star is measured, 3 = 7x7 pixels (for Stars and Catalog type, 1-20)
+        catalogMinMagnitude: 8.0  # Brightest Gaia G magnitude that is used (for Catalog type)
+        catalogMaxMagnitude: 17.0 # Faintest Gaia G magnitude that is used (for Catalog type)
+        catalogMatchRadius: 3.0   # Maximal distance in pixels to the catalog position (for Catalog type)
+        catalogClippingSigma: 2.5 # Ignore stars with a color farther from the median (for Catalog type)
     # Background Removal Step
     - removeBackground:
         fixPoints:              # Fix points for background sampling
@@ -1822,6 +1857,14 @@ enhance:
         algorithm: "RichardsonLucy"  # Algorithm: RichardsonLucy, Wiener
         psfSigma: 1.5            # PSF sigma for Gaussian kernel (0.5-5.0)
         iterations: 20           # Number of iterations (5-100)
+        noiseLevel: 0.01         # Noise level (only for Wiener)
+    # Cosmetic Correction Step (hot and cold pixels)
+    - cosmeticCorrection:
+        mode: Both               # Hot, Cold, Both
+        sigmaThreshold: 5.0      # Outlier limit in standard deviations
+        checkRadius: 2           # Currently has no effect
+        fixRadius: 1             # Radius of the neighbourhood whose average a pixel is compared with and replaced by
+        minNetNoise: 0.01        # Lower limit of the noise estimate, avoids false detections in smooth areas
     # Channel Remap Step (OSC dual-narrowband: Ha on Red, Oiii on Blue → remap Oiii to Green and Blue)
     - remapChannels:
         red:                        # Output Red channel weights (default: identity — red: 1.0)
@@ -1978,7 +2021,7 @@ Requirements and behaviour:
 output:
   outputName: "{firstInput}_{calibration}_{stackedCount}x"
   # Token-based output naming. Always-available tokens:
-  # {parentDir}    - Parent directory name
+  # {parentDir}    - Name of the working directory
   # {firstInput}   - First input filename (without extension)
   # {inputCount}   - Number of input files processed
   # {stackedCount} - Number of successfully stacked files
@@ -1989,14 +2032,16 @@ output:
   #                  the file name (format.dateFilenamePattern, then yyyyMMdd-HHmmss, yyyy-MM-dd, yyyyMMdd),
   #                  or else format.date; empty if none exists
   # {processDate}  - Date (yyyy-MM-dd) of the processing run
+  # {ra}, {dec}    - Position from the plate solution, or else from target (only set if known)
   # Custom tokens (e.g. {targetName}, {exposureTime}, {iso}) are only available
   # when filenameTokens.enabled is true and the token name is listed under
-  # format.filenameTokens.names
+  # format.filenameTokens.names. Tokens without a value are replaced by an empty text.
   outputImageExtensions:        # List of output formats to generate
     - "tif"                     # TIFF format (best quality, large files)
     - "jpg"                     # JPEG format (smaller files, some quality loss)
     - "png"                     # PNG format (lossless, good for web)
   outputDirectory: "astro-process/output" # Final output directory
+  galleryBranches: []           # Branches that are copied to the gallery (empty = use gallery.branches, see Gallery)
 ```
 
 ### Available Enhancement Step Types
@@ -2110,8 +2155,8 @@ The enhancement pipeline supports these step types (use exactly one per step):
   ```
 
   Requirements:
-  - The image must be plate solved (see Platesolve Configuration). The plate solution follows `crop` and auto crop;
-    after a geometry change that cannot be tracked (such as `rotate`) a warning is logged and the image is not changed.
+  - The image must be plate solved (see Platesolve Configuration). The plate solution follows `crop`, auto crop,
+    `rotate` and `scale` as well; after another step that changes the image size a warning is logged and the image is not changed.
   - The catalog is downloaded from VizieR (network access) and stored in the cache `~/.kimage-astro-process/star-catalog/`;
     a second run of the same field reads the cache and needs no network.
   - The image needs red, green and blue channels.
@@ -2199,7 +2244,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_tgvdenoise_after.png)
 
-- **`deconvolve`** - Richardson-Lucy deconvolution to restore resolution
+- **`deconvolve`** - Richardson-Lucy or Wiener deconvolution to restore resolution
 - **`cosmeticCorrection`** - Remove hot/cold pixels
 - **`highDynamicRange`** - Combine multiple enhancement results
 
@@ -2231,7 +2276,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_highdynamicrange_after.png)
 
-- **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply` | `StarNet`, default `Subtract`; `StarNet` runs the external StarNet++ program, configured by `starnetExecutable` (default: `starnet++` on the PATH) and `starnetStride` (default 256)), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge`, default `AdditiveMerge`). `inpaint: None` uses the legacy copy-and-subtract method.
+- **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply` | `StarNet`, default `Subtract`; `StarNet` runs the external StarNet++ program, configured by `starnetExecutable` (default: `starnet++` on the PATH) and `starnetStride` (default 256)), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge` | `None`, default `AdditiveMerge`). `inpaint: None` uses the legacy copy-and-subtract method.
 
   ![before](docs/images/enhance_stretched_baseline.png) → ![after](docs/images/enhance_extractstars_after.png)
 
@@ -2351,14 +2396,14 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - `perChannel`: `false` (luminance-based, preserves color balance) / `true` (per-channel, more aggressive but may shift colors)
 
 **Enhancement Values:**
-- `minPercentile`: 0.0001 (aggressive) to 0.01 (conservative)
-- `maxPercentile`: 0.95 (conservative) to 0.9999 (aggressive)
+- `minPercentile`: 0.0001 (conservative) to 0.01 (aggressive, clips more shadows)
+- `maxPercentile`: 0.95 (aggressive, clips more highlights) to 0.9999 (conservative)
 - `sigmoid.midpoint`: 0.001 (very bright) to 1.0 (very dark)
 - `sigmoid.strength`: 0.1 (subtle) to 5.0 (extreme)
 
 **Noise Reduction:**
-- Use lower threshold values (0.001) for aggressive noise reduction
-- Use higher threshold values (0.1) for subtle noise reduction
+- Use higher threshold values (0.1) for aggressive noise reduction
+- Use lower threshold values (0.001) for subtle noise reduction
 - Multiple threshold levels process different noise scales
 
 **Cosmetic Correction:**

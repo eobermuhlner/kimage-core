@@ -4,6 +4,11 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.4.1"
+  changes:
+    - "enhance generalizedHyperbolicStretch.D is now accepted as documented (it failed with an unknown property error, only the lower case d worked); d still works, nothing has to be changed in configurations."
+    - "The {date} token now reads the DATE-OBS header of compressed FITS files (*.fit.gz, for example after archive) instead of falling back to the file name or format.date; nothing has to be changed in configurations."
+
 - version: "5.4.0"
   changes:
     - "output.outputName and the annotate titles accept the new tokens {date} (observation date yyyy-MM-dd of the first frame) and {processDate} (date of the run), e.g. outputName: \"{targetName}_{date}_{stackedCount}x\"; the defaults are unchanged."
