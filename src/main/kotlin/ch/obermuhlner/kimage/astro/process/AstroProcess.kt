@@ -1046,6 +1046,7 @@ fun main(args: Array<String>) {
                     kotlin.system.exitProcess(1)
                 }
             }
+            copyResultsToGallery(config, options.gallery)
         }
         "config" -> {
             println(Yaml().dumpAsMap(loadConfigOrExit(configFile)))

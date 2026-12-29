@@ -48,7 +48,7 @@ quickCount: 3
 | Command | Purpose |
 |---------|---------|
 | `init [<workflow-name>] [--force] [--list]` | Create a tailored configuration file from a workflow (without a workflow name: list the workflows) |
-| `process [--from-stacked [<name>]]` | Run the complete processing pipeline, or start from the stacked result (see below) |
+| `process [--from-stacked [<name>]] [--gallery <dir>]` | Run the complete processing pipeline, or start from the stacked result (see below); copy the final images to a gallery directory (see [Gallery](#gallery)) |
 | `config` | Show current configuration |
 | `version` | Show the version of the program |
 | `stars` | Analyze star quality and focus |
@@ -82,6 +82,29 @@ Keep this file together with the stacked image.
   after updating the program), delete `astro-process/stacked` and `astro-process/enhanced` and run a plain `process`.
 - Changing `stack.autoCrop.minCoverage` is not applied: the stored crop rectangle is used (a warning is logged).
 - It does not work with `stack.perFrame`, which has no stacked result.
+
+### Gallery
+
+To browse the results of all sessions in one place, `process` can copy the final images into a central gallery directory.
+It is configured once per user in `~/.kimage-astro-process/config.yaml` (not in the session's `kimage-astro-process.yaml`):
+
+```yaml
+gallery:
+  directory: "E:/Astro/Gallery"   # empty (the default) disables the gallery
+  extensions: [jpg, png]          # image types that are copied (default)
+```
+
+`--gallery <dir>` overrides `gallery.directory` for one run.
+
+- At the end of every `process` run (also when all stages were skipped because their outputs exist) the images in
+  `annotate.annotatedOutputDirectory` are copied into the gallery directory, flat, without subdirectories.
+  If the session has no annotated images (`annotate.enabled: false`), the images in `output.outputDirectory` are copied instead.
+- Only files with one of the `extensions` are copied (no TIFF/FITS by default, and no `.wcs` files).
+- A rerun overwrites the copies of the same session when the image changed.
+- If another session already put a file with the same name into the gallery, the copy gets the name of the session directory
+  as suffix (`M42_night2.jpg`). The gallery remembers the source of each file in `.gallery-index.properties`; do not delete it,
+  otherwise the next run adds suffixed duplicates.
+- A problem with the gallery (missing drive, no permission) only logs a warning, it never fails the processing.
 
 ### Log files
 

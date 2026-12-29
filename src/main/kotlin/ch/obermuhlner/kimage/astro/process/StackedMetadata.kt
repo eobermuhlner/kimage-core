@@ -139,6 +139,8 @@ data class ProcessOptions(
     val fromStacked: Boolean = false,
     /** Name of the stacked image to start from, `null` to use the only one. */
     val stackedFile: String? = null,
+    /** Gallery directory that overrides the global configuration, `null` to use the global configuration. */
+    val gallery: String? = null,
 )
 
 /** Parses the arguments after `process`. Throws [IllegalArgumentException] for an unknown argument. */
@@ -155,6 +157,12 @@ fun parseProcessArgs(args: List<String>): ProcessOptions {
                     options = options.copy(stackedFile = next)
                     index++
                 }
+            }
+            arg == "--gallery" -> {
+                val next = args.getOrNull(index + 1)
+                    ?: throw IllegalArgumentException("--gallery needs a directory")
+                options = options.copy(gallery = next)
+                index++
             }
             else -> throw IllegalArgumentException("Unknown process option: $arg")
         }
