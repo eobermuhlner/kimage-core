@@ -57,5 +57,7 @@ class GzipInputTest : AbstractAstroProcessIntegrationTest() {
         process.processAstro()
 
         assertTrue(File(testDir, "astro-process/calibrated/light1.tif").exists())
+        val stacked = File(testDir, "astro-process/stacked").list()!!.sorted()
+        assertEquals(listOf("light1_stacked-max_1.tif", "light1_stacked_1.json", "light1_stacked_1.tif"), stacked)
     }
 }

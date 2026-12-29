@@ -2145,7 +2145,7 @@ class AstroProcess(val config: ProcessConfig) {
             var dirtyStacked = false
             val outputStackedFile = currentDir
                 .resolve(config.stack.stackedOutputDirectory)
-                .resolve("${inputFiles[0].nameWithoutExtension}_stacked_${alignedFiles.size}.${config.format.outputImageExtension}")
+                .resolve("${inputFiles[0].imageNameWithoutExtension}_stacked_${alignedFiles.size}.${config.format.outputImageExtension}")
             val stackedImage = if (!outputStackedFile.exists() || dirty) {
                 val weights = if (config.stack.weighting == FrameWeighting.None) {
                     null
@@ -2157,7 +2157,7 @@ class AstroProcess(val config: ProcessConfig) {
                 }
                 val outputStackedMaxFile = currentDir
                     .resolve(config.stack.stackedOutputDirectory)
-                    .resolve("${inputFiles[0].nameWithoutExtension}_stacked-max_${alignedFiles.size}.${config.format.outputImageExtension}")
+                    .resolve("${inputFiles[0].imageNameWithoutExtension}_stacked-max_${alignedFiles.size}.${config.format.outputImageExtension}")
                 dirtyStacked = true
                 var stackedMaxImage: Image? = null
 

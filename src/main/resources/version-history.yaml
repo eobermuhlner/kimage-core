@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.4.2"
+  changes:
+    - "The stacked images of compressed FITS files (*.fit.gz) in stack.stackedOutputDirectory are now named like those of uncompressed files (light1_stacked_10.tif instead of light1.fit_stacked_10.tif), so process after archive no longer creates a second stacked result; delete old *.fit_stacked* files (or name the result to use with process --from-stacked), nothing has to be changed in configurations."
+
 - version: "5.4.1"
   changes:
     - "enhance generalizedHyperbolicStretch.D is now accepted as documented (it failed with an unknown property error, only the lower case d worked); d still works, nothing has to be changed in configurations."
