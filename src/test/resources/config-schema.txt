@@ -1,4 +1,4 @@
-version 5.4.2
+version 5.5.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01

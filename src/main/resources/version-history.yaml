@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.5.0"
+  changes:
+    - "enhance removeStars and maskedProcess.mask.source: Stars now use all detected stars instead of only the brightest 100 (align.maxStars), and ignore detections that are much larger than the median star without being bright, or elongated (nebulae, galaxies, cores of star clusters); the results change in fields with many stars, nothing has to be changed in configurations, delete astro-process/enhanced to recreate existing images."
+
 - version: "5.4.2"
   changes:
     - "The stacked images of compressed FITS files (*.fit.gz) in stack.stackedOutputDirectory are now named like those of uncompressed files (light1_stacked_10.tif instead of light1.fit_stacked_10.tif), so process after archive no longer creates a second stacked result; delete old *.fit_stacked* files (or name the result to use with process --from-stacked), nothing has to be changed in configurations."

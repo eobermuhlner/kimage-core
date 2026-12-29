@@ -1070,7 +1070,7 @@ enhance:
     - sigmoid: { midpoint: 0.3, strength: 1.2 }
 ```
 
-The stars are detected in the image that the step receives, with `align.starThreshold`. At most `align.maxStars` stars (default 100) are removed: raise it for fields with more stars.
+The stars are detected in the image that the step receives, with `align.starThreshold`. All detected stars are removed, except detections that are more than 8 times larger than the median star, more than 2 times larger without being among the brightest, or more than 2:1 elongated: these are usually parts of nebulae or galaxies. An extremely bright star can remain for the same reason, and so can the dense core of a star cluster.
 
 **`inpaint` algorithms:**
 
@@ -1140,7 +1140,7 @@ enhance:
 
 | Mask source | How the mask is built |
 |-------------|----------------------|
-| `Stars` | Ellipses (`factor` × FWHM) around the detected stars (`align.starThreshold`, at most `align.maxStars`), Gaussian-feathered |
+| `Stars` | Ellipses (`factor` × FWHM) around the detected stars (`align.starThreshold`, without detections that are too large or elongated), Gaussian-feathered |
 | `Luminance` | Pixels above `threshold` → 1, below → 0; Gaussian-feathered |
 | `File` | Load grayscale PNG from `maskFile` path (pixel values = weight) |
 | `Platesolve` | **Not implemented yet:** the mask of the object `objectName` is always empty, so only `outsideMask` has an effect |

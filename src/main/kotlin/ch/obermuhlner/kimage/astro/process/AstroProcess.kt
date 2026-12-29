@@ -3015,7 +3015,11 @@ class AstroProcess(val config: ProcessConfig) {
                 )
             } ?: emptyList()
         }
-        return findStars(prepareImageForStarFinding(image), alignConfig.starThreshold).take(alignConfig.maxStars)
+        // alignConfig.maxStars only limits the stars used for the alignment
+        val found = findStars(prepareImageForStarFinding(image), alignConfig.starThreshold)
+        val stars = withoutExtendedObjects(found)
+        Log.info("Found ${stars.size} stars (ignored ${found.size - stars.size} detections that are too large or elongated)")
+        return stars
     }
 
 
