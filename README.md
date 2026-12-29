@@ -957,6 +957,13 @@ output:
 
 Separate stars from background nebulosity, process each independently, then recombine with soft masking.
 
+A stretch that is strong enough for a faint nebula also makes the stars bright and large. Separated, the nebula gets the strong stretch and the stars a gentle one:
+
+![Without separation, starless image, star image and the recombined image](docs/images/readme_star_separation.jpg)
+*Eagle Nebula (M16), 149 x 60 s broadband, version 5.5.0, stars separated with StarNet++ (`starImageAlgorithm: StarNet`).
+1: stars and nebula stretched together. 2: starless image (`backgroundBranch`) with the same stretch settings. 3: star image (`starsBranch`) with a gentle stretch.
+4: 2 and 3 recombined: the stars are smaller and the structure of the nebula is visible. Configuration: [tools/readme/starless.yaml](tools/readme/starless.yaml).*
+
 The background is reconstructed by inpainting star regions, giving a hole-free background image. The stars branch receives the inpainted-background-subtracted signal — pure star excess with no nebulosity contribution. Set `inpaint: None` to fall back to the legacy copy-and-subtract method.
 
 ```yaml
@@ -1074,6 +1081,12 @@ The stars are detected in the image that the step receives, with the `starThresh
 ### Star Removal — `removeStars`
 
 Remove stars entirely to produce a starless image, useful for processing nebulosity independently or creating starless outputs.
+
+![Original, result of removeStars and result of StarNet++](docs/images/readme_star_removal.jpg)
+*Center of M16. Middle: `removeStars` with `factor: 2.0` and `inpaint: Telea` needs no other program, but faint stars and spots at the bright stars remain.
+Right: `extractStars` with `starImageAlgorithm: StarNet` needs StarNet++ and gives the cleaner result, above all in front of a nebula and in dense star fields.*
+
+If rings remain around the bright stars, raise `factor` (for example to 2.0). `removeStars` can take many minutes on a large image with very many stars.
 
 ```yaml
 enhance:

@@ -4,6 +4,7 @@
 The image sets are too big for git, so this only works where they are available:
 
     python tools/readme_images.py [--astro E:/Astro] [--out docs/images]
+    python tools/readme_images.py --starless <scratch directory>    # only the starless images
 
 It only reads the image sets. Process them with the current version first, then update
 the version in the captions of README.md. Needs numpy, tifffile and Pillow.
@@ -108,14 +109,36 @@ def annotated(astro):
     return image.resize((1000, round(image.height * 1000 / image.width)), Image.LANCZOS)
 
 
+def star_separation(starless):
+    base = starless / "astro-process"
+    panels = [
+        (base / "output" / "together.tif", "1. Without separation"),
+        (base / "output" / "starless.tif", "2. Starless"),
+        (base / "enhanced" / "registry" / "stars.tif", "3. Stars"),
+        (base / "output" / "recombined.tif", "4. Recombined"),
+    ]
+    return grid([label(to_image(crop(read(p), 1430, 1343, 900, 900), (600, 600)), t) for p, t in panels], 2)
+
+
+def star_removal(starless):
+    output = starless / "astro-process" / "output"
+    panels = [("original", "Original"), ("removestars", "removeStars"), ("starnet", "extractStars (StarNet)")]
+    return grid([label(to_image(crop(read(output / f"compare_{n}.tif"), 400, 400, 600, 600), (440, 440)), t)
+                 for n, t in panels], 3)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--astro", type=Path, default=Path("E:/Astro"))
+    parser.add_argument("--starless", type=Path, help="scratch directory processed with tools/readme/starless.yaml")
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parent.parent / "docs" / "images")
     args = parser.parse_args()
-    for create in (hero, stages, variants, annotated):
+    jobs = [(create, args.astro) for create in (hero, stages, variants, annotated)]
+    if args.starless:
+        jobs = [(create, args.starless) for create in (star_separation, star_removal)]
+    for create, source in jobs:
         path = args.out / f"readme_{create.__name__}.jpg"
-        create(args.astro).save(path, quality=85, optimize=True, progressive=True)
+        create(source).save(path, quality=85, optimize=True, progressive=True)
         print(f"{path} {path.stat().st_size // 1024} KB")
 
 

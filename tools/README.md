@@ -32,3 +32,10 @@ Sources and licences:
 
 Needs the processed image sets, which are too big for git. Only regenerate the photos when the output changes visibly
 (every version stays in the git history) and update the version in the captions of `README.md`.
+
+The starless images (`readme_star_*.jpg`) are made from the stacked image of M16 and need StarNet++ (set its path in the configuration):
+
+1. Create a scratch directory with `readme/starless.yaml` as `kimage-astro-process.yaml` and the `*_stacked_149.tif` and `.json`
+   of the M16 session (see `EAGLE` in `readme_images.py`) in `astro-process/stacked`.
+2. Run `kimage-astro-process process --from-stacked --gallery <scratch directory>/gallery` there (otherwise the images end up in your gallery).
+3. Run `python tools/readme_images.py --starless <scratch directory>`.

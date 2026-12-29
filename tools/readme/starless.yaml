@@ -1,0 +1,83 @@
+description: "Creates the images of the starless sections in README.md, see tools/README.md"
+version: "5.5.0"
+
+format:
+  inputImageExtension: fit
+  outputImageExtension: tif
+
+align:
+  starThreshold: 0.2            # used by removeStars
+
+enhance:
+  steps:
+    - crop: { x: 100, y: 100, width: -100, height: -100 }
+    - removeBackground: { method: Polynomial, degree: 2 }
+    - whitebalance: { enabled: true, type: Stars }
+    - linearPercentile: { minPercentile: 0.0001, maxPercentile: 0.9999 }
+  branches:
+    # Stars and nebula get the same stretch
+    - name: together
+      outputName: together
+      steps:
+        - targetStretch: { targetBackground: 0.2, targetHighlight: 0.9 }
+        - saturation: { factor: 1.5 }
+
+    # The nebula gets the same stretch as above, the stars a gentle one
+    - name: separated
+      steps:
+        - extractStars:
+            starImageAlgorithm: StarNet
+            starnetExecutable: C:/Apps/StarNetv2CLI_Win/starnet++.exe
+            starnetStretch: 0.25
+            mergeAlgorithm: None
+            starsOutputName: stars
+            starsBranch:
+              steps:
+                - arcsinh: { beta: 100 }
+            backgroundBranch:
+              steps:
+                - targetStretch: { targetBackground: 0.2, targetHighlight: 0.9 }
+                - saturation: { factor: 1.5 }
+      branches:
+        - name: starless
+          outputName: starless
+        - name: recombined
+          outputName: recombined
+          steps:
+            - mergeWith: { image: stars, method: Screen }
+
+    # Comparison of the star removal methods, on a small region because removeStars is slow with many stars.
+    # factor 2.0: the default 1.0 leaves a ring around the bright stars
+    - name: compare_original
+      outputName: compare_original
+      steps:
+        - crop: { x: 1000, y: 1000, width: 800, height: 800 }
+        - targetStretch: { targetBackground: 0.3, targetHighlight: 0.9 }
+        - saturation: { factor: 1.5 }
+
+    - name: compare_removestars
+      outputName: compare_removestars
+      steps:
+        - crop: { x: 1000, y: 1000, width: 800, height: 800 }
+        - removeStars: { factor: 2.0, inpaint: Telea }
+        - targetStretch: { targetBackground: 0.3, targetHighlight: 0.9 }
+        - saturation: { factor: 1.5 }
+
+    - name: compare_starnet
+      outputName: compare_starnet
+      steps:
+        - crop: { x: 1000, y: 1000, width: 800, height: 800 }
+        - extractStars:
+            starImageAlgorithm: StarNet
+            starnetExecutable: C:/Apps/StarNetv2CLI_Win/starnet++.exe
+            starnetStretch: 0.25
+            mergeAlgorithm: None
+        - targetStretch: { targetBackground: 0.3, targetHighlight: 0.9 }
+        - saturation: { factor: 1.5 }
+
+annotate:
+  enabled: false
+
+output:
+  outputName: "{branchName}"
+  outputImageExtensions: [tif]
