@@ -2,6 +2,17 @@
 
 Automated astrophotography processing: calibrate, align, stack, and enhance your images with one command.
 
+![Helix Nebula processed with kimage-astro-process](docs/images/readme_hero.jpg)
+*Helix Nebula (NGC 7293), 148 x 120 s, colour camera. Workflow `osc-broadband` (configuration version 5.2.0), branch `SynLRGB_Full`, cropped.*
+
+From a single frame to the finished image:
+
+![One frame, the stack of 149 frames and the enhanced image](docs/images/readme_stages.jpg)
+*Eagle Nebula (M16), 149 x 60 s, same crop of each stage. Left: one calibrated frame. Middle: all frames stacked. Right: the enhanced result.
+The first two are linear images, brightened with the same stretch for display: the difference between them is the noise removed by stacking.*
+
+*Photos © Eric Obermühlner*
+
 ## 🚀 Quick Start (5 minutes)
 
 ### Prerequisites
@@ -828,6 +839,9 @@ The enhancement stage supports several advanced branching patterns that go beyon
 ### Variant Processing — Compare Enhancement Settings
 
 Run multiple enhancement configurations on the same stack and produce a separate output for each.
+
+![Six branches of the osc-broadband workflow](docs/images/readme_variants.jpg)
+*Six of the branches that `osc-broadband` creates from one stack (M16, 149 x 60 s, configuration version 5.2.0).*
 
 ```yaml
 enhance:
@@ -1893,6 +1907,10 @@ The workflow templates annotate every image with the title (`{targetName}`), the
 The object markers, the RA/Dec grid and the scale bar need a plate solution: for image sets with small targets or several
 identifiable objects (galaxy fields, clusters) uncomment the `platesolve` section and the `coordinates` and `platesolveMarkers`
 blocks of the `annotate` section in the generated configuration (needs ASTAP). For a single large target the plain annotation is enough.
+
+<img src="docs/images/readme_annotated.jpg" width="600" alt="Annotated image of Markarian's Chain with coordinate grid, object markers, scale bar and object close-ups">
+
+*Markarian's Chain, 275 x 30 s, with `coordinates` and `platesolveMarkers` enabled (configuration version 2.2.0).*
 
 ```yaml
 annotate:

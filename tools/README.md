@@ -24,3 +24,11 @@ Sources and licences:
 - OpenNGC: CC-BY-SA-4.0, Mattia Verga. `NGC.csv` is a derived work and must be shared under the same licence.
 - HEASARC tables: public NASA service, data of the original catalogs (Sharpless 1959, Lynds 1962 and 1965,
   van den Bergh 1966, Green, Dias et al., Harris 1996/2010, Hickson 1982, Galleti et al. 2004).
+
+## Photos of the README (`docs/images/readme_*.jpg`)
+
+    pip install numpy tifffile Pillow
+    python tools/readme_images.py --astro E:/Astro
+
+Needs the processed image sets, which are too big for git. Only regenerate the photos when the output changes visibly
+(every version stays in the git history) and update the version in the captions of `README.md`.
