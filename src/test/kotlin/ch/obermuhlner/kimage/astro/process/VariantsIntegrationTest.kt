@@ -72,6 +72,41 @@ class VariantsIntegrationTest : AbstractAstroProcessIntegrationTest() {
     }
 
     @Test
+    fun `written outputs record the branch and the gallery copies only the selected branch`() {
+        val config = ProcessConfig(
+            format = FormatConfig(inputImageExtension = "png", outputImageExtension = "png", debayer = DebayerConfig(enabled = false)),
+            calibrate = CalibrateConfig(enabled = false),
+            normalizeBackground = NormalizeBackgroundConfig(enabled = false),
+            stack = StackConfig(algorithm = StackAlgorithm.Median),
+            enhance = EnhanceConfig(
+                branches = mutableListOf(
+                    BranchConfig(name = "soft", steps = mutableListOf(EnhanceStepConfig(sigmoid = SigmoidConfig(midpoint = 0.5, strength = 0.5)))),
+                    BranchConfig(name = "aggressive", steps = mutableListOf(EnhanceStepConfig(sigmoid = SigmoidConfig(midpoint = 0.2, strength = 2.0)))),
+                )
+            ),
+            output = OutputFormatConfig(outputName = "test_{${InfoTokens.branchName.name}}", outputImageExtensions = mutableListOf("png")),
+        )
+        val testDir = prepareTestRunDirectory()
+        createRandomAstroImages(testDir, "light", 5)
+
+        val process = AstroProcess(config)
+        process.workingDirectory = testDir
+        process.processAstro()
+
+        assertEquals(
+            setOf("soft", "aggressive"),
+            process.writtenOutputs.branchByPath.values.toSet(),
+        )
+
+        val gallery = testDir.resolve("gallery")
+        copyToGallery(
+            testDir, config.annotate.annotatedOutputDirectory, config.output.outputDirectory,
+            gallery, listOf("png"), listOf("soft"), process.writtenOutputs.branchByPath,
+        )
+        assertEquals(listOf("test_soft.png"), gallery.listFiles()!!.map { it.name }.filter { !it.startsWith(".") })
+    }
+
+    @Test
     fun `processAstro with branches produces output for each branch`() {
         val config = ProcessConfig(
             format = FormatConfig(

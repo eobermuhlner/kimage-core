@@ -190,7 +190,7 @@ output:
   # Output filename pattern using tokens
   # Available tokens: {parentDir}, {firstInput}, {inputCount}, {stackedCount},
   # {calibration}, plus any custom tokens from filenameTokens
-  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}"
+  outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_{calibration}"
   outputImageExtensions:        # Generate multiple formats
     - tif                       # TIFF - Best quality, large files
     - jpg                       # JPEG - Good for sharing, smaller files

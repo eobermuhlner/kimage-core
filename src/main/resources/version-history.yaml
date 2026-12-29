@@ -4,6 +4,14 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.4.0"
+  changes:
+    - "output.outputName and the annotate titles accept the new tokens {date} (observation date yyyy-MM-dd of the first frame) and {processDate} (date of the run), e.g. outputName: \"{targetName}_{date}_{stackedCount}x\"; the defaults are unchanged."
+    - "output.galleryBranches is new (default empty) and gallery.branches in ~/.kimage-astro-process/config.yaml selects which branches (by {branchName}) are copied to the gallery, all if empty or if none matches; images deleted from the gallery are no longer copied again."
+    - "The workflow templates written by init now use {date} in output.outputName ({targetName}_{date}_{stackedCount}x...): existing configurations are not changed, add {date} to your output.outputName to get the date in the file names."
+    - "format.dateFilenamePattern is new (default null): where the observation date is in the input file names for {date}, e.g. \"dd.MM.yyyy\"; without it the file names are searched for yyyyMMdd-HHmmss, yyyy-MM-dd and yyyyMMdd."
+    - "format.date is new (default null): the observation date yyyy-MM-dd for {date}, used only if neither the FITS DATE-OBS header nor a date in the file name provides one (e.g. for TIFF input)."
+
 - version: "5.3.0"
   changes:
     - "New global gallery: set gallery.directory in ~/.kimage-astro-process/config.yaml (or pass process --gallery <dir>) to copy the annotated images of every processed session into one directory for browsing; nothing changes unless you set it."

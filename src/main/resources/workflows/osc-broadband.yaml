@@ -348,9 +348,9 @@ annotate:
 output:
   # Output filename pattern using tokens
   # Available tokens: {parentDir}, {firstInput}, {inputCount}, {stackedCount},
-  # {calibration}, {branchName}, plus any custom tokens from filenameTokens
+  # {calibration}, {branchName}, {date} (observation date), {processDate}, plus any custom tokens from filenameTokens
   # {branchName} is needed to get a separate file for every branch
-  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}_{branchName}"
+  outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_{calibration}_{branchName}"
   outputImageExtensions:        # Generate multiple formats
     - tif                       # TIFF - Best quality, large files
     - jpg                       # JPEG - Good for sharing, smaller files

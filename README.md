@@ -96,6 +96,32 @@ gallery:
 
 `--gallery <dir>` overrides `gallery.directory` for one run.
 
+With `enhance.branches` every branch writes its own image, which fills the gallery with all variants.
+Select the ones to keep by branch name (the `{branchName}` of the output), once for all sessions in the global
+configuration and optionally per session:
+
+```yaml
+# ~/.kimage-astro-process/config.yaml
+gallery:
+  directory: "E:/Astro/Gallery"
+  branches: [RGB, HOO]          # default for all sessions, empty or missing = all branches
+```
+```yaml
+# kimage-astro-process.yaml of one session
+output:
+  galleryBranches: [SynLRGB_Full]   # replaces gallery.branches for this session (empty = use the global list)
+```
+
+- The names are compared exactly, ignoring case (`RGB` does not select `SynLRGB_Full`). For nested branches use the
+  joined name that appears in the file name (`Parent_Child`), or the `outputName` of the branch if it has one.
+- One list can serve several workflows: names that a session does not have are ignored.
+- If none of the names exists in a session, all of its images are copied and a warning names the branches that were found.
+  Sessions without `enhance.branches` are always copied.
+- Only the images written by the current run are selected, so reruns after changing a branch list pick the new selection;
+  the images of branches that were copied earlier stay in the gallery.
+- An image that you delete from the gallery is not copied again, not even when the session is processed again
+  (`process --from-stacked` after tuning a step). To get it back, delete its line in `.gallery-index.properties`.
+
 - At the end of every `process` run (also when all stages were skipped because their outputs exist) the images in
   `annotate.annotatedOutputDirectory` are copied into the gallery directory, flat, without subdirectories.
   If the session has no annotated images (`annotate.enabled: false`), the images in `output.outputDirectory` are copied instead.
@@ -103,7 +129,7 @@ gallery:
 - A rerun overwrites the copies of the same session when the image changed.
 - If another session already put a file with the same name into the gallery, the copy gets the name of the session directory
   as suffix (`M42_night2.jpg`). The gallery remembers the source of each file in `.gallery-index.properties`; do not delete it,
-  otherwise the next run adds suffixed duplicates.
+  otherwise the next run adds suffixed duplicates and the images that you deleted come back.
 - A problem with the gallery (missing drive, no permission) only logs a warning, it never fails the processing.
 
 ### Log files
@@ -379,7 +405,7 @@ annotate:
     subtitle: "{stackedCount}x{exposureTime}"
 
 output:
-  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}"
+  outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_{calibration}"
   outputImageExtensions: [tif, jpg, png]
 ```
 
@@ -408,7 +434,7 @@ output:
 
 The calibration directories may also be inside the target directory, or up to two levels above it (the nearest one wins). Aliases are the plural names and different case (`Flats`, `darks`). Anything else (dated folders such as `2024-08-10 Flat`, `Flat_OFF`) is not guessed: set `calibrate.*Directory` in the configuration yourself.
 
-With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{stackedCount}x_{calibration}`.
+With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{date}_{stackedCount}x_{calibration}`.
 
 **Dual-band filter hint.** `init` cannot read the filter from the files, so it also looks at the stars of the first light frame (debayered, not calibrated). With a dual-band (Ha/OIII) filter, blue and green record the same line, so the blue/green ratio is almost the same for every star while the red/green ratio still changes from star to star. Broadband stars change both. If the stars look like that and you chose a workflow that is not a narrowband one, `init` prints a hint to use `init osc-narrowband-ha-oiii --force` instead. It is only a hint, `init` never switches the workflow by itself, and it can be wrong (it needs at least 30 usable stars). Any problem reading the frame is ignored.
 
@@ -616,7 +642,7 @@ format:
 **Use tokens in output naming:**
 ```yaml
 output:
-  outputName: "{targetName}_{stackedCount}x{exposureTime}_{iso}_processed"
+  outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_processed"
   # This creates: M42_15x300s_ISO800_processed.tif
 ```
 
@@ -1357,6 +1383,12 @@ format:
   minExposureSeconds: null      # Include only FITS files with EXPTIME >= this value
   maxExposureSeconds: null      # Include only FITS files with EXPTIME <= this value
                                 # (files without EXPTIME header are always included)
+  dateFilenamePattern: null     # Where the observation date is in the file names, e.g. "dd.MM.yyyy" or "yyyyMMdd-HHmmss".
+                                # yyyy, MM and dd are required, other letters (HH, mm, ss) match digits, 'T' quotes text.
+                                # Tried first when the FITS DATE-OBS header has no date, then the built-in patterns
+                                # yyyyMMdd-HHmmss (ASIAIR), yyyy-MM-dd (NINA) and yyyyMMdd.
+  date: null                    # Observation date (yyyy-MM-dd) for the {date} token, used only if neither the FITS
+                                # DATE-OBS header nor a date in the file name provides one
   filenameTokens:               # Extract metadata from filenames
     enabled: false              # Whether to parse filename tokens
     separator: "_"              # Character separating tokens in filenames
@@ -1953,6 +1985,10 @@ output:
   # {calibration}  - Calibration types used (e.g., "bias,dark,flat")
   # {branchName}   - Current branch name (only set when enhance.branches is used)
   # {frameIndex}   - 1-based frame number (only set when stack.perFrame is true)
+  # {date}         - Observation date (yyyy-MM-dd) of the first input frame: FITS DATE-OBS, or else a date in
+  #                  the file name (format.dateFilenamePattern, then yyyyMMdd-HHmmss, yyyy-MM-dd, yyyyMMdd),
+  #                  or else format.date; empty if none exists
+  # {processDate}  - Date (yyyy-MM-dd) of the processing run
   # Custom tokens (e.g. {targetName}, {exposureTime}, {iso}) are only available
   # when filenameTokens.enabled is true and the token name is listed under
   # format.filenameTokens.names

@@ -248,7 +248,7 @@ private fun applyFilenameTokens(fileNames: List<String>, templateText: String): 
     // without tokens the output name must only use values that are always known
     return templateText.replace(Regex("""outputName: "(\{targetName}[^"]*)"""")) {
         val branch = if ("{branchName}" in it.groupValues[1]) "_{branchName}" else ""
-        "outputName: \"{firstInput}_{stackedCount}x_{calibration}$branch\""
+        "outputName: \"{firstInput}_{date}_{stackedCount}x_{calibration}$branch\""
     }
 }
 
