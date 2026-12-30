@@ -24,3 +24,13 @@ Sources and licences:
 - OpenNGC: CC-BY-SA-4.0, Mattia Verga. `NGC.csv` is a derived work and must be shared under the same licence.
 - HEASARC tables: public NASA service, data of the original catalogs (Sharpless 1959, Lynds 1962 and 1965,
   van den Bergh 1966, Green, Dias et al., Harris 1996/2010, Hickson 1982, Galleti et al. 2004).
+
+## Comparison of stacks (`measure_stacks.py`)
+
+Measures linear stacks of the same aligned frames, for example of different stacking settings:
+
+    pip install numpy scipy tifffile
+    python -I tools/measure_stacks.py <reference frame> <output.json> <name>=<stack.tif> ...
+
+The first stack is the baseline of the `rel_*` values. The definitions are in the docstring of the script. The same input always
+gives the same numbers.

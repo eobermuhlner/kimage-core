@@ -332,6 +332,7 @@ class ArchiveTest {
         write("astro-process/normalized/a.fit")
         write("astro-process/aligned/a.fit")
         write("astro-process/aligned/a.transform")
+        write("astro-process/aligned/a.match")
         write("astro-process/aligned/a_preview.jpg")
         write("astro-process/aligned/stars.yaml")
         write("astro-process/aligned/sub/b.tif")
@@ -355,6 +356,7 @@ class ArchiveTest {
         assertFalse(exists("astro-process/normalized"))
         assertFalse(exists("astro-process/aligned/a.fit"))
         assertFalse(exists("astro-process/aligned/a.transform"))
+        assertFalse(exists("astro-process/aligned/a.match"))
         assertFalse(exists("astro-process/aligned/sub"))
         assertTrue(exists("astro-process/aligned/stars.yaml"))
         assertTrue(exists("astro-process/stacked/s.fit"))
@@ -362,8 +364,8 @@ class ArchiveTest {
         assertTrue(exists("astro-process/output/out.png"))
         assertTrue(exists("astro-process/reference.wcs"))
         assertTrue(exists("astro-process/master/bias.fit"))
-        assertEquals(7, result.intermediateFiles)
-        assertEquals(7L * 5000, result.intermediateBytes)
+        assertEquals(8, result.intermediateFiles)
+        assertEquals(8L * 5000, result.intermediateBytes)
         assertFalse(result.refused)
     }
 

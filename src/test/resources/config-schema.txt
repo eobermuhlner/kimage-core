@@ -1,4 +1,4 @@
-version 5.2.0
+version 5.6.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01
@@ -258,6 +258,9 @@ MaskConfig.threshold: double = 0.3
 MaskedProcessConfig.insideMask: BranchConfig = BranchConfig(name=inside, steps=[], outputName=null, branches=null)
 MaskedProcessConfig.mask: MaskConfig = MaskConfig(source=Luminance, threshold=0.3, blur=10, factor=2.0, maskFile=null, objectName=null)
 MaskedProcessConfig.outsideMask: BranchConfig = BranchConfig(name=outside, steps=[], outputName=null, branches=null)
+MatchFramesConfig.gradient: boolean = false
+MatchFramesConfig.minStars: int = 10
+MatchFramesConfig.scale: boolean = false
 MergeWithConfig.image: String = 
 MergeWithConfig.method: MergeMethod = Hdr
 NormalizeBackgroundConfig.enabled: boolean = true
@@ -290,8 +293,9 @@ ProcessConfig.performance: PerformanceConfig = PerformanceConfig(threads=0)
 ProcessConfig.platesolve: PlatesolveConfig = PlatesolveConfig(enabled=false, platesolveType=Astap, executable=null)
 ProcessConfig.quick: boolean = false
 ProcessConfig.quickCount: int = 3
+ProcessConfig.sessions: List<SessionConfig> = null
 ProcessConfig.sources: List<SourceConfig> = null
-ProcessConfig.stack: StackConfig = StackConfig(stackedOutputDirectory=astro-process/stacked, algorithm=Median, weighting=None, perFrame=false, kappa=2.0, iterations=10, precision=Float, tempDir=null, maxDiskSpaceBytes=max, drizzle=DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0)), autoCrop=AutoCropConfig(enabled=false, minCoverage=1.0), autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+ProcessConfig.stack: StackConfig = StackConfig(stackedOutputDirectory=astro-process/stacked, algorithm=Median, weighting=None, matchFrames=MatchFramesConfig(scale=false, gradient=false, minStars=10), perFrame=false, kappa=2.0, iterations=10, precision=Float, tempDir=null, maxDiskSpaceBytes=max, drizzle=DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0)), autoCrop=AutoCropConfig(enabled=false, minCoverage=1.0), autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 ProcessConfig.target: TargetConfig = TargetConfig(name=null, ra=null, dec=null, angle=null, fov=null)
 ProcessConfig.version: String = null
 QuantizeConfig.levels: int = 16
@@ -322,6 +326,17 @@ RotateConfig.angle: double = 0.0
 SaturationConfig.factor: double = 1.0
 ScaleConfig.factor: double = 1.0
 ScaleConfig.scaling: Scaling = Bicubic
+SessionCalibrateConfig.biasDirectory: String = null
+SessionCalibrateConfig.blackLevel: Double = null
+SessionCalibrateConfig.darkDirectory: String = null
+SessionCalibrateConfig.darkScalingFactor: Double = null
+SessionCalibrateConfig.darkflatDirectory: String = null
+SessionCalibrateConfig.darkskip: Boolean = null
+SessionCalibrateConfig.flatDirectory: String = null
+SessionCalibrateConfig.vignette: VignetteConfig = null
+SessionConfig.calibrate: SessionCalibrateConfig = SessionCalibrateConfig(biasDirectory=null, flatDirectory=null, darkflatDirectory=null, darkDirectory=null, darkskip=null, darkScalingFactor=null, blackLevel=null, vignette=null)
+SessionConfig.directory: String = 
+SessionConfig.name: String = 
 SharpenConfig.strength: double = 0.5
 SigmoidConfig.midpoint: double = 0.5
 SigmoidConfig.strength: double = 1.0
@@ -338,13 +353,14 @@ SourceConfig.align: AlignConfig = AlignConfig(reference=First, referenceFile=nul
 SourceConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, blackLevel=null, vignette=VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0), calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 SourceConfig.format: FormatConfig = FormatConfig(inputImageExtension=fit, inputDirectory=., filenameTokens=FilenameTokensConfig(enabled=false, separator=_, names=[]), debayer=DebayerConfig(enabled=true, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), outputImageExtension=tif, minExposureSeconds=null, maxExposureSeconds=null)
 SourceConfig.name: String = 
-SourceConfig.stack: StackConfig = StackConfig(stackedOutputDirectory=astro-process/stacked, algorithm=Median, weighting=None, perFrame=false, kappa=2.0, iterations=10, precision=Float, tempDir=null, maxDiskSpaceBytes=max, drizzle=DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0)), autoCrop=AutoCropConfig(enabled=false, minCoverage=1.0), autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+SourceConfig.stack: StackConfig = StackConfig(stackedOutputDirectory=astro-process/stacked, algorithm=Median, weighting=None, matchFrames=MatchFramesConfig(scale=false, gradient=false, minStars=10), perFrame=false, kappa=2.0, iterations=10, precision=Float, tempDir=null, maxDiskSpaceBytes=max, drizzle=DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0)), autoCrop=AutoCropConfig(enabled=false, minCoverage=1.0), autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 StackConfig.algorithm: StackAlgorithm = Median
 StackConfig.autoCrop: AutoCropConfig = AutoCropConfig(enabled=false, minCoverage=1.0)
 StackConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 StackConfig.drizzle: DrizzleConfig = DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0))
 StackConfig.iterations: int = 10
 StackConfig.kappa: double = 2.0
+StackConfig.matchFrames: MatchFramesConfig = MatchFramesConfig(scale=false, gradient=false, minStars=10)
 StackConfig.maxDiskSpaceBytes: String = max
 StackConfig.perFrame: boolean = false
 StackConfig.precision: StackPrecision = Float

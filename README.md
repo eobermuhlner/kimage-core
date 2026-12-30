@@ -42,6 +42,7 @@ Enable quick mode to process only 3 images:
 quick: true
 quickCount: 3
 ```
+With [sessions](#sessions-configuration), `quickCount` images of every session are processed.
 
 ## Commands
 
@@ -51,7 +52,7 @@ quickCount: 3
 | `process [--from-stacked [<name>]]` | Run the complete processing pipeline, or start from the stacked result (see below) |
 | `config` | Show current configuration |
 | `version` | Show the version of the program |
-| `stars` | Analyze star quality and focus |
+| `stars` | Analyze star quality and focus of all light frames (of all sessions) |
 | `vignette [<flat directory>]` | Measure the vignette of the flat frames and print it as configuration for sessions without flats (see [Sessions without flats](#sessions-without-flats)) |
 | `archive [--dry-run] [--yes] [--force] [--no-intermediates] [--no-originals]` | Free disk space of a finished target: delete intermediate frames and compress the original FITS frames |
 
@@ -109,7 +110,8 @@ and fails with an error and a non-zero exit status if the file does not exist). 
 1. **Deletes the regenerable intermediate frames** in the configured `calibrate.calibratedOutputDirectory`,
    `normalizeBackground.outputDirectory` and `align.alignedOutputDirectory`.
 2. **Compresses the original FITS frames in place** (`*.fit`/`*.fits` become `*.fit.gz`/`*.fits.gz`) in the configured
-   `format.inputDirectory` and the `calibrate` bias, dark, flat and darkflat directories.
+   `format.inputDirectory` and the `calibrate` bias, dark, flat and darkflat directories. With
+   [sessions](#sessions-configuration) also in these directories of every session.
 
 ```sh
 kimage-astro-process archive --dry-run   # show what would be done, change nothing
@@ -130,10 +132,10 @@ Any other answer, or no standard input, aborts without changes and with a non-ze
 
 ### What is deleted and what is kept
 
-- **Deleted:** image frames and their preview files (and `*.transform` files) in the calibrated, normalized and aligned directories;
+- **Deleted:** image frames and their preview files (and `*.transform` and `*.match` files) in the calibrated, normalized and aligned directories;
   empty directories are removed afterwards.
 - **Kept:** stacked (with its `.json` metadata), enhanced, annotated and output results, the reference plate solve, calibration masters,
-  `stars.yaml` (and any other non-image file) in the aligned directory.
+  `stars.yaml` (and any other non-image file, e.g. the [conditions report](#conditions-report)) in the aligned directory.
 - **Compressed:** only FITS files directly inside the configured frame directories. TIFF, PNG, JPEG, camera raw files,
   files that are already `.gz` and files in subdirectories are left unchanged.
 
@@ -149,7 +151,11 @@ so no restore step is needed.
   and the other files are still processed. A stale `*.gz.tmp` from an interrupted run is overwritten.
 - Only directories whose canonical path lies strictly inside the working directory are touched. Calibration directories in
   parent directories (shared with other targets), absolute paths outside, and symbolic links leaving the working directory
-  are never modified. Directories configured as `.` or `..` are never deleted.
+  are never modified. This also applies to a session outside the working directory. The report names these directories
+  (`SKIPPED: ...`); this is not an error. Directories configured as `.` or `..` are never deleted.
+- Original frames are never deleted without a verified compressed copy: if an output directory is the same as a directory with
+  original light or calibration frames, contains one or is inside one, nothing is deleted from it and the report names it
+  (`SKIPPED: ...`). Only the working directory itself may be the input directory and contain the output directories.
 - Guard: intermediates are deleted only if the configured output directory contains a file and the configured stacked
   directory contains a file. Otherwise the message states what is missing and the intermediates are kept; the originals are
   still compressed. Use `--force` to bypass the guard.
@@ -433,6 +439,109 @@ format:
   inputDirectory: "."           # Where your light frames are located, relative to the working directory
 ```
 
+### Several Nights of One Target
+List the nights in `sessions` to stack them into one image. Every night is calibrated with its own calibration frames, then all
+frames are aligned to one reference and stacked together:
+
+```
+M42/                              working directory: run process here
+├── kimage-astro-process.yaml
+├── dark/*.fit                    # Shared by the nights that have no own dark directory
+├── 2026-12-01/
+│   ├── *.fit                     # Light frames of the first night
+│   └── flat/*.fit                # Flat frames of the first night
+└── 2026-12-05/
+    ├── *.fit                     # Light frames of the second night
+    └── flat/*.fit                # Flat frames of the second night
+```
+
+```yaml
+sessions:
+  - name: "night1"
+    directory: "2026-12-01"
+  - name: "night2"
+    directory: "2026-12-05"
+
+align:
+  referenceFile: "night1_Light_0001"   # Recommended: keeps the framing when you add a night
+```
+`stars` lists the frames of all nights before a long run, and `quick: true` tests the configuration with a few frames of every night.
+
+After the run, the log shows how much every night contributed, see [Conditions Report](#conditions-report).
+
+See [Sessions Configuration](#sessions-configuration) for all settings.
+
+#### Different exposure times
+
+Put frames of different exposure times into separate directories and list each as its own session, also if they are from the
+same night. Every session then uses darks of its own exposure time, and [frame rejection](#frame-rejection) compares the star
+count and SNR of the short exposures with each other. In one common session they would be rejected for having fewer stars than the
+long exposures. A session needs at least 3 frames for this, smaller sessions are compared with all frames.
+
+```yaml
+sessions:
+  - name: "long"
+    directory: "180s"
+  - name: "short"
+    directory: "60s"
+
+align:
+  referenceFile: "long_Light_0001"     # The stack gets the brightness of this frame
+
+stack:
+  algorithm: SigmaClipAverage
+  weighting: Noise              # Short exposures count less
+  matchFrames: { scale: true }  # Scale the short exposures to the brightness of the reference
+```
+Do not stack different exposure times without `matchFrames.scale`: their stars and nebulae have a different brightness. See
+[Stacking Configuration](#stacking-configuration).
+
+#### Recommended settings for long runs
+
+The default algorithm is the median. It cannot use weights, so for more than about 20 frames an average with outlier rejection is
+better, but only together with `matchFrames.scale`: without matching, the rejection takes the clear frames of a cloudy night or the
+long exposures for outliers. In a test with real nights this caused noisy star edges and colored speckles.
+
+```yaml
+sessions:
+  - name: "night1"
+    directory: "2026-12-01"
+  - name: "night2"
+    directory: "2026-12-05"
+
+align:
+  referenceFile: "night1_Light_0001"      # A clear frame with a weak gradient, see the stars command
+
+stack:
+  algorithm: WinsorizedSigmaClipAverage
+  weighting: Noise
+  matchFrames: { scale: true, gradient: true }
+  tempDir: "D:/tmp"                       # A fast drive with enough space
+  maxDiskSpaceBytes: 8000000000           # 8 GB: the image is stacked in strips
+  autoCrop:
+    enabled: true                         # Removes the borders that not all nights cover
+```
+
+- **Pinned reference:** run `stars` first and set a good frame as `referenceFile`. With `reference: Best` a new night can change the
+  reference, and then all frames are aligned again.
+- **Test first:** a run with `quick: true` shows in `alignment-report.tsv` if every night can be aligned.
+- **Temporary space:** 500 color frames of 24 megapixels need about 144 GB, 500 frames of 9 megapixels about 54 GB. With
+  `maxDiskSpaceBytes` the frames are read several times instead. On a hard disk choose a limit that fits into the free memory:
+  larger temporary files can take many times longer.
+- **Space for the frames:** a frame of 9 megapixels needs about 160 MB for its calibrated, normalized and aligned image. Use
+  [`archive`](#archive-command) when the target is finished.
+- **Different focal length:** a reducer that sits a few millimetres differently changes the pixel scale. If all frames of a night fail with
+  `no transformation found`, set `align.maxScaleDeviation: 0.03` (2 % difference in a test with real nights). All frames are then aligned again.
+- **Limits of the matching**, measured with real nights:
+  - The stack takes over the brightness and the gradient of the reference. `matchFrames.gradient` removes what differs from the
+    reference, so with a reference that has a strong gradient the stack can have a stronger (but simple) gradient than without it.
+    Choose a reference with a weak gradient, or remove the gradient in the `enhance` steps.
+  - Only a plane is corrected. Different vignetting (nights with and without flats) and curved glow remain.
+  - Nebulas and galaxies do not match exactly, because stars in clouds and in bad seeing lose light outside of the measured circle.
+    Nebulas differed from the reference by 0.3 to 6 % (most with many clouded frames), the small galaxy M104 by 6 to 12 %.
+  - Compared with the same average without matching and weights, some values were up to 1 % worse: the roundness of the stars (2 of 6 sets),
+    the star size and the signal to noise ratio of the target (M104). The signal to noise ratio of the stars was 4 to 102 % better.
+
 ### Calibration Frames
 ```yaml
 calibrate:
@@ -452,7 +561,7 @@ align:
 
 ### Frame Rejection
 Frames with clouds, bad seeing, focus drift, wind or tracking errors are rejected before alignment (enabled by default).
-The limits are relative to the median of the session, so they adapt to the optics, seeing and sampling:
+The limits are relative to the median of the frames, so they adapt to the optics, seeing and sampling:
 ```yaml
 align:
   reject:
@@ -468,7 +577,17 @@ The calibrated preview image of a rejected frame is renamed to `<name>_preview_R
 (and back to `<name>_preview.jpg` if a later run accepts it), so the rejected frames can be checked visually
 in `astro-process/calibrated/` by sorting or searching for `REJECTED`.
 Only put frames of the same target, filter and exposure time into one session, otherwise a whole group may be rejected
-(e.g. the short exposures for having fewer stars).
+(e.g. the short exposures for having fewer stars). See [Different exposure times](#different-exposure-times).
+
+With [sessions](#sessions-configuration) the limits are compared with different medians:
+- **Star count and SNR** with the median of the session of the frame. They depend on the sky of the night, so a moonlit night
+  is not rejected because another night was darker, and a cloudy frame is compared with the other frames of its night.
+- **FWHM and roundness** with the median of all frames, because soft or trailed stars blur the stacked image.
+  A whole night with much softer stars can be rejected; increase `maxFwhmRatio` to keep it.
+- The frames of a session with fewer than 3 frames are always compared with the median of all frames.
+
+The reason states the median that was used, e.g. `SNR 8.0 < 50% of median SNR 20.0 of session night2` or
+`FWHM 6.10 > 1.80 x median FWHM 3.00 of all frames`.
 
 ### Drizzle Stacking (Advanced)
 
@@ -708,6 +827,62 @@ kimage-astro-process process
 
 The software automatically skips steps where output files already exist, so deleting specific directories forces those steps to be redone with your new settings.
 
+**What a later run repeats**
+
+- **New or changed frames:** a frame is calibrated, normalized or aligned again if its file is missing or older than the file
+  of the previous stage. So after adding frames only the new frames are processed, and then the stack is repeated. To calibrate
+  one frame again, delete its file in `astro-process/calibrated`. A changed *input* file is not detected.
+- **Reference frame:** if the reference changes, all frames are aligned again. With `align.reference: Best`, or if a new
+  frame sorts before the first one, adding frames can change it. Set `align.referenceFile` to avoid this.
+- **Master frames:** if a bias, dark, darkflat or flat master is newer than the calibrated frames, they are all processed again.
+  With `sessions` only the frames of the sessions that use this master are processed again.
+- **Background level:** the common level is kept in `astro-process/normalized/minBackground.yaml` and also used for frames that
+  are added later. If you delete it, it is determined again and all frames are normalized again.
+- **Stack settings:** if `stack.algorithm`, `weighting`, `matchFrames`, `kappa`, `iterations`, `precision` or `drizzle` change, the stack is
+  repeated from the existing aligned frames. The settings and frames of the stack are stored in
+  `astro-process/stacked/stack-settings.txt`. A stack of an older version without this file is reused,
+  except if `matchFrames` is enabled.
+- **Brightness of the frames:** with `stack.matchFrames` the measurement of a frame is stored in `astro-process/aligned/<frame>.match`.
+  It is repeated only if the frame, the reference frame or a setting of `matchFrames` changed.
+- **Interrupted runs:** start `process` again, it continues with the frames that are not finished.
+- Changed `calibrate` and `normalizeBackground` settings are not detected: delete the directory of the stage.
+
+### Conditions Report
+
+Every `process` run writes `astro-process/aligned/frame-conditions.tsv`, a table (tab separated, opens in any spreadsheet) with one
+row for every input frame, also for the frames that are not stacked. With `quick: true` it only contains the processed frames.
+
+| Column | Meaning |
+|---|---|
+| `session` | Name of the session, empty without `sessions` |
+| `frame` | Name of the frame in all stages |
+| `observationTime` | `DATE-OBS` of the original FITS file, empty for other formats |
+| `background` | Sky brightness (0 to 1, the green or gray channel) of the calibrated frame, before `normalizeBackground` |
+| `noise`, `fwhm`, `roundness`, `starCount`, `snr` | Star quality, see [Quality Assessment & Tips](#quality-assessment--tips) |
+| `transparency` | Brightness of the stars relative to the reference frame, only with `stack.matchFrames`. `(estimated)` marks a frame with too few stars, which got the median of its session |
+| `weight` | Weight in the stack, the mean is 1. Empty if the frame is not stacked, and with `stack.perFrame` |
+| `status` | `reference`, `aligned`, `rejected` (by `align.reject`) or `failed` (could not be aligned) |
+| `reason` | Why the frame is not stacked |
+
+The columns from `background` to `snr` are empty if the configuration does not need the star quality: `align.reject.enabled: false`,
+`stack.weighting: None` and no `align.reference: Best`.
+
+The log shows a summary for each session, with the median transparency of the measured frames:
+```
+Session night1: 41 of 45 frames used, 3 rejected, 1 not aligned, median transparency 0.962, 71.8% of the total weight
+Session night2: 38 of 38 frames used, 0 rejected, 0 not aligned, median transparency 0.683, 28.2% of the total weight
+```
+
+How to read it (sorted by `observationTime`):
+- **`transparency` drops, `background` rises:** thin clouds or haze that are lit by the moon or the city.
+- **`transparency` drops slowly, `background` rises slowly:** the target sinks into thicker air.
+- **`background` rises, `transparency` stays the same:** moonlight or dawn. The noise rises, and `stack.weighting: Noise` lowers the weight.
+- **`fwhm` rises:** the focus drifts or the seeing gets worse. **`roundness` drops:** wind or tracking errors.
+- **A night with a small share of the weight** contributes little to the stack, but it does no harm if it is weighted.
+- **The reference has a `transparency` far below most others** (values above 1): choose a clearer frame with `align.referenceFile`.
+
+`background` and `noise` of frames with a different exposure time or gain cannot be compared directly.
+
 ### Quality Assessment & Tips
 
 **Evaluate your images before processing:**
@@ -718,6 +893,10 @@ The frames are listed sorted by descending score, with the rating `pass` or `REJ
 ```
  1. light001 : score 0.2761, FWHM 3.28 px, roundness 0.91, 5148 stars, SNR 454.0  pass
  2. light042 : score 0.1200, FWHM 6.50 px, roundness 0.80, 6012 stars, SNR 380.0  REJECTED: FWHM 6.50 > 1.80 x median FWHM 3.46
+```
+With `sessions` the frames of all sessions are ranked together. The name can be used for `align.referenceFile`, followed by the session:
+```
+ 1. night1_light001  session night1 : score 0.2761, FWHM 3.28 px, roundness 0.91, 5148 stars, SNR 454.0  pass
 ```
 The star quality is measured on the linear data (the green pixels if `format.debayer` is enabled).
 - **FWHM**: median full width at half maximum of the 100 brightest isolated, unsaturated stars, in pixels (lower = sharper)
@@ -1069,29 +1248,45 @@ enhance:
 
 ---
 
-### Named Sources — Narrowband, HDR, Multi-Session
+### Named Sources — Combine Existing Stacks
 
-For workflows requiring multiple independent stacks (narrowband filters, exposure brackets, multi-night sessions), declare named sources. Each source runs its own calibrate/align/stack pipeline under `astro-process/<name>/`.
+Enhance steps can combine the stacked image of this run with other stacked images, for example of another filter. Declare each of
+them as a named source and put its image into `astro-process/<name>/stacked/`:
+
+- **The stacks must already exist.** A source is only loaded. It is never calibrated, aligned or stacked: only its `name` is used,
+  the settings `format`, `calibrate`, `align` and `stack` of a source have no effect. Process every source on its own first, in a
+  separate directory.
+- **The stacks are not aligned to each other.** The images need the same size and framing as the stack of this run, otherwise stars
+  and nebulae are doubled. Align them with another program before you copy them.
+- The image must have the extension `format.outputImageExtension` (default `tif`) and be the only one in the directory. Do not
+  copy the `_stacked-max_` image.
+- The stack of the frames of this run has the name `main`, so it needs no entry in `sources`.
+- If a source has no stacked image, a warning names the source and the expected directory. A step that uses this source then
+  stops the run; an `enhance.input` that is not available is replaced by `main`.
+- If you replace the image of a source later, delete `astro-process/enhanced`, otherwise the finished steps are reused.
+- Sources are not available with `stack.perFrame: true`.
+
+For several nights of the same target use [`sessions`](#several-nights-of-one-target) instead: it calibrates, aligns and stacks
+the frames of all nights together.
 
 **Narrowband Palette Synthesis**
+
+Here the frames of this run are the Ha frames, and the finished OIII and SII stacks are in `astro-process/OIII/stacked/` and
+`astro-process/SII/stacked/`:
 ```yaml
 sources:
-  - name: "Ha"
-    format: { inputDirectory: "ha_frames/", inputImageExtension: "fit" }
-    stack: { algorithm: Median }
   - name: "OIII"
-    format: { inputDirectory: "oiii_frames/" }
-    stack: { algorithm: Median }
+  - name: "SII"
 
 enhance:
   branches:
     - name: "SHO"
       steps:
-        - compositeChannels: { red: "Ha", green: "OIII", blue: "OIII" }
+        - compositeChannels: { red: "SII", green: "main", blue: "OIII" }
         - sigmoid: { midpoint: 0.3, strength: 1.2 }
     - name: "HOO"
       steps:
-        - compositeChannels: { red: "Ha", green: "OIII", blue: "OIII" }
+        - compositeChannels: { red: "main", green: "OIII", blue: "OIII" }
         - sigmoid: { midpoint: 0.3, strength: 1.0 }
 
 output:
@@ -1168,38 +1363,46 @@ enhance:
 ```
 
 **Exposure-Bracket HDR**
+
+The frames of this run are the long exposures, and the finished stack of the short exposures is in `astro-process/short/stacked/`:
 ```yaml
 sources:
   - name: "short"
-    format: { maxExposureSeconds: 5 }
-    stack: { algorithm: Median }
-  - name: "long"
-    format: { minExposureSeconds: 30 }
-    stack: { algorithm: Median }
 
 enhance:
-  input: "long"         # which source to start enhancement from
   steps:
     - mergeWith: { image: "short", method: Hdr }
     - sigmoid: { midpoint: 0.3, strength: 1.0 }
 ```
 
-Exposure time is read from the FITS `EXPTIME` header. Files without this header are always included.
+Frames are not selected by their exposure time: `minExposureSeconds` and `maxExposureSeconds` have no effect. Put the frames of
+different exposure times into separate directories. To stack them all into one image instead of an HDR blend, see
+[Different exposure times](#different-exposure-times).
 
-**Multi-Session Merge**
+**Several Nights**
+
+List the nights as `sessions`, then all frames are aligned to one reference, and [frame weighting](#stacking-configuration) and
+outlier rejection work across all nights:
+```yaml
+sessions:
+  - name: "night1"
+    directory: "night1"
+  - name: "night2"
+    directory: "night2"
+```
+
+If only the finished stack of another night is left, average it with the stack of this run, for example weighted by the number of
+frames. It must already be aligned to the stack of this run, and outliers that remain in it are not rejected:
 ```yaml
 sources:
   - name: "night1"
-    format: { inputDirectory: "night1/" }
-  - name: "night2"
-    format: { inputDirectory: "night2/" }
 
 enhance:
   steps:
     - stackSources:
-        images: ["night1", "night2"]
+        images: ["main", "night1"]
         algorithm: Average
-        weights: [0.6, 0.4]
+        weights: [60, 40]
     - sigmoid: { midpoint: 0.3, strength: 1.0 }
 ```
 
@@ -1212,7 +1415,8 @@ enhance:
 For power users, the software also supports:
 - **Custom Enhancement Steps** - Build your own processing pipeline
 - **Pipeline Variants** - Branches, per-frame, star/background separation, per-channel
-- **Named Sources** - Narrowband synthesis, HDR exposure blending, multi-session merge
+- **Several Nights** - Stack the frames of several nights, each with its own calibration frames
+- **Named Sources** - Combine finished stacks: narrowband synthesis, HDR exposure blending
 - **Annotation System** - Add titles, markers, and graphics to final images
 - **Token-Based Naming** - Extract metadata from filenames for organized outputs
 - **HDR Processing** - Combine multiple enhancement steps for maximum detail
@@ -1230,7 +1434,8 @@ For power users, the software also supports:
 ```yaml
 version: "5.0.0"            # Version of kimage-astro-process this file was written for (see below)
 quick: false                 # Enable quick mode (process limited images)
-quickCount: 3               # Number of images to process in quick mode
+quickCount: 3               # Number of images to process in quick mode (of every session)
+sessions: null               # Several nights with their own calibration frames (see Sessions Configuration)
 performance:
   threads: 0                # Frames processed at the same time (0 = automatic)
 ```
@@ -1331,9 +1536,8 @@ format:
   outputImageExtension: "tif"   # Intermediate file extension
   inputDirectory: "."           # Directory containing the light frames, relative to the working directory
                                 # (calibration directories and outputs stay relative to the working directory)
-  minExposureSeconds: null      # Include only FITS files with EXPTIME >= this value
-  maxExposureSeconds: null      # Include only FITS files with EXPTIME <= this value
-                                # (files without EXPTIME header are always included)
+  minExposureSeconds: null      # Has no effect: frames are not selected by their exposure time
+  maxExposureSeconds: null      # Has no effect
   filenameTokens:               # Extract metadata from filenames
     enabled: false              # Whether to parse filename tokens
     separator: "_"              # Character separating tokens in filenames
@@ -1360,6 +1564,47 @@ format:
     badPixelSteepCountThresholdFactor: 0.75 # Fraction of neighbors that must show steep gradients
                                             # (protects against flagging bright stars as hot pixels).
 ```
+
+### Sessions Configuration
+Several nights of the same target, each with its own calibration frames. Without `sessions` the frames in the working directory
+are one session.
+```yaml
+sessions:                       # null = no sessions (default)
+  - name: "night1"              # Unique name, used as prefix of the file names of its frames
+    directory: "2026-12-01"     # Relative to the working directory, or absolute
+  - name: "night2"
+    directory: "D:/Astro/2026-12-05"
+    calibrate:                  # Optional: calibration settings of this session only,
+                                # values that are not set come from the top level calibrate section
+      flatDirectory: "none"     # Also: biasDirectory, darkDirectory, darkflatDirectory,
+                                # darkskip, darkScalingFactor, blackLevel
+      vignette:                 # Replaces the whole top level vignette section
+        enabled: true
+        quadratic: -0.2523
+        quartic: 0.0708
+```
+
+- **Directories:** `format.inputDirectory` and the calibration directories are searched inside the directory of the session. With
+  `calibrate.searchParentDirectories: true` (the default) calibration frames that several nights share can be in a parent
+  directory; the nearest directory wins. The `astro-process` directory is still created in the working directory, but as without
+  sessions the master frames are stored next to the calibration frames.
+- **Vignette instead of flats:** a flat is always preferred to `vignette`, also a flat found in a parent directory. In this case set
+  `flatDirectory` of the session to a name that does not exist, for example `"none"`.
+- **Frame names:** every file of a frame in `astro-process` is named `<session>_<original name>`, so nights may contain equal file
+  names. `align.referenceFile` accepts this name, or the original name if only one session has a frame with this name (otherwise the
+  run stops before anything is calibrated and lists the candidates). `{firstInput}`, the file name tokens and the name of the stacked image use
+  the original name of the first frame of the first session. `{calibration}` lists everything that is used by any session.
+- **Adding a night:** add it at the end of the list and set `align.referenceFile`. Then only the new frames are calibrated and
+  aligned, and the stack is repeated. A new master frame affects only the frames of the sessions that use it.
+- **Adding `sessions` to a target that was already processed** renames its frames, so they are processed again. The old files without
+  prefix in `astro-process/calibrated`, `normalized` and `aligned` are not used anymore and can be deleted.
+- **Errors:** the run stops before anything is calibrated if a directory is missing or has no light frames, or if a name is used
+  twice or contains characters that are not allowed in file names.
+- **Commands:** `stars` lists the frames of all sessions with their session, `quick` processes `quickCount` frames of every session,
+  and [`archive`](#archive-command) compresses the light and calibration frames of all sessions inside the working directory.
+- **Rejected frames:** star count and SNR are compared with the median of the night, FWHM and roundness with the median of all
+  nights, see [Frame Rejection](#frame-rejection).
+- The nights can be rotated against each other (camera, meridian flip), but must have nearly the same pixel scale: more than 1 % difference needs a larger `align.maxScaleDeviation`.
 
 ### Calibration Configuration
 ```yaml
@@ -1398,7 +1643,7 @@ calibrate:
     targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
     perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
                                # Preview files are named: {stem}_preview.jpg
-                               # Skip logic: if the preview already exists it is not overwritten
+                               # The preview is rewritten whenever its image is rewritten
 ```
 
 Calibration math (all master frames are median stacks):
@@ -1466,7 +1711,9 @@ normalizeBackground:
 align:
   reference: First              # Alignment reference frame: First (first input frame) or Best (sharpest stars)
   referenceFile: null           # Name of the reference frame (e.g. "light_0005", extension optional), overrides reference
-  reject:                       # Reject bad frames before alignment, limits relative to the session median
+                                # With sessions: "<session>_light_0005", or "light_0005" if only one session has it
+  reject:                       # Reject bad frames before alignment, limits relative to the median of all frames
+                                # (with sessions: star count and SNR relative to the median of the session)
     enabled: true
     maxFwhmRatio: 1.8           # Reject if FWHM > ratio x median FWHM (soft: seeing, focus, dew)
     minRoundnessRatio: 0.8      # Reject if roundness < ratio x median roundness (trailed: wind, tracking)
@@ -1483,6 +1730,7 @@ align:
                                 # Both are clamped to the 4 nearest pixels, so bright stars get no dark rings.
   starSeparation: 10.0          # Maximum radius (pixels) to merge duplicate detections of one star (saturated stars)
   maxScaleDeviation: 0.01       # Frames whose scale differs more than 1% from the reference are not aligned
+                                # (increase it for nights with a slightly different focal length)
   minMatchFraction: 0.3         # Reject frames where fewer than 30% of the stars match the reference
   alignedOutputDirectory: "astro-process/aligned" # Output directory for aligned images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each aligned file
@@ -1491,7 +1739,7 @@ align:
     targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
     perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
                                # Preview files are named: {stem}_preview.jpg
-                               # Skip logic: if the preview already exists it is not overwritten
+                               # The preview is rewritten whenever its image is rewritten
 ```
 
 All frames are aligned to the reference frame, so it defines the geometry of the stacked image, and it is the frame
@@ -1503,7 +1751,8 @@ The selected reference is remembered in `astro-process/aligned/reference.txt`; i
 With `reject.enabled` (the default) the star quality of every frame is analyzed and frames outside the limits are not
 aligned and not stacked; a frame named in `referenceFile` is never rejected. With `reference: First` the first accepted
 frame is the reference, with `reference: Best` the best accepted frame.
-Nothing is rejected with fewer than 3 frames, if the frames have too few measurable stars to judge (median below 10),
+With `sessions` the star count and SNR limits apply to each session, see [Frame Rejection](#frame-rejection).
+Nothing is rejected with fewer than 3 frames in total, if the frames have too few measurable stars to judge (median below 10),
 or if every frame would be rejected.
 The star quality is cached in `astro-process/aligned/frame-quality.tsv` (reanalyzed if a frame changes) and the accepted
 frames are remembered in `astro-process/aligned/frames.txt`; if the accepted frames change, the stack is recomputed.
@@ -1519,6 +1768,7 @@ is checked: frames below `minMatchFraction` are rejected (and not stacked) inste
 A meridian flip (rotation by 180 degrees) is aligned normally; rotation and scale are only reported.
 `astro-process/aligned/alignment-report.tsv` lists for every frame the status (`reference`, `aligned`, `rejected`, `failed`,
 `skipped`), the matched stars, the match fraction, rotation, scale, translation and the reason for a rejection.
+The sky, star quality and weight of every frame are in `frame-conditions.tsv`, see [Conditions Report](#conditions-report).
 The alignment settings and algorithm version are remembered in `astro-process/aligned/alignment-settings.txt`;
 if they change (or after a program update changes the alignment algorithm) all frames are aligned again.
 
@@ -1540,8 +1790,12 @@ stack:
                                 # Requires a mean based algorithm: Average, SigmaClipAverage,
                                 # SigmaWinsorizeAverage, WinsorizedSigmaClipAverage or Drizzle.
                                 # Median based algorithms are rejected with an error.
-                                # Differences in exposure time or transparency are not compensated.
-                                # Changing it does not restack: delete astro-process/stacked.
+                                # With matchFrames.scale, Noise and Quality also consider the light that a frame
+                                # lost by haze or a shorter exposure time (see below). Without it, they do not.
+  matchFrames:                  # Match the frames to the reference frame while stacking (see below)
+    scale: false                # Set true to scale every color to the brightness of the reference
+    gradient: false             # Set true to match the background gradient to the reference
+    minStars: 10                # Usable stars needed to measure the brightness of a frame
   perFrame: false               # Skip stacking; process each aligned frame individually
                                 # Use with {frameIndex} token for timelapse/animation output
                                 # Drizzle (see below)
@@ -1571,7 +1825,7 @@ stack:
     targetBackground: 0.1      # AutoSTF target background level (0.0–1.0)
     perChannel: false          # Apply AutoSTF per channel (true) or globally (false)
                                # Preview files are named: {stem}_preview.jpg
-                               # Skip logic: if the preview already exists it is not overwritten
+                               # The preview is rewritten whenever its image is rewritten
   autoCrop:                     # Remove the ragged borders left by alignment
     enabled: false              # Set true to activate
     minCoverage: 1.0            # Fraction of frames that must cover each pixel (0.0-1.0]:
@@ -1598,6 +1852,65 @@ stack:
       height: 0                # Height of crop window
 ```
 
+**Matching the brightness of the frames (`matchFrames.scale`):**
+
+Haze, thin clouds and a low altitude make the stars and the target fainter, and blue light more than red light. Without
+matching, outlier rejection compares bright and faint frames: it removes good data or misses satellite trails.
+With `scale: true` every frame gets the brightness of the reference frame before it is stacked:
+
+- The brightness of up to 200 isolated, unsaturated stars of the reference is measured at the same positions in every
+  aligned frame. The median of the ratios is the scale of a color. The log shows it for every frame, e.g.
+  `Brightness of light_0042 relative to the reference: Red 0.744, Green 0.694, Blue 0.617 (179 stars)`.
+- The remaining difference of the background level is removed as well. For a different background *gradient* see
+  `matchFrames.gradient` below.
+- Clipped star cores keep their value.
+- A frame with fewer than `minStars` usable stars is still stacked, with the median scale of its session (all frames without
+  `sessions`), and a warning names it. If no frame of the session can be measured, the scale 1 is used.
+  If the reference has too few stars, a warning is logged and no frame is matched.
+- No additional images are written, only a small file `<frame>.match` next to each aligned frame.
+
+The stack takes over the brightness and the colors of the reference, so choose a clear frame with `align.referenceFile` or
+`align.reference: Best`.
+Use it together with an algorithm that rejects outliers, e.g. `SigmaClipAverage` or `WinsorizedSigmaClipAverage`.
+If the stars of a frame are much larger than in the reference, a small part of their light is not measured and the frame
+is scaled a few percent too bright.
+
+Scaling a hazy frame also amplifies its noise. Use `weighting: Noise` (or `Quality`), so that such a frame contributes only
+as much as it deserves: with `scale: true` these weights are multiplied by the squared *transparency*, the measured
+brightness of the green (or gray) channel relative to the reference. A frame with half the light and the same noise gets a
+quarter of the weight. `Fwhm` and `None` do not use the transparency. The log shows it with the weight of every frame, e.g.
+`Weight light_0042.tif : 0.482 (transparency 0.694)`, with `estimated` if the frame has too few stars and got the median of
+its session.
+
+Frames of different exposure times can be stacked in the same way: a frame with a third of the exposure time is scaled to
+the brightness of the reference and gets a lower weight. Put different exposure times into separate
+[sessions](#different-exposure-times), otherwise the short exposures may be rejected.
+
+**Matching the background gradient of the frames (`matchFrames.gradient`):**
+
+The sky gradient of light pollution or the moon turns and changes while the target moves over the sky. Outlier rejection then
+compares frames with a different background, and a complicated mix of all gradients remains in the stack.
+With `gradient: true` the *difference* between the background of a frame and of the reference is removed, for every color:
+
+- The background is compared in small tiles, and a tilted plane is fitted to the differences. Tiles that do not fit (clouds,
+  reflections) and pixels outside of the aligned frame are ignored. The log shows the plane of every frame, e.g.
+  `Gradient of light_0042 relative to the reference (left to right / top to bottom): Red 0.00412 / -0.00120, ...`.
+- Nebulae are preserved, even if they fill most of the frame, because they are in both frames.
+- The gradient of the reference remains in the stack. It has a simple shape: remove it with the `removeBackground` enhance step.
+  Choose a reference with a weak gradient (high altitude, no moon) with `align.referenceFile`.
+- Differences that are not a plane, e.g. of a wrong flat or a glow in one corner, remain.
+
+`gradient` and `scale` are independent. With `scale: false` the stars and nebulae keep the brightness that they have in each
+frame. Their brightness is still measured (`minStars` applies, too), to compare the background correctly. In hazy sessions use
+both: with `gradient` alone, the gradient that a hazy frame shares with the reference is weakened together with its light.
+
+If the gradients are strong, the dark side of a frame can be clipped to black when `normalizeBackground` lowers all frames to the
+same level. This cannot be repaired later: increase `normalizeBackground.normalize.offset` (e.g. to `0.05`) and delete the
+directory `astro-process/normalized`.
+
+`matchFrames` works in the same way with every `algorithm`, also with `Drizzle`: the frames are measured after they were aligned,
+and the correction is applied to the unaligned frames that are drizzled. It has no effect with `perFrame: true`.
+
 **Stacking precision notes:**
 - `precision: Float` (default) — uses 32-bit floats for the stacking buffer. Sufficient for images from 8-bit or 16-bit sensors; halves disk and memory usage compared to Double.
 - `precision: Double` — uses 64-bit doubles. Recommended when input frames are 32-bit float FITS files where the extra dynamic range and precision matter.
@@ -1622,13 +1935,14 @@ Set `tempDir` to a path on a partition with sufficient space when the system tem
 - `kernel: Gaussian` produces smoother blending, useful when rotation between frames is significant
 - `rejection: SigmaClip` with `kappa: 2.0` rejects hot pixels and cosmic rays; use `Winsorize` for a softer clamp
 - `rejection: None` (default) is equivalent to classic one-pass drizzle with no outlier removal
+- In sessions with haze or changing sky gradients use `matchFrames` (see above), so that `rejection` compares frames of the same brightness
 - Drizzle's two-pass mmap temp files use the same `tempDir` set at the stack level
 
 ### Enhancement Configuration
 ```yaml
 enhance:
   enhancedOutputDirectory: "astro-process/enhanced" # Output directory for enhanced images
-  input: null                   # Named source to start from (null = first source or "main")
+  input: null                   # Named source to start from (null = "main", the stack of this run)
   branches: null                # If set, takes precedence over steps; each branch is an
                                 # independent step sequence producing its own output file.
                                 # Use {branchName} token to distinguish outputs. Each branch entry:

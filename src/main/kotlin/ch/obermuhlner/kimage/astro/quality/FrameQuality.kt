@@ -47,22 +47,34 @@ enum class FrameWeighting {
     /** Inverse square of the star size. */
     Fwhm,
     /** Star sharpness and roundness divided by the background noise, squared. */
-    Quality,
+    Quality;
+
+    /** Whether the weight also depends on the light that the frame lost, if it is known. */
+    val usesTransparency: Boolean
+        get() = this == Noise || this == Quality
 }
 
 /**
  * Returns the stacking weight of every frame, with a mean of 1.
  *
  * Frames that cannot be measured get the lowest weight of the other frames.
+ *
+ * @param transparencies the brightness of every frame relative to the reference, if the frames are scaled to the
+ * brightness of the reference before they are stacked. Scaling a frame amplifies its noise by 1 / transparency,
+ * so weights based on the noise are multiplied by the squared transparency.
  */
-fun frameWeights(qualities: List<FrameQuality>, weighting: FrameWeighting): List<Double> {
-    val raw = qualities.map { quality ->
+fun frameWeights(qualities: List<FrameQuality>, weighting: FrameWeighting, transparencies: List<Double>? = null): List<Double> {
+    require(transparencies == null || transparencies.size == qualities.size) {
+        "${transparencies?.size} transparencies for ${qualities.size} frames"
+    }
+    val raw = qualities.mapIndexed { index, quality ->
+        val transparency = if (weighting.usesTransparency) transparencies?.get(index) ?: 1.0 else 1.0
         val weight = when (weighting) {
             FrameWeighting.None -> 1.0
             FrameWeighting.Noise -> 1.0 / (quality.noise * quality.noise)
             FrameWeighting.Fwhm -> if (quality.measuredStarCount == 0) 0.0 else 1.0 / (quality.fwhm * quality.fwhm)
             FrameWeighting.Quality -> (quality.score / quality.noise).let { it * it }
-        }
+        } * transparency * transparency
         if (weight.isFinite() && weight > 0.0) weight else null
     }
     val lowest = raw.filterNotNull().minOrNull() ?: return List(qualities.size) { 1.0 }
@@ -88,7 +100,7 @@ fun selectBestFrame(qualities: List<FrameQuality>, minRelativeStarCount: Double 
 }
 
 /**
- * Limits for [rejectFrames], all relative to the median of the frames.
+ * Limits for [rejectFrames], all relative to the median of the frames (star count and SNR: of the session).
  *
  * @property maxFwhmRatio frames with a FWHM above this factor times the median FWHM are rejected (soft focus, bad seeing)
  * @property minRoundnessRatio frames with a roundness below this factor times the median roundness are rejected (trailed stars)
@@ -110,34 +122,53 @@ data class RejectionCriteria(
  * or elongated stars is not rejected.
  * Nothing is rejected with fewer than 3 frames or if the median frame has fewer than
  * [RejectionCriteria.minMeasuredStars] measured stars, because the statistics would not be meaningful.
+ *
+ * With [sessions] (the session name of every frame) the star count and SNR are compared with the median of the session,
+ * because they depend on the sky brightness of the night. FWHM and roundness are compared with the median of all frames,
+ * because soft or trailed stars blur the stack whatever the reason. The frames of a session with fewer than 3 frames
+ * are compared with the median of all frames. The reason states which median was used.
  */
-fun rejectFrames(qualities: List<FrameQuality>, criteria: RejectionCriteria = RejectionCriteria()): List<String?> {
+fun rejectFrames(qualities: List<FrameQuality>, criteria: RejectionCriteria = RejectionCriteria(), sessions: List<String?>? = null): List<String?> {
     val accepted = List<String?>(qualities.size) { null }
     if (qualities.size < 3) return accepted
     if (qualities.map { it.measuredStarCount.toDouble() }.medianOrNaN() < criteria.minMeasuredStars) return accepted
-    val measured = qualities.filter { it.measuredStarCount > 0 && it.fwhm.isFinite() && it.roundness.isFinite() }
+    val measured = qualities.filter { isMeasured(it) }
     if (measured.isEmpty()) return accepted
 
     val medianFwhm = measured.map { it.fwhm }.medianOrNaN()
     val medianRoundness = measured.map { it.roundness }.medianOrNaN()
-    val medianStarCount = qualities.map { it.starCount.toDouble() }.medianOrNaN()
-    val medianSnr = measured.map { it.snr }.medianOrNaN()
+    val hasSessions = sessions != null && sessions.any { it != null }
+    val allFrames = if (hasSessions) " of all frames" else ""
+    val allSignal = SignalMedians(qualities, allFrames)
+    val sessionSignal = if (!hasSessions) emptyMap() else qualities.indices.groupBy { sessions!![it] }
+        .filter { (session, indices) -> session != null && indices.size >= 3 }
+        .mapValues { (session, indices) -> SignalMedians(indices.map { qualities[it] }, " of session $session") }
 
-    return qualities.map { quality ->
+    return qualities.mapIndexed { index, quality ->
+        val signal = sessionSignal[sessions?.get(index)] ?: allSignal
         when {
-            quality.measuredStarCount == 0 || !quality.fwhm.isFinite() || !quality.roundness.isFinite() ->
+            !isMeasured(quality) ->
                 "no measurable stars"
-            quality.snr < criteria.minSnrRatio * medianSnr ->
-                String.format("SNR %.1f < %.0f%% of median SNR %.1f", quality.snr, criteria.minSnrRatio * 100, medianSnr)
-            quality.starCount < criteria.minStarCountRatio * medianStarCount ->
-                String.format("%d stars < %.0f%% of median %.0f stars", quality.starCount, criteria.minStarCountRatio * 100, medianStarCount)
+            quality.snr < criteria.minSnrRatio * signal.snr ->
+                String.format("SNR %.1f < %.0f%% of median SNR %.1f", quality.snr, criteria.minSnrRatio * 100, signal.snr) + signal.source
+            quality.starCount < criteria.minStarCountRatio * signal.starCount ->
+                String.format("%d stars < %.0f%% of median %.0f stars", quality.starCount, criteria.minStarCountRatio * 100, signal.starCount) + signal.source
             quality.fwhm > criteria.maxFwhmRatio * medianFwhm ->
-                String.format("FWHM %.2f > %.2f x median FWHM %.2f", quality.fwhm, criteria.maxFwhmRatio, medianFwhm)
+                String.format("FWHM %.2f > %.2f x median FWHM %.2f", quality.fwhm, criteria.maxFwhmRatio, medianFwhm) + allFrames
             quality.roundness < criteria.minRoundnessRatio * medianRoundness ->
-                String.format("roundness %.2f < %.2f x median roundness %.2f", quality.roundness, criteria.minRoundnessRatio, medianRoundness)
+                String.format("roundness %.2f < %.2f x median roundness %.2f", quality.roundness, criteria.minRoundnessRatio, medianRoundness) + allFrames
             else -> null
         }
     }
+}
+
+private fun isMeasured(quality: FrameQuality): Boolean =
+    quality.measuredStarCount > 0 && quality.fwhm.isFinite() && quality.roundness.isFinite()
+
+/** The median star count and SNR of the [qualities], [source] describes these frames in a reason. */
+private class SignalMedians(qualities: List<FrameQuality>, val source: String) {
+    val starCount: Double = qualities.map { it.starCount.toDouble() }.medianOrNaN()
+    val snr: Double = qualities.filter { isMeasured(it) }.map { it.snr }.medianOrNaN()
 }
 
 /**
@@ -147,7 +178,24 @@ fun rejectFrames(qualities: List<FrameQuality>, criteria: RejectionCriteria = Re
  * (no debayering needed), the results are reported in pixels of the full resolution frame.
  * Otherwise the green channel (or the gray channel of a monochrome image) is analyzed.
  */
-fun analyzeFrameQuality(image: Image, cfaPattern: BayerPattern? = null): FrameQuality {
+fun analyzeFrameQuality(image: Image, cfaPattern: BayerPattern? = null): FrameQuality =
+    analyzeFrameQuality(qualitySamples(image, cfaPattern))
+
+/** Median background level of a frame, the same measurement as [FrameQuality.background] but without analyzing the stars. */
+fun measureBackground(image: Image, cfaPattern: BayerPattern? = null): Double {
+    val samples = qualitySamples(image, cfaPattern)
+    return BackgroundModel(samples.data, samples.width, samples.height, samples.isSample).background
+}
+
+/**
+ * The pixels of the channel that is analyzed.
+ *
+ * @property isSample `null` if every pixel is a measurement, otherwise only the pixels marked `true` are real measurements
+ *   (the green pixels of a color filter array), the others are interpolated
+ */
+private class QualitySamples(val data: FloatArray, val width: Int, val height: Int, val isSample: BooleanArray?)
+
+private fun qualitySamples(image: Image, cfaPattern: BayerPattern?): QualitySamples {
     if (cfaPattern != null) {
         val mosaic = image[image.channels.first()]
         val width = mosaic.cols
@@ -182,7 +230,7 @@ fun analyzeFrameQuality(image: Image, cfaPattern: BayerPattern? = null): FrameQu
                 }
             }
         }
-        return analyzeFrameQuality(data, width, height, isGreen)
+        return QualitySamples(data, width, height, isGreen)
     }
 
     val channel = when {
@@ -190,11 +238,14 @@ fun analyzeFrameQuality(image: Image, cfaPattern: BayerPattern? = null): FrameQu
         image.channels.contains(Channel.Gray) -> Channel.Gray
         else -> image.channels.first()
     }
-    return analyzeFrameQuality(image[channel])
+    return qualitySamples(image[channel])
 }
 
 /** Analyzes the star quality of a single channel frame, see [analyzeFrameQuality]. */
-fun analyzeFrameQuality(matrix: Matrix, pixelScale: Double = 1.0): FrameQuality {
+fun analyzeFrameQuality(matrix: Matrix, pixelScale: Double = 1.0): FrameQuality =
+    analyzeFrameQuality(qualitySamples(matrix), pixelScale)
+
+private fun qualitySamples(matrix: Matrix): QualitySamples {
     val width = matrix.cols
     val height = matrix.rows
     val data = FloatArray(width * height)
@@ -203,7 +254,7 @@ fun analyzeFrameQuality(matrix: Matrix, pixelScale: Double = 1.0): FrameQuality 
             data[y * width + x] = matrix[y, x].toFloat()
         }
     }
-    return analyzeFrameQuality(data, width, height, null, pixelScale)
+    return QualitySamples(data, width, height, null)
 }
 
 private const val DETECTION_SIGMA = 5.0
@@ -216,17 +267,11 @@ private val GAUSSIAN_FWHM = 2.0 * sqrt(2.0 * ln(2.0))
 
 internal class Candidate(val x: Int, val y: Int, val amplitude: Double, val peak: Double)
 
-/**
- * @param isSample `null` if every pixel is a measurement, otherwise only the pixels marked `true` are real measurements
- *   (the green pixels of a color filter array), the others are interpolated
- */
-private fun analyzeFrameQuality(
-    data: FloatArray,
-    width: Int,
-    height: Int,
-    isSample: BooleanArray?,
-    pixelScale: Double = 1.0,
-): FrameQuality {
+private fun analyzeFrameQuality(samples: QualitySamples, pixelScale: Double = 1.0): FrameQuality {
+    val data = samples.data
+    val width = samples.width
+    val height = samples.height
+    val isSample = samples.isSample
     val backgroundModel = BackgroundModel(data, width, height, isSample)
     val noise = backgroundModel.noise
     val background = backgroundModel.background
@@ -346,25 +391,26 @@ internal class BackgroundModel(data: FloatArray, private val width: Int, private
         }
     }
 
-    /** Median and MAD based standard deviation, iteratively ignoring values beyond 3 sigma (stars). */
-    private fun sigmaClippedMedian(values: FloatArray, count: Int): Pair<Double, Double> {
-        var current = values.copyOf(count)
-        var median = 0.0
-        var sigma = 0.0
-        repeat(3) {
-            current.sort()
-            if (current.isEmpty()) return Pair(median, sigma)
-            median = current[current.size / 2].toDouble()
-            val deviations = FloatArray(current.size) { kotlin.math.abs(current[it] - median).toFloat() }
-            deviations.sort()
-            sigma = 1.4826 * deviations[deviations.size / 2]
-            if (sigma <= 0.0) return Pair(median, sigma)
-            val low = median - 3.0 * sigma
-            val high = median + 3.0 * sigma
-            current = current.filter { it >= low && it <= high }.toFloatArray()
-        }
-        return Pair(median, sigma)
+}
+
+/** Median and MAD based standard deviation, iteratively ignoring values beyond 3 sigma (stars). */
+internal fun sigmaClippedMedian(values: FloatArray, count: Int): Pair<Double, Double> {
+    var current = values.copyOf(count)
+    var median = 0.0
+    var sigma = 0.0
+    repeat(3) {
+        current.sort()
+        if (current.isEmpty()) return Pair(median, sigma)
+        median = current[current.size / 2].toDouble()
+        val deviations = FloatArray(current.size) { kotlin.math.abs(current[it] - median).toFloat() }
+        deviations.sort()
+        sigma = 1.4826 * deviations[deviations.size / 2]
+        if (sigma <= 0.0) return Pair(median, sigma)
+        val low = median - 3.0 * sigma
+        val high = median + 3.0 * sigma
+        current = current.filter { it >= low && it <= high }.toFloatArray()
     }
+    return Pair(median, sigma)
 }
 
 /**
@@ -437,7 +483,7 @@ private fun isSaturated(data: FloatArray, width: Int, candidate: Candidate, satu
     return count >= 2
 }
 
-private class CandidateGrid(candidates: List<Candidate>, width: Int, height: Int) {
+internal class CandidateGrid(candidates: List<Candidate>, width: Int, height: Int) {
     private val cellSize = 16
     private val cellsX = width / cellSize + 1
     private val cells = Array((height / cellSize + 1) * cellsX) { mutableListOf<Candidate>() }
@@ -489,14 +535,23 @@ private fun initialVariance(data: FloatArray, width: Int, height: Int, backgroun
     return (sigma * sigma).coerceIn(0.5, 50.0)
 }
 
-private class StarShape(val cxx: Double, val cyy: Double, val cxy: Double, val fwhmPixels: Double, val flux: Double, val apertureSize: Int)
+internal class StarShape(
+    val centerX: Double,
+    val centerY: Double,
+    val cxx: Double,
+    val cyy: Double,
+    val cxy: Double,
+    val fwhmPixels: Double,
+    val flux: Double,
+    val apertureSize: Int,
+)
 
 /**
  * Adaptive Gaussian weighted second moments: the weight is iteratively matched to the star,
  * then the star covariance is recovered from the weighted moments `M` and the weight covariance `S` as `(M⁻¹ - S⁻¹)⁻¹`.
  * This is exact for Gaussian stars and suppresses the noise of the outer pixels.
  */
-private fun measureStar(data: FloatArray, width: Int, height: Int, background: FloatArray, isSample: BooleanArray?, candidate: Candidate): StarShape? {
+internal fun measureStar(data: FloatArray, width: Int, height: Int, background: FloatArray, isSample: BooleanArray?, candidate: Candidate): StarShape? {
     var centerX = candidate.x.toDouble()
     var centerY = candidate.y.toDouble()
     var weightVariance = initialVariance(data, width, height, background, candidate)
@@ -598,5 +653,5 @@ private fun measureStar(data: FloatArray, width: Int, height: Int, background: F
             apertureSize++
         }
     }
-    return StarShape(cxx, cyy, cxy, fwhmPixels, flux, apertureSize)
+    return StarShape(centerX, centerY, cxx, cyy, cxy, fwhmPixels, flux, apertureSize)
 }

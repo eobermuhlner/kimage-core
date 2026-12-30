@@ -8,12 +8,38 @@ import ch.obermuhlner.kimage.core.image.bayer.BayerPattern
 import ch.obermuhlner.kimage.core.image.bayer.debayer
 import ch.obermuhlner.kimage.core.image.bayer.findBayerBadPixels
 import ch.obermuhlner.kimage.core.image.io.ImageReader
-import ch.obermuhlner.kimage.core.image.io.ImageWriter
 import ch.obermuhlner.kimage.core.image.io.imageExtension
+import ch.obermuhlner.kimage.core.image.io.writeImageAtomically
 import ch.obermuhlner.kimage.core.image.stack.stack
 import ch.obermuhlner.kimage.core.matrix.values.values
 import ch.obermuhlner.kimage.util.elapsed
 import java.io.File
+
+/** Directory with the calibration frames, `null` if it is not found in any parent directory. */
+internal fun calibrationDirectory(baseDirectory: File, calibrationImageDirectoryPath: String, searchParentDirectories: Boolean): File? =
+    if (searchParentDirectories) {
+        generateSequence(baseDirectory.absoluteFile) { it.parentFile }
+            .map { it.resolve(calibrationImageDirectoryPath) }
+            .find { it.exists() && it.isDirectory }
+    } else {
+        baseDirectory.resolve(calibrationImageDirectoryPath)
+    }
+
+private fun masterFileName(calibrationName: String, debayer: Boolean, outputImageExtension: String): String =
+    "master_${calibrationName}_${if (debayer) "debayer" else "bayer"}.$outputImageExtension"
+
+/** The existing master frame that [processCalibrationImages] uses with the same arguments, `null` if there is none. */
+fun findCalibrationMaster(
+    calibrationName: String,
+    baseDirectory: File,
+    calibrationImageDirectoryPath: String,
+    searchParentDirectories: Boolean,
+    debayer: Boolean,
+    outputImageExtension: String,
+): File? =
+    calibrationDirectory(baseDirectory, calibrationImageDirectoryPath, searchParentDirectories)
+        ?.resolve(masterFileName(calibrationName, debayer, outputImageExtension))
+        ?.takeIf { it.isFile }
 
 fun processCalibrationImages(
     calibrationName: String,
@@ -31,18 +57,10 @@ fun processCalibrationImages(
         img.debayer(bayerPattern, badpixelCoords = badPixels)
     },
 ): Pair<Image?, Boolean> {
-    val imageDirectory = if (searchParentDirectories) {
-        generateSequence(baseDirectory.absoluteFile) { it.parentFile }
-            .map { it.resolve(calibrationImageDirectoryPath) }
-            .find { it.exists() && it.isDirectory }
-    } else {
-        baseDirectory.resolve(calibrationImageDirectoryPath)
-    }
-    if (imageDirectory == null) return Pair(null, dirty)
+    val imageDirectory = calibrationDirectory(baseDirectory, calibrationImageDirectoryPath, searchParentDirectories)
+        ?: return Pair(null, dirty)
 
-    val debayerName = if (debayer) "debayer" else "bayer"
-    val masterFileName = "master_${calibrationName}_${debayerName}.$outputImageExtension"
-    val masterImageFile = imageDirectory.resolve(masterFileName)
+    val masterImageFile = imageDirectory.resolve(masterFileName(calibrationName, debayer, outputImageExtension))
     if (masterImageFile.isFile) {
         Log.info("Loading calibration $calibrationName image: $masterImageFile")
         return Pair(ImageReader.read(masterImageFile), dirty)
@@ -66,7 +84,7 @@ fun processCalibrationImages(
     return elapsed("Stacking $masterImageFile") {
         val stackedImage = stack(imageSuppliers)
 
-        ImageWriter.write(stackedImage, masterImageFile)
+        writeImageAtomically(stackedImage, masterImageFile)
 
         Pair(stackedImage, true)
     }

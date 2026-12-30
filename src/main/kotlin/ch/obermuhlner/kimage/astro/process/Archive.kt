@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.astro.process
 
+import ch.obermuhlner.kimage.astro.align.calibrationDirectory
 import ch.obermuhlner.kimage.core.image.io.imageExtension
 import org.yaml.snakeyaml.Yaml
 import java.io.File
@@ -45,6 +46,8 @@ data class ArchivePlan(
     val intermediateDirectories: List<File> = emptyList(),
     /** Reasons why the guard refuses to delete intermediates; empty if the guard passes. */
     val guardProblems: List<String> = emptyList(),
+    /** Which directories are not touched and why. */
+    val skippedMessages: List<String> = emptyList(),
 ) {
     /** True if intermediates are requested but the guard refuses (and `--force` is not given). */
     val refused: Boolean get() = options.intermediates && guardProblems.isNotEmpty() && !options.force
@@ -62,9 +65,10 @@ data class ArchiveResult(
     val intermediateBytes: Long = 0,
     val refused: Boolean = false,
     val refusalMessages: List<String> = emptyList(),
+    val skippedMessages: List<String> = emptyList(),
 )
 
-private val intermediateFileExtensions = setOf("fit", "fits", "tif", "tiff", "png", "jpg", "jpeg", "bmp", "gif", "dimg", "transform")
+private val intermediateFileExtensions = setOf("fit", "fits", "tif", "tiff", "png", "jpg", "jpeg", "bmp", "gif", "dimg", "transform", "match")
 
 private fun isIntermediateFile(file: File) = file.imageExtension in intermediateFileExtensions
 
@@ -87,34 +91,46 @@ fun loadArchiveConfig(configFile: File): ProcessConfig {
     return loadProcessConfig(configFile)
 }
 
+private fun canonicalOrNull(file: File): File? = try {
+    file.canonicalFile
+} catch (e: IOException) {
+    null
+}
+
+/**
+ * The existing directories with original frames: the input and calibration directories of the working directory and of
+ * every session, inside or outside the working directory.
+ */
+private fun originalDirectories(config: ProcessConfig, workingDirectory: File): List<File> {
+    fun directories(baseDirectory: File, calibrate: CalibrateConfig, searchParentDirectories: Boolean): List<File> =
+        listOf(baseDirectory.resolve(config.format.inputDirectory)) +
+            listOf(calibrate.biasDirectory, calibrate.darkDirectory, calibrate.flatDirectory, calibrate.darkflatDirectory)
+                .mapNotNull { calibrationDirectory(baseDirectory, it, searchParentDirectories) }
+
+    val sessions = config.sessions.orEmpty()
+    // the sessions search the calibration frames in the parent directories themselves
+    val searchParentDirectories = config.calibrate.searchParentDirectories
+    val directories = directories(workingDirectory, config.calibrate, searchParentDirectories && sessions.isEmpty()) +
+        sessions.flatMap { directories(sessionDirectory(workingDirectory, it), it.calibrate.applyTo(config.calibrate), searchParentDirectories) }
+    return directories.mapNotNull { canonicalOrNull(it) }.filter { it.isDirectory }.distinct()
+}
+
 fun planArchive(config: ProcessConfig, workingDirectory: File, options: ArchiveOptions): ArchivePlan {
     val root = workingDirectory.canonicalFile
+    val skippedMessages = mutableListOf<String>()
+    val (originalDirectories, outsideDirectories) = originalDirectories(config, workingDirectory).partition { it.toPath().startsWith(root.toPath()) }
     val files = mutableListOf<File>()
     if (options.originals) {
-        val directoryNames = listOf(
-            config.format.inputDirectory,
-            config.calibrate.biasDirectory,
-            config.calibrate.darkDirectory,
-            config.calibrate.flatDirectory,
-            config.calibrate.darkflatDirectory,
-        )
-        val seen = mutableSetOf<File>()
-        for (name in directoryNames) {
-            val directory = try {
-                workingDirectory.resolve(name).canonicalFile
-            } catch (e: IOException) {
-                continue
-            }
-            if (!directory.isDirectory) continue
-            if (!directory.toPath().startsWith(root.toPath())) continue
+        for (directory in originalDirectories) {
             val listed = directory.listFiles() ?: continue
             for (file in listed.sortedBy { it.name }) {
                 if (!file.isFile) continue
                 if (!file.name.lowercase().let { it.endsWith(".fit") || it.endsWith(".fits") }) continue
                 if (file.imageExtension !in listOf("fit", "fits")) continue
-                if (seen.add(file)) files.add(file)
+                files.add(file)
             }
         }
+        outsideDirectories.mapTo(skippedMessages) { "$it is outside of the working directory, its frames are not compressed" }
     }
 
     val intermediateDirectories = mutableListOf<File>()
@@ -126,14 +142,16 @@ fun planArchive(config: ProcessConfig, workingDirectory: File, options: ArchiveO
             config.align.alignedOutputDirectory,
         )
         for (name in names) {
-            val directory = try {
-                workingDirectory.resolve(name).canonicalFile
-            } catch (e: IOException) {
-                continue
-            }
+            val directory = canonicalOrNull(workingDirectory.resolve(name)) ?: continue
             if (!directory.isDirectory) continue
             val path = directory.toPath()
             if (path == root.toPath() || !path.startsWith(root.toPath())) continue
+            // the output directories may be inside the working directory, even if this is also the input directory
+            val originals = originalDirectories.find { it.toPath().startsWith(path) || (it != root && path.startsWith(it.toPath())) }
+            if (originals != null) {
+                skippedMessages.add("$directory is not deleted because it shares files with the directory $originals of the original frames")
+                continue
+            }
             if (directory !in intermediateDirectories) intermediateDirectories.add(directory)
         }
         if (!hasRegularFile(workingDirectory.resolve(config.output.outputDirectory))) {
@@ -143,7 +161,7 @@ fun planArchive(config: ProcessConfig, workingDirectory: File, options: ArchiveO
             guardProblems.add("the stacked result is missing (no file in ${config.stack.stackedOutputDirectory})")
         }
     }
-    return ArchivePlan(workingDirectory, options, files, intermediateDirectories, guardProblems)
+    return ArchivePlan(workingDirectory, options, files, intermediateDirectories, guardProblems, skippedMessages.distinct())
 }
 
 private fun deleteIntermediates(plan: ArchivePlan, failures: MutableList<ArchiveFailure>): Pair<Int, Long> {
@@ -247,6 +265,7 @@ fun executeArchive(plan: ArchivePlan, compress: (File) -> Long = { gzipVerified(
         intermediateBytes = deletedBytes,
         refused = plan.refused,
         refusalMessages = if (plan.refused) plan.guardProblems else emptyList(),
+        skippedMessages = plan.skippedMessages,
     )
 }
 
@@ -259,6 +278,7 @@ fun formatArchiveReport(result: ArchiveResult, dryRun: Boolean): List<String> {
     if (result.refused) {
         lines.add("REFUSED: intermediates were not deleted because " + result.refusalMessages.joinToString(" and ") + ". Use --force to delete them anyway.")
     }
+    result.skippedMessages.mapTo(lines) { "SKIPPED: $it" }
     for (failure in result.failures) {
         lines.add("FAILED: ${failure.file} (${failure.message})")
     }
@@ -315,6 +335,7 @@ fun dryRunArchive(plan: ArchivePlan): ArchiveResult {
         intermediateBytes = deletedBytes,
         refused = plan.refused,
         refusalMessages = if (plan.refused) plan.guardProblems else emptyList(),
+        skippedMessages = plan.skippedMessages,
     )
 }
 

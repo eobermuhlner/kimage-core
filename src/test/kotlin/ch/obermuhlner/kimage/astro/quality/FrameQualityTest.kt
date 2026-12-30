@@ -186,6 +186,23 @@ class FrameQualityTest {
     }
 
     @Test
+    fun `background is measured without analyzing the stars`() {
+        val rgb = MatrixImage(
+            400, 300,
+            Channel.Red to syntheticFrame(background = 0.3),
+            Channel.Green to syntheticFrame(background = 0.1, gradient = 0.0),
+            Channel.Blue to syntheticFrame(background = 0.2),
+        )
+        assertEquals(0.1, measureBackground(rgb), 0.001)
+        assertEquals(analyzeFrameQuality(rgb).background, measureBackground(rgb))
+        for (pattern in BayerPattern.entries) {
+            val mosaic = rgb.bayer(pattern)
+            assertEquals(0.1, measureBackground(mosaic, pattern), 0.001, "$pattern")
+            assertEquals(analyzeFrameQuality(mosaic, pattern).background, measureBackground(mosaic, pattern), "$pattern")
+        }
+    }
+
+    @Test
     fun `score prefers sharper and rounder stars`() {
         val sharp = analyzeFrameQuality(syntheticFrame(sigmaX = 1.5))
         val soft = analyzeFrameQuality(syntheticFrame(sigmaX = 2.0))
@@ -267,6 +284,84 @@ class FrameQualityTest {
     fun `the SNR limit can be disabled`() {
         val qualities = listOf(quality(3.0, snr = 40.0), quality(3.0, snr = 6.0), quality(3.0, snr = 45.0))
         assertEquals(listOf<String?>(null, null, null), rejectFrames(qualities, RejectionCriteria(minSnrRatio = 0.0)))
+    }
+
+    private val darkNight = List(5) { quality(3.0, starCount = 1000 + it, snr = 50.0 + it) }
+    private val moonlitNight = List(5) { quality(3.0, starCount = 400 + it, snr = 20.0 + it) }
+
+    /** The reasons for the frames of the sessions "dark" and "moon" (in this order). */
+    private fun rejectSessions(dark: List<FrameQuality>, moon: List<FrameQuality>): Pair<List<String?>, List<String?>> {
+        val reasons = rejectFrames(dark + moon, sessions = dark.map { "dark" } + moon.map { "moon" })
+        assertEquals(dark.size + moon.size, reasons.size)
+        return Pair(reasons.take(dark.size), reasons.drop(dark.size))
+    }
+
+    @Test
+    fun `a moonlit session is not rejected because another session was darker`() {
+        val dark = darkNight + quality(3.0, starCount = 1000, snr = 50.0)
+        // compared with the median of all frames the whole session would be rejected
+        assertTrue(rejectFrames(dark + moonlitNight).drop(dark.size).all { it != null })
+
+        assertEquals(Pair(List<String?>(6) { null }, List<String?>(5) { null }), rejectSessions(dark, moonlitNight))
+    }
+
+    @Test
+    fun `a cloudy frame is compared with its own session`() {
+        // the cloudy frame of the dark session has as many stars as the frames of the moonlit session
+        val (dark, moon) = rejectSessions(darkNight + quality(3.0, starCount = 400), moonlitNight + quality(3.0, starCount = 160, snr = 20.0))
+        for ((session, reasons) in listOf("dark" to dark, "moon" to moon)) {
+            assertEquals(listOf(5), reasons.indices.filter { reasons[it] != null }, session)
+            assertTrue(reasons[5]!!.contains("stars") && reasons[5]!!.contains("of session $session"), reasons[5])
+        }
+
+        val (_, dimmed) = rejectSessions(darkNight, moonlitNight + quality(3.0, starCount = 400, snr = 8.0))
+        assertEquals(listOf(5), dimmed.indices.filter { dimmed[it] != null })
+        assertTrue(dimmed[5]!!.contains("SNR") && dimmed[5]!!.contains("of session moon"), dimmed[5])
+    }
+
+    @Test
+    fun `trailed and soft frames are compared with all sessions`() {
+        fun trailed(normal: FrameQuality) = normal.copy(roundness = 0.6)
+        fun soft(normal: FrameQuality) = normal.copy(fwhm = 6.0)
+        // all frames of the moonlit session are trailed or soft, so they are close to the median of their session
+        val worseMoon = listOf(trailed(moonlitNight[0]), trailed(moonlitNight[1]), trailed(moonlitNight[2]), soft(moonlitNight[3]))
+        val (dark, moon) = rejectSessions(darkNight + trailed(darkNight[0]) + soft(darkNight[0]), worseMoon)
+
+        assertEquals(listOf(5, 6), dark.indices.filter { dark[it] != null })
+        for (reason in listOf(dark[5], moon[0], moon[1], moon[2])) {
+            assertTrue(reason!!.contains("roundness") && reason.contains("of all frames"), reason)
+        }
+        for (reason in listOf(dark[6], moon[3])) {
+            assertTrue(reason!!.contains("FWHM") && reason.contains("of all frames"), reason)
+        }
+    }
+
+    @Test
+    fun `a session of 2 frames is compared with the median of all frames`() {
+        val (dark, moon) = rejectSessions(darkNight, moonlitNight.take(2))
+        assertEquals(List<String?>(5) { null }, dark)
+        for (reason in moon) assertTrue(reason!!.contains("SNR") && reason.contains("of all frames"), reason)
+
+        val (_, fewStars) = rejectSessions(darkNight, List(2) { quality(3.0, starCount = 400, snr = 50.0) })
+        for (reason in fewStars) assertTrue(reason!!.contains("stars") && reason.contains("of all frames"), reason)
+
+        // 3 frames are enough
+        assertEquals(List<String?>(3) { null }, rejectSessions(darkNight, moonlitNight.take(3)).second)
+    }
+
+    @Test
+    fun `frames without session give the same reasons as before`() {
+        val qualities = listOf(quality(3.0), quality(3.0), quality(3.0), quality(3.0, snr = 6.0), quality(3.0, starCount = 20), quality(6.0), quality(3.0, roundness = 0.5))
+        val reasons = rejectFrames(qualities)
+        val expected = listOf(
+            null, null, null,
+            String.format("SNR %.1f < 50%% of median SNR %.1f", 6.0, 50.0),
+            "20 stars < 50% of median 100 stars",
+            String.format("FWHM %.2f > %.2f x median FWHM %.2f", 6.0, 1.8, 3.0),
+            String.format("roundness %.2f < %.2f x median roundness %.2f", 0.5, 0.8, 1.0),
+        )
+        assertEquals(expected, reasons)
+        assertEquals(expected, rejectFrames(qualities, sessions = qualities.map { null }))
     }
 
     private val noStars = FrameQuality(starCount = 0, measuredStarCount = 0, fwhm = Double.NaN, roundness = Double.NaN, background = 0.1, noise = 0.01, snr = Double.NaN)

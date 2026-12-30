@@ -11,6 +11,9 @@ class CatalogReadmeTest {
     private val readme = File("README.md").readText()
     private val defaults = WhitebalanceConfig()
 
+    /** The block of `stack.matchFrames`, which has its own key `minStars`. */
+    private val matchFramesBlock = Regex("""^  matchFrames:.*\R(?: {4}.*\R)+""", RegexOption.MULTILINE)
+
     private val documented = mapOf(
         "minStars" to defaults.minStars.toString(),
         "catalogMinMagnitude" to defaults.catalogMinMagnitude.toString(),
@@ -26,12 +29,21 @@ class CatalogReadmeTest {
     fun everyCatalogParameterIsDocumentedWithItsDefault() {
         for ((key, default) in documented) {
             val values = Regex("""^\s*#?\s*${key}:\s*([^\s#]+)""", RegexOption.MULTILINE)
-                .findAll(readme).map { it.groupValues[1] }.toList()
+                .findAll(readme.replace(matchFramesBlock, "")).map { it.groupValues[1] }.toList()
             assertTrue(values.isNotEmpty(), "README has no example line for $key")
             for (value in values) {
                 assertEquals(default.toDouble(), value.toDouble(), 0.0, "README default of $key")
             }
         }
+    }
+
+    @Test
+    fun matchFramesIsDocumentedWithItsDefaults() {
+        val block = matchFramesBlock.findAll(readme).single().value
+        val matchFrames = MatchFramesConfig()
+        assertTrue(Regex("""\n    scale: ${matchFrames.scale}\b""").containsMatchIn(block), block)
+        assertTrue(Regex("""\n    gradient: ${matchFrames.gradient}\b""").containsMatchIn(block), block)
+        assertTrue(Regex("""\n    minStars: ${matchFrames.minStars}\b""").containsMatchIn(block), block)
     }
 
     @Test

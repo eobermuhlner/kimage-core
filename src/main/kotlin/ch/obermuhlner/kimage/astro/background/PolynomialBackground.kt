@@ -71,7 +71,7 @@ fun Image.removePolynomialBackground(
             values.toDoubleArray().medianInplace()
         }
 
-        val coefficients = fitWithRejection(pointTerms, samples, kappa)
+        val coefficients = checkNotNull(fitWithRejection(pointTerms, samples, kappa)) { "Cannot fit a polynomial to the sample points" }
 
         val target = result[channel]
         for (y in 0 until height) {
@@ -91,9 +91,13 @@ private fun evaluate(coefficients: DoubleArray, terms: DoubleArray): Double {
     return sum
 }
 
-private fun fitWithRejection(terms: List<DoubleArray>, samples: DoubleArray, kappa: Double, maxIterations: Int = 20): DoubleArray {
+/**
+ * Fits the coefficients of the [terms] to the [samples], ignoring samples further than [kappa] standard deviations from the fit.
+ * Returns null if the samples do not determine the coefficients.
+ */
+internal fun fitWithRejection(terms: List<DoubleArray>, samples: DoubleArray, kappa: Double, maxIterations: Int = 20): DoubleArray? {
     var used = samples.indices.toList()
-    var coefficients = checkNotNull(fitLeastSquares(terms, samples, used)) { "Cannot fit a polynomial to the sample points" }
+    var coefficients = fitLeastSquares(terms, samples, used) ?: return null
     for (iteration in 0 until maxIterations) {
         val residuals = DoubleArray(samples.size) { samples[it] - evaluate(coefficients, terms[it]) }
         // median absolute deviation: not influenced by the outliers that should be rejected
