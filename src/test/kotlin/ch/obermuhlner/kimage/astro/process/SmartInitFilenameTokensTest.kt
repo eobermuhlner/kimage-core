@@ -26,7 +26,7 @@ class SmartInitFilenameTokensTest {
 
         assertEquals(true, config.format.filenameTokens.enabled)
         assertEquals(baseNames, config.format.filenameTokens.names)
-        assertEquals("{targetName}_{stackedCount}x{exposureTime}_{iso}_{calibration}_{branchName}", config.output.outputName)
+        assertEquals("{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_{calibration}_{branchName}", config.output.outputName)
     }
 
     @Test
@@ -48,7 +48,14 @@ class SmartInitFilenameTokensTest {
             assertFalse(config.format.filenameTokens.enabled)
             val outputName = config.output.outputName
             for (token in baseNames) assertFalse(outputName.contains("{$token}"), outputName)
-            assertEquals(true, outputName.startsWith("{firstInput}_{stackedCount}x_{calibration}"), outputName)
+            assertEquals(true, outputName.startsWith("{firstInput}_{date}_{stackedCount}x_{calibration}"), outputName)
+        }
+    }
+    @Test
+    fun `every bundled workflow puts the date after the target name`() {
+        for (workflow in listOf("mono-rgb", "osc-broadband", "osc-narrowband-ha-oiii", "osc-narrowband-ha-oiii-starnet", "osc-narrowband-ha-oiii-sii", "osc-narrowband-ha-oiii-sii-starnet", "osc-small-object", "starless")) {
+            val outputName = config("Light_NGC246_120.0s_Bin1_533MC_gain100_20241027-213647_-10.3C_0001.fit", workflow = workflow).output.outputName
+            assertEquals(true, outputName.startsWith("{targetName}_{date}_{stackedCount}x"), "$workflow: $outputName")
         }
     }
 }

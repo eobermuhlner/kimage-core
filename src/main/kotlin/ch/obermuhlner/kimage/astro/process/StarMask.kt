@@ -33,6 +33,31 @@ enum class StarMaskAlgorithm {
     LuminancePercentile,
 }
 
+/** With fewer detections the median size is not reliable. */
+private const val MIN_STARS_FOR_SIZE = 10
+private const val MAX_STAR_SIZE_RATIO = 8.0
+private const val MAX_STAR_ELONGATION = 2.0
+/** A star that is larger than this ratio must have at least [MIN_LARGE_STAR_BRIGHTNESS] of the brightest detection. */
+private const val LARGE_STAR_SIZE_RATIO = 2.0
+private const val MIN_LARGE_STAR_BRIGHTNESS = 0.8
+
+/**
+ * Drops the detections of [findStars][ch.obermuhlner.kimage.astro.align.findStars] that are much larger than the median
+ * star, large but not bright, or elongated: these are parts of nebulae and galaxies, which must not be removed as stars.
+ */
+internal fun withoutExtendedObjects(stars: List<Star>): List<Star> {
+    if (stars.size < MIN_STARS_FOR_SIZE) return stars
+    val median = stars.map { maxOf(it.fwhmX, it.fwhmY) }.sorted()[stars.size / 2]
+    val minLargeBrightness = stars.maxOf { it.brightness } * MIN_LARGE_STAR_BRIGHTNESS
+    return stars.filter {
+        val major = maxOf(it.fwhmX, it.fwhmY)
+        // the size of tiny stars is too coarse to measure their shape
+        val minor = maxOf(minOf(it.fwhmX, it.fwhmY), median / 2)
+        major <= MAX_STAR_SIZE_RATIO * median && major <= MAX_STAR_ELONGATION * minor &&
+                (major <= LARGE_STAR_SIZE_RATIO * median || it.brightness >= minLargeBrightness)
+    }
+}
+
 fun buildStarMask(image: Image, stars: () -> List<Star>, cfg: ExtractStarsConfig): Matrix =
     when (cfg.starMaskAlgorithm) {
         StarMaskAlgorithm.FwhmEllipse ->

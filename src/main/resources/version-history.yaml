@@ -18,6 +18,31 @@
     - "sources: a source without a stacked image in astro-process/<name>/stacked now causes a warning with the expected directory; sources were never calibrated, aligned or stacked, as the documentation said, so create these images yourself, or use sessions to stack several nights."
     - "format.minExposureSeconds, format.maxExposureSeconds: the documentation now says that these keys never had an effect; put the frames of different exposure times into separate directories."
 
+- version: "5.5.0"
+  changes:
+    - "enhance removeStars and maskedProcess.mask.source: Stars now use all detected stars instead of only the brightest 100 (align.maxStars), and ignore detections that are much larger than the median star without being bright, or elongated (nebulae, galaxies, cores of star clusters); the results change in fields with many stars, nothing has to be changed in configurations, delete astro-process/enhanced to recreate existing images."
+
+- version: "5.4.2"
+  changes:
+    - "The stacked images of compressed FITS files (*.fit.gz) in stack.stackedOutputDirectory are now named like those of uncompressed files (light1_stacked_10.tif instead of light1.fit_stacked_10.tif), so process after archive no longer creates a second stacked result; delete old *.fit_stacked* files (or name the result to use with process --from-stacked), nothing has to be changed in configurations."
+
+- version: "5.4.1"
+  changes:
+    - "enhance generalizedHyperbolicStretch.D is now accepted as documented (it failed with an unknown property error, only the lower case d worked); d still works, nothing has to be changed in configurations."
+    - "The {date} token now reads the DATE-OBS header of compressed FITS files (*.fit.gz, for example after archive) instead of falling back to the file name or format.date; nothing has to be changed in configurations."
+
+- version: "5.4.0"
+  changes:
+    - "output.outputName and the annotate titles accept the new tokens {date} (observation date yyyy-MM-dd of the first frame) and {processDate} (date of the run), e.g. outputName: \"{targetName}_{date}_{stackedCount}x\"; the defaults are unchanged."
+    - "output.galleryBranches is new (default empty) and gallery.branches in ~/.kimage-astro-process/config.yaml selects which branches (by {branchName}) are copied to the gallery, all if empty or if none matches; images deleted from the gallery are no longer copied again."
+    - "The workflow templates written by init now use {date} in output.outputName ({targetName}_{date}_{stackedCount}x...): existing configurations are not changed, add {date} to your output.outputName to get the date in the file names."
+    - "format.dateFilenamePattern is new (default null): where the observation date is in the input file names for {date}, e.g. \"dd.MM.yyyy\"; without it the file names are searched for yyyyMMdd-HHmmss, yyyy-MM-dd and yyyyMMdd."
+    - "format.date is new (default null): the observation date yyyy-MM-dd for {date}, used only if neither the FITS DATE-OBS header nor a date in the file name provides one (e.g. for TIFF input)."
+
+- version: "5.3.0"
+  changes:
+    - "New global gallery: set gallery.directory in ~/.kimage-astro-process/config.yaml (or pass process --gallery <dir>) to copy the annotated images of every processed session into one directory for browsing; nothing changes unless you set it."
+
 - version: "5.2.0"
   changes:
     - "annotate.decorate.platesolveMarkers: the bundled catalog now also contains Sharpless, Lynds (LDN/LBN), van den Bergh, supernova remnants, open and globular clusters and compact groups, and with magnitude set nebulae without magnitude are shown when they are at least minObjectSize pixels large; no configuration change is needed, delete existing annotated images to regenerate them, or add the nebula names to platesolveMarkers.blackList to hide them."

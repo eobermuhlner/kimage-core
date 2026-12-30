@@ -329,6 +329,10 @@ data class FormatConfig(
     var minExposureSeconds: Double? = null,
     /** Not used, frames are not selected by their exposure time. */
     var maxExposureSeconds: Double? = null,
+    /** Observation date (`yyyy-MM-dd`) for the `{date}` token if neither the FITS header nor the file name has one. */
+    var date: String? = null,
+    /** Pattern of the observation date in the input file names, such as `yyyyMMdd-HHmmss`; tried before the built-in patterns. */
+    var dateFilenamePattern: String? = null,
 )
 
 data class FilenameTokensConfig(
@@ -810,12 +814,18 @@ data class HighlightProtectionConfig(
 )
 
 data class GHSConfig(
-    var D: Double = 5.0,
+    // a field, because the YAML parser derives the key `d` from the accessors getD/setD
+    @JvmField var D: Double = 5.0,
     var b: Double = 5.0,
     var SP: Double = 0.1,
     var LP: Double = 0.0,
     var HP: Double = 1.0,
-)
+) {
+    /** The same as [D], the only spelling that was accepted before version 5.4.1. */
+    var d: Double
+        get() = D
+        set(value) { D = value }
+}
 
 data class LinearPercentileConfig(
     var minPercentile: Double = 0.0001,
@@ -881,6 +891,8 @@ data class OutputFormatConfig(
     var outputName: String = "{${InfoTokens.firstInput.name}}_{${InfoTokens.calibration.name}}_{${InfoTokens.stackedCount.name}}x",
     var outputImageExtensions: MutableList<String> = mutableListOf("tif", "jpg", "png"),
     var outputDirectory: String = "astro-process/output",
+    /** The branches (`{branchName}`) to copy to the gallery, replaces `gallery.branches` of the global config; empty to use that. */
+    var galleryBranches: List<String> = emptyList(),
 )
 
 enum class InfoTokens {
@@ -891,6 +903,10 @@ enum class InfoTokens {
     calibration,
     branchName,
     frameIndex,
+    /** Observation date (`yyyy-MM-dd`) of the first input frame. */
+    date,
+    /** Date (`yyyy-MM-dd`) of the processing run. */
+    processDate,
 }
 
 data class BranchConfig(
@@ -1119,21 +1135,23 @@ fun main(args: Array<String>) {
                 kotlin.system.exitProcess(2)
             }
             val config = loadConfigOrExit(configFile)
+            val astroProcess = AstroProcess(config)
             if (options.fromStacked) {
                 try {
-                    AstroProcess(config).processAstroFromStacked(options.stackedFile)
+                    astroProcess.processAstroFromStacked(options.stackedFile)
                 } catch (e: IllegalStateException) {
                     System.err.println(e.message)
                     kotlin.system.exitProcess(1)
                 }
             } else {
                 try {
-                    AstroProcess(config).processAstro()
+                    astroProcess.processAstro()
                 } catch (e: IllegalStateException) {
                     System.err.println(e.message)
                     kotlin.system.exitProcess(1)
                 }
             }
+            copyResultsToGallery(config, options.gallery, astroProcess.writtenOutputs)
         }
         "config" -> {
             println(Yaml().dumpAsMap(loadConfigOrExit(configFile)))
@@ -1239,6 +1257,9 @@ internal fun drizzlePixelTransform(config: DrizzleConfig): PixelTransform {
 
 class AstroProcess(val config: ProcessConfig) {
     var workingDirectory: File = File(".")
+
+    /** The output and annotated files written by this run with their branch, for the gallery. */
+    val writtenOutputs = WrittenOutputs()
 
     internal var plateSolverFactory: (PlatesolveConfig) -> PlateSolver = { platesolveConfig ->
         when (platesolveConfig.platesolveType) {
@@ -1929,6 +1950,8 @@ class AstroProcess(val config: ProcessConfig) {
         infoTokens[InfoTokens.inputCount.name] = inputFrames.size.toString()
         inputFrames.firstOrNull()?.file?.let {
             infoTokens[InfoTokens.firstInput.name] = it.imageNameWithoutExtension
+            infoTokens[InfoTokens.processDate.name] = formatProcessDate()
+            resolveObservationDate(observationDateOf(it, config.format.dateFilenamePattern), config.format.date)?.let { date -> infoTokens[InfoTokens.date.name] = date }
             if (config.format.filenameTokens.enabled) {
                 val tokens = it.imageNameWithoutExtension.split(config.format.filenameTokens.separator)
                 require(tokens.size == config.format.filenameTokens.names.size) { "Wrong number of tokens in filename '${it.imageNameWithoutExtension}', expected ${config.format.filenameTokens.names.size} but found ${tokens.size}" }
@@ -2356,7 +2379,7 @@ class AstroProcess(val config: ProcessConfig) {
             var dirtyStacked = false
             val outputStackedFile = currentDir
                 .resolve(config.stack.stackedOutputDirectory)
-                .resolve("${firstInputFile.nameWithoutExtension}_stacked_${alignedFiles.size}.${config.format.outputImageExtension}")
+                .resolve("${firstInputFile.imageNameWithoutExtension}_stacked_${alignedFiles.size}.${config.format.outputImageExtension}")
             deleteTemporaryFiles(outputStackedFile.parentFile)
             val stackSignatureFile = outputStackedFile.resolveSibling("stack-settings.txt")
             val stackSignature = stackSignature(outputStackedFile, alignedFiles)
@@ -2373,7 +2396,7 @@ class AstroProcess(val config: ProcessConfig) {
                 markEnhancedOutdated()
                 val outputStackedMaxFile = currentDir
                     .resolve(config.stack.stackedOutputDirectory)
-                    .resolve("${firstInputFile.nameWithoutExtension}_stacked-max_${alignedFiles.size}.${config.format.outputImageExtension}")
+                    .resolve("${firstInputFile.imageNameWithoutExtension}_stacked-max_${alignedFiles.size}.${config.format.outputImageExtension}")
                 dirtyStacked = true
                 var stackedMaxImage: Image? = null
 
@@ -2515,6 +2538,7 @@ class AstroProcess(val config: ProcessConfig) {
             val infoTokens = metadata.tokens.toMutableMap()
             infoTokens[InfoTokens.stackedCount.name] = metadata.stackedCount.toString()
             infoTokens[InfoTokens.inputCount.name] = metadata.inputCount.toString()
+            infoTokens[InfoTokens.processDate.name] = formatProcessDate()
             metadata.wcs?.forEach { Log.info("  wcs.${it.key} = ${it.value}") }
 
             val crop = if (config.stack.autoCrop.enabled) metadata.autoCrop else null
@@ -3325,7 +3349,11 @@ class AstroProcess(val config: ProcessConfig) {
                 )
             } ?: emptyList()
         }
-        return findStars(prepareImageForStarFinding(image), alignConfig.starThreshold).take(alignConfig.maxStars)
+        // alignConfig.maxStars only limits the stars used for the alignment
+        val found = findStars(prepareImageForStarFinding(image), alignConfig.starThreshold)
+        val stars = withoutExtendedObjects(found)
+        Log.info("Found ${stars.size} stars (ignored ${found.size - stars.size} detections that are too large or elongated)")
+        return stars
     }
 
 
@@ -3565,6 +3593,7 @@ class AstroProcess(val config: ProcessConfig) {
                 .resolve("$outputName.$finalOutputImageExtension")
             Log.info("Writing $enhancedFile")
             ImageWriter.write(image, enhancedFile)
+            writtenOutputs.record(enhancedFile, infoTokens)
         }
 
         return image
@@ -3681,6 +3710,7 @@ class AstroProcess(val config: ProcessConfig) {
                 .resolve("$outputName.$finalOutputImageExtension")
             Log.info("Writing $annotatedFile")
             ImageWriter.write(annotatedImage, annotatedFile)
+            writtenOutputs.record(annotatedFile, infoTokens)
         }
         if (wcs != null) {
             val annotatedWcsFile = currentDir.resolve(annotateConfig.annotatedOutputDirectory).resolve("$outputName.wcs")
