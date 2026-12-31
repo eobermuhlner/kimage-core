@@ -6,6 +6,7 @@ import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.image.copy
 import ch.obermuhlner.kimage.core.image.values.applyEach
 import ch.obermuhlner.kimage.core.image.values.values
+import ch.obermuhlner.kimage.core.image.values.sampleValues
 import ch.obermuhlner.kimage.core.math.Histogram
 import ch.obermuhlner.kimage.core.math.median
 import ch.obermuhlner.kimage.core.math.medianAndMedianAbsoluteDeviation
@@ -45,7 +46,7 @@ fun Image.stretchLinearSigmaClipped(
     minKappa: Double = -1.0,
     maxKappa: Double = 3.0,
 ): Image {
-    val sigmaClipped = this.values().toList().toDoubleArray().sigmaClip()
+    val sigmaClipped = this.sampleValues(STATISTICS_MAX_SAMPLES).sigmaClip()
     val median = sigmaClipped.median()
     val sigma = sigmaClipped.stddev()
     val minValue = median + minKappa * sigma
@@ -184,25 +185,29 @@ fun Image.stretchSTF(shadows: Double = 0.01, highlights: Double = 0.99, midtones
     }
 }
 
+/** Statistics of huge images (mosaics) are estimated from an evenly spaced sample of this many values. */
+const val STATISTICS_MAX_SAMPLES = 16_000_000
+
 fun Image.stretchAutoSTF(
     shadowClipping: Double = 2.8,
     targetBackground: Double = 0.1,
     perChannel: Boolean = false,
+    maxSamples: Int = STATISTICS_MAX_SAMPLES,
 ): Image {
     return if (perChannel) {
         MatrixImage(width, height, channels) { channel, _, _ ->
-            val (c0, m) = autoStfParams(this[channel].values().toList(), shadowClipping, targetBackground)
+            val (c0, m) = autoStfParams(this.sampleValues(maxSamples, listOf(channel)), shadowClipping, targetBackground)
             val result = this[channel].copy()
             result.applyEach { v -> autoStfApply(c0, m, v) }
             result
         }
     } else {
-        val (c0, m) = autoStfParams(this.values().toList(), shadowClipping, targetBackground)
+        val (c0, m) = autoStfParams(this.sampleValues(maxSamples), shadowClipping, targetBackground)
         stretch { v -> autoStfApply(c0, m, v) }
     }
 }
 
-private fun autoStfParams(values: Iterable<Double>, shadowClipping: Double, targetBackground: Double): Pair<Double, Double> {
+private fun autoStfParams(values: DoubleArray, shadowClipping: Double, targetBackground: Double): Pair<Double, Double> {
     val (median, mad) = values.medianAndMedianAbsoluteDeviation()
     val sigma = 1.4826 * mad
     val c0 = (median - shadowClipping * sigma).coerceIn(0.0, 1.0)

@@ -4,6 +4,11 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.7.0"
+  changes:
+    - "mosaic: new optional section (enabled, panels, onUnsolvedPanel, normalizeScale, matchBackground, outputScale, resampling), disabled by default: set mosaic.enabled: true to calibrate, align and stack every subdirectory of format.inputDirectory with light frames (or every directory of mosaic.panels, with name and directory like a session) as its own panel into astro-process/panels/<name>/stacked; for panels with only 3 frames prefer stack.algorithm Median or Average; it cannot be combined with sessions."
+    - "calibrate.vignette.fromLights: new optional key, false by default: set it to true to measure the radial vignette (quadratic and quartic) from the sky background of the light frames when there are no flat frames, for a mosaic from the lights of all panels together; set calibrate.blackLevel too if the camera adds a constant offset."
+
 - version: "5.6.0"
   changes:
     - "sessions: new optional list of nights (name, directory, calibrate) that are calibrated with their own bias, dark, darkflat and flat frames or vignette and then aligned and stacked together into one image; quickCount, align.referenceFile, the star count and SNR limits of align.reject, and the stars and archive commands take the sessions into account; no action is needed for a single night, but adding sessions to an already processed target renames its frames (<session>_<name>), so they are processed again: delete the old files in astro-process afterwards."

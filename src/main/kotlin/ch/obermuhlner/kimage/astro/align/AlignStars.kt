@@ -951,7 +951,7 @@ enum class Resampling {
     Lanczos3,
 }
 
-private fun catmullRomWeight(t: Double): Double {
+internal fun catmullRomWeight(t: Double): Double {
     val x = abs(t)
     return when {
         x < 1.0 -> 1.5 * x * x * x - 2.5 * x * x + 1.0
@@ -960,7 +960,7 @@ private fun catmullRomWeight(t: Double): Double {
     }
 }
 
-private fun lanczos3Weight(t: Double): Double {
+internal fun lanczos3Weight(t: Double): Double {
     val x = abs(t)
     if (x < 1e-12) return 1.0
     if (x >= 3.0) return 0.0

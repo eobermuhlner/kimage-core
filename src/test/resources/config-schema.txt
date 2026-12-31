@@ -1,4 +1,4 @@
-version 5.6.0
+version 5.7.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01
@@ -48,7 +48,7 @@ CalibrateConfig.flatDirectory: String = flat
 CalibrateConfig.inputImageExtension: String = fit
 CalibrateConfig.pedestal: double = 0.01
 CalibrateConfig.searchParentDirectories: boolean = true
-CalibrateConfig.vignette: VignetteConfig = VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0)
+CalibrateConfig.vignette: VignetteConfig = VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0, fromLights=false)
 CompositeChannelsConfig.blue: String = 
 CompositeChannelsConfig.green: String = 
 CompositeChannelsConfig.red: String = 
@@ -265,6 +265,13 @@ MatchFramesConfig.minStars: int = 10
 MatchFramesConfig.scale: boolean = false
 MergeWithConfig.image: String = 
 MergeWithConfig.method: MergeMethod = Hdr
+MosaicConfig.enabled: boolean = false
+MosaicConfig.matchBackground: MatchBackground = Plane
+MosaicConfig.normalizeScale: boolean = true
+MosaicConfig.onUnsolvedPanel: OnUnsolvedPanel = Skip
+MosaicConfig.outputScale: double = 1.0
+MosaicConfig.panels: List<SessionConfig> = null
+MosaicConfig.resampling: Resampling = Lanczos3
 NormalizeBackgroundConfig.enabled: boolean = true
 NormalizeBackgroundConfig.neutralize: BackgroundNeutralizeConfig = BackgroundNeutralizeConfig(enabled=false, offset=0.01)
 NormalizeBackgroundConfig.normalize: BackgroundNormalizeConfig = BackgroundNormalizeConfig(enabled=true, offset=0.01)
@@ -286,10 +293,11 @@ PointXYConfig.x: int = 0
 PointXYConfig.y: int = 0
 ProcessConfig.align: AlignConfig = AlignConfig(reference=First, referenceFile=null, reject=FrameRejectConfig(enabled=true, maxFwhmRatio=1.8, minRoundnessRatio=0.8, minStarCountRatio=0.5, minSnrRatio=0.5), starThreshold=0.2, maxStars=100, positionTolerance=2.0, resampling=Lanczos3, starSeparation=10.0, maxScaleDeviation=0.01, minMatchFraction=0.3, alignedOutputDirectory=astro-process/aligned, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 ProcessConfig.annotate: AnnotateConfig = AnnotateConfig(enabled=false, decorate=DecorationConfig(enabled=false, title=, subtitle=, text=, colorTheme=Green, platesolveMarkers=PlatesolveMarkersConfig(enabled=true, magnitude=1.7976931348623157E308, minObjectSize=50, whiteList=null, blackList=null), grid=false, coordinates=CoordinatesConfig(grid=false, spacing=0.0, ticks=false, labels=false, scaleBar=false, scaleBarLength=0.0, scaleBarPosition=BottomLeft), markerStyle=Rectangle, markerLabelStyle=Index, markers=[]), draw=DrawConfig(enabled=false, margin=MarginConfig(top=0, left=0, bottom=0, right=0), steps=[]), annotatedOutputDirectory=astro-process/annotated)
-ProcessConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, blackLevel=null, vignette=VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0), calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+ProcessConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, blackLevel=null, vignette=VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0, fromLights=false), calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 ProcessConfig.description: String = null
 ProcessConfig.enhance: EnhanceConfig = EnhanceConfig(measure=RectangleConfig(enabled=false, x=0, y=0, width=0, height=0), regionOfInterest=RectangleConfig(enabled=false, x=0, y=0, width=0, height=0), steps=[], branches=null, input=null, histogram=HistogramConfig(enabled=true, histogramWidth=1000, histogramHeight=400, printPercentiles=false), enhancedOutputDirectory=astro-process/enhanced)
 ProcessConfig.format: FormatConfig = FormatConfig(inputImageExtension=fit, inputDirectory=., filenameTokens=FilenameTokensConfig(enabled=false, separator=_, names=[]), debayer=DebayerConfig(enabled=true, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), outputImageExtension=tif, minExposureSeconds=null, maxExposureSeconds=null, date=null, dateFilenamePattern=null)
+ProcessConfig.mosaic: MosaicConfig = MosaicConfig(enabled=false, panels=null, onUnsolvedPanel=Skip, normalizeScale=true, matchBackground=Plane, outputScale=1.0, resampling=Lanczos3)
 ProcessConfig.normalizeBackground: NormalizeBackgroundConfig = NormalizeBackgroundConfig(enabled=true, normalize=BackgroundNormalizeConfig(enabled=true, offset=0.01), neutralize=BackgroundNeutralizeConfig(enabled=false, offset=0.01), outputDirectory=astro-process/normalized)
 ProcessConfig.output: OutputFormatConfig = OutputFormatConfig(outputName={firstInput}_{calibration}_{stackedCount}x, outputImageExtensions=[tif, jpg, png], outputDirectory=astro-process/output, galleryBranches=[])
 ProcessConfig.performance: PerformanceConfig = PerformanceConfig(threads=0)
@@ -353,7 +361,7 @@ SignalTransformConfig.scale: double = 1.0
 SignalTransformConfig.strength: double = 5.0
 SignalTransformConfig.type: String = 
 SourceConfig.align: AlignConfig = AlignConfig(reference=First, referenceFile=null, reject=FrameRejectConfig(enabled=true, maxFwhmRatio=1.8, minRoundnessRatio=0.8, minStarCountRatio=0.5, minSnrRatio=0.5), starThreshold=0.2, maxStars=100, positionTolerance=2.0, resampling=Lanczos3, starSeparation=10.0, maxScaleDeviation=0.01, minMatchFraction=0.3, alignedOutputDirectory=astro-process/aligned, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
-SourceConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, blackLevel=null, vignette=VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0), calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
+SourceConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, blackLevel=null, vignette=VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0, fromLights=false), calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 SourceConfig.format: FormatConfig = FormatConfig(inputImageExtension=fit, inputDirectory=., filenameTokens=FilenameTokensConfig(enabled=false, separator=_, names=[]), debayer=DebayerConfig(enabled=true, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), outputImageExtension=tif, minExposureSeconds=null, maxExposureSeconds=null, date=null, dateFilenamePattern=null)
 SourceConfig.name: String = 
 SourceConfig.stack: StackConfig = StackConfig(stackedOutputDirectory=astro-process/stacked, algorithm=Median, weighting=None, matchFrames=MatchFramesConfig(scale=false, gradient=false, minStars=10), perFrame=false, kappa=2.0, iterations=10, precision=Float, tempDir=null, maxDiskSpaceBytes=max, drizzle=DrizzleConfig(scale=2.0, pixfrac=0.7, kernel=Square, rejection=None, kappa=2.0, iterations=5, crop=DrizzleCropConfig(enabled=false, x=0, y=0, width=0, height=0)), autoCrop=AutoCropConfig(enabled=false, minCoverage=1.0), autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
@@ -393,6 +401,7 @@ UnsharpMaskConfig.strength: double = 1.0
 VignetteConfig.centerX: double = 0.5
 VignetteConfig.centerY: double = 0.5
 VignetteConfig.enabled: boolean = false
+VignetteConfig.fromLights: boolean = false
 VignetteConfig.quadratic: double = 0.0
 VignetteConfig.quartic: double = 0.0
 WhitebalanceConfig.catalogClippingSigma: double = 2.5
@@ -429,9 +438,11 @@ enum InpaintAlgorithm: None, Annulus, Erosion, Polynomial, RBF, Telea
 enum MarkerLabelStyle: Index, Name, None
 enum MarkerStyle: Square, Rectangle, Circle, Oval, None
 enum MaskSource: Stars, Luminance, File, Platesolve
+enum MatchBackground: None, Offset, Plane
 enum MergeAlgorithm: LinearSoftBlend, AdditiveMerge, None
 enum MergeMethod: Hdr, Screen, Add
 enum NoiseReductionAlgorithm: MultiScaleMedianOverAllChannels, MultiScaleMedianOverGrayChannel
+enum OnUnsolvedPanel: Skip, Abort
 enum PlatesolveType: Astap, Internal, Custom
 enum Resampling: Bilinear, Bicubic, Lanczos3
 enum ScaleBarPosition: BottomLeft, BottomRight, TopLeft, TopRight

@@ -90,6 +90,18 @@ fun hdrSkyMode(image: Image): Double {
     return if (inside.isEmpty()) (best + 0.5) / MODE_BINS else inside.average()
 }
 
+/**
+ * The array that holds all exposures while they are combined: in the heap (fast, the solver combines them many times),
+ * or in a file if it would take more than a quarter of the [maxMemory], so that the exposures of a mosaic fit.
+ */
+fun hdrArraySupplier(maxMemory: Long = Runtime.getRuntime().maxMemory()): (Int, Int, Int) -> MultiDimensionalFloatArray = { d1, d2, d3 ->
+    if (d1.toLong() * d2 * d3 * Float.SIZE_BYTES > maxMemory / 4) {
+        HugeMultiDimensionalFloatArray(d1, d2, d3)
+    } else {
+        SimpleMultiDimensionalFloatArray(d1, d2, d3)
+    }
+}
+
 /** Combines the exposures with the weights of the configuration. */
 fun combineHighDynamicRange(
     exposures: List<Image>,
@@ -150,10 +162,7 @@ private fun runHdrChain(image: Image, steps: List<EnhanceStepConfig>): Pair<List
             EnhanceStepType.AutoStretch ->
                 current.stretchAutoSTF(step.autoStretch!!.shadowClipping, step.autoStretch!!.targetBackground, step.autoStretch!!.perChannel)
             EnhanceStepType.Sigmoid -> current.stretchSigmoidLike(step.sigmoid!!.midpoint, step.sigmoid!!.strength)
-            EnhanceStepType.HighDynamicRange -> combineHighDynamicRange(
-                exposures,
-                step.highDynamicRange!!,
-            ) { d1, d2, d3 -> SimpleMultiDimensionalFloatArray(d1, d2, d3) }
+            EnhanceStepType.HighDynamicRange -> combineHighDynamicRange(exposures, step.highDynamicRange!!, hdrArraySupplier())
             else -> throw IllegalArgumentException("highDynamicRange with skyTarget does not support the step ${step.type} between its exposures")
         }
         if (step.addToHighDynamicRange) exposures.add(current)

@@ -271,10 +271,12 @@ All processing is CPU-based. For stacking hundreds of large FITS frames (30+ MP)
 
 Siril's siril-py Python bindings allow automation and scripting beyond what YAML configuration provides. kimage could expose a gRPC or socket-based API to allow scripting the pipeline from Python or other languages. Alternatively, exposing the core library as a Kotlin/Java API with clear entry points (without the CLI layer) would enable integration into larger automated processing workflows.
 
-#### 10.6 Mosaic / Panel Stitching Support
+#### 10.6 Mosaic / Panel Stitching Support (done)
 **Impact: Low | Feasibility: Low**
 
 PixInsight and APP support multi-panel mosaics: plate solving each panel, computing the relative WCS offsets, and stitching with gradient-corrected seams. This requires a projective alignment model rather than simple affine transforms, and a gradient-aware blending step at panel boundaries. Complex but increasingly common as astrophotographers shoot large sky areas.
+
+**Implemented** as the `mosaic` configuration section: per-panel stacks, plate solved or header WCS placement, gnomonic reprojection, scale and background matching, feathered blending in memory-safe bands and a mosaic report (see README, Mosaic Configuration).
 
 ---
 
@@ -317,7 +319,7 @@ PixInsight and APP support multi-panel mosaics: plate solving each panel, comput
 | ESD Rejection | Low | Medium | **P4** |
 | AI Star Removal (StarNet-style) | High | Low | **P4** |
 | GPU Acceleration | High | Low | **P4** |
-| Mosaic / Panel Stitching | Low | Low | **P4** |
+| Mosaic / Panel Stitching (done) | Low | Low | **P4** |
 
 ---
 

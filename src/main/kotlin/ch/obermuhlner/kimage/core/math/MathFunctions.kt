@@ -366,12 +366,13 @@ fun Iterable<Double>.medianAbsoluteDeviation(): Double {
 }
 
 fun DoubleArray.medianAndMedianAbsoluteDeviation(): Pair<Double, Double> {
-    val m = median()
-    val list = toMutableList()
-    for (i in list.indices) {
-        list[i] = abs(list[i] - m)
+    // primitive copy: boxing millions of values into a list needs many times the memory of the array
+    val deviations = copyOf()
+    val m = deviations.medianInplace()
+    for (i in deviations.indices) {
+        deviations[i] = abs(this[i] - m)
     }
-    val mad = list.medianInplace()
+    val mad = deviations.medianInplace()
     return Pair(m, mad)
 }
 

@@ -24,6 +24,27 @@ fun Image.onEach(func: (value: Double) -> Double): Image {
         }
 }
 
+/**
+ * Evenly spaced sample of at most [maxCount] values of the [channels], for statistics of images that are too large to be copied.
+ *
+ * All values are returned if there are no more than [maxCount]. The sample is deterministic.
+ */
+fun Image.sampleValues(maxCount: Int, channels: List<Channel> = this.channels): DoubleArray {
+    val total = channels.sumOf { this[it].size.toLong() }
+    val stride = ((total + maxCount - 1) / maxCount).coerceAtLeast(1L).toInt()
+    val result = DoubleArray(channels.sumOf { (this[it].size + stride - 1) / stride })
+    var count = 0
+    for (channel in channels) {
+        val matrix = this[channel]
+        var index = 0
+        while (index < matrix.size) {
+            result[count++] = matrix[index]
+            index += stride
+        }
+    }
+    return if (count == result.size) result else result.copyOf(count)
+}
+
 fun Image.values(channels: List<Channel> = this.channels): Iterable<Double> =
     ImageValueIterable(this, channels)
 

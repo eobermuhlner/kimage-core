@@ -1541,6 +1541,8 @@ version: "5.0.0"            # Version of kimage-astro-process this file was writ
 quick: false                 # Enable quick mode (process limited images)
 quickCount: 3               # Number of images to process in quick mode (of every session)
 sessions: null               # Several nights with their own calibration frames (see Sessions Configuration)
+mosaic:                      # Several panels stitched into one image, off by default (see Mosaic Configuration)
+  enabled: false
 performance:
   threads: 0                # Frames processed at the same time (0 = automatic)
 ```
@@ -1717,6 +1719,83 @@ sessions:                       # null = no sessions (default)
   nights, see [Frame Rejection](#frame-rejection).
 - The nights can be rotated against each other (camera, meridian flip), but must have nearly the same pixel scale: more than 1 % difference needs a larger `align.maxScaleDeviation`.
 
+### Mosaic Configuration
+Several panels of a larger field are calibrated, aligned and stacked on their own, then placed on the sky and stitched into one
+image that flows through `enhance`, `annotate` and `output` like a normal stack. Mosaics are off by default.
+```yaml
+mosaic:
+  enabled: false                # true = every panel is stacked on its own and the panels are stitched
+  panels: null                  # null = every subdirectory of format.inputDirectory with light frames (sorted by name);
+                                # otherwise a list of panels with name and directory, like sessions
+  onUnsolvedPanel: Skip         # Skip = warn and stitch the other panels, Abort = stop with an error naming the panel
+  normalizeScale: true          # Match the brightness scale (gain) of the panels in the overlaps
+  matchBackground: Plane        # None, Offset (constant) or Plane (tilted plane) per panel, fitted in the overlaps
+  outputScale: 1.0              # Pixel scale of the stitched image relative to the panels, above 0 and at most 1
+  resampling: Lanczos3          # Bilinear, Bicubic or Lanczos3 (sharpest) when the panels are placed on the canvas
+```
+
+Put the frames of every panel into its own subdirectory, the calibration frames are found in the panel directory or its parents:
+
+```
+M8/                               working directory: run process here
+├── kimage-astro-process.yaml
+├── dark/*.fit                    # Shared by all panels
+├── panel1/*.fit
+├── panel2/*.fit
+└── panel3/*.fit
+```
+
+```yaml
+mosaic:
+  enabled: true
+```
+
+Explicit panels control the names and the order, they have the same shape as a [session](#sessions-configuration), and a half-size
+result is useful for a large field:
+
+```yaml
+mosaic:
+  enabled: true
+  panels:
+    - name: "west"
+      directory: "2026-12-01"
+    - name: "east"
+      directory: "2026-12-05"
+  outputScale: 0.5
+  matchBackground: Offset
+```
+
+- **Workflow:** every panel is calibrated, aligned and stacked into `astro-process/panels/<name>/{calibrated,aligned,stacked}`
+  (FITS). Each panel is placed on the sky with the plate solver (`platesolve.enabled: true`, the RA/DEC of the FITS header is used
+  as search hint), or with the WCS in the FITS header as lower confidence fallback. The panels are reprojected on one north-up canvas,
+  their overlaps are matched in scale and background, and blended with weights that fall toward the panel edges.
+  The result is `mosaic_stacked_<N>.fits` in `stack.stackedOutputDirectory`, with a TAN WCS so that `annotate` lines up.
+- **Panels that cannot be placed:** `onUnsolvedPanel: Skip` stitches the others, and `Abort` stops without a stitched image. If no
+  panel can be placed, the run fails.
+- **Frames per panel:** a panel often has only 3 frames. Then rejection has too little data: prefer `stack.algorithm: Median` or `Average`
+  over sigma clipping.
+- **Matching:** `normalizeScale` and `matchBackground` are fitted globally on the overlaps (stars are ignored) with one anchor panel
+  near the canvas centre kept fixed. Panels without overlap are not corrected. Use `None` and `false` if the panels are already
+  matched.
+- **Large mosaics:** the stitch runs in bands of rows and loads the panels of one band at a time. `outputScale` selects the pixel scale of the
+  canvas directly. The stitched image needs 12 bytes per pixel for every copy of the image that the enhance steps hold (the working image and one per
+  `addToHighDynamicRange` exposure, with 8 exposures about 120 bytes per pixel). A canvas that does not fit fails at the start with its size and the
+  remedy: lower `mosaic.outputScale` or raise `-Xmx`. The `highDynamicRange` step combines the exposures in a temporary file
+  (`-Djava.io.tmpdir`) if they would take more than a quarter of the memory. A rotated grid of panels needs a
+  larger canvas than the number of panels suggests (40 panels of 3008 x 3008 pixels: 20588 x 24604 at `outputScale: 1.0`).
+  The stretch steps estimate their statistics from at most 16 million sampled pixels, so that a huge image does not need a copy of all values.
+- **Vignette without flats:** the panels of a mosaic often have no flats, see
+  [Vignette without flats from the lights](#vignette-without-flats-from-the-lights): the correction is measured on all panels together.
+- **Report:** `mosaic-report.tsv` next to the stitched image lists for every panel the placement source and confidence, offset on
+  the canvas, pixel scale, overlap residual after matching, and the reason of skipped panels.
+- **Reruns:** an unchanged rerun does not process any panel (no calibration check, no plate solve) and does not stitch again. The panel
+  stores a fingerprint of its settings up to the stack and of its light and calibration files in `panel-settings.txt`; a new frame
+  restacks only its panel and then stitches again. Changing a `mosaic`, `enhance`, `annotate` or `output` setting stitches or enhances
+  again without restacking the panels. Delete `panel-settings.txt` of a panel to process it again.
+- **Placement is kept:** the plate solution of a panel is stored with its stacked image. A panel that is processed again without a solve
+  (`platesolve.enabled: false`, or a failed solve) keeps the placement of the same frames.
+- **Restrictions:** `mosaic` cannot be combined with `sessions` or `stack.perFrame`.
+
 ### Calibration Configuration
 ```yaml
 calibrate:
@@ -1748,6 +1827,8 @@ calibrate:
     centerY: 0.5                # Center of the vignette relative to the image height (0.0 to 1.0, 0.5 = middle)
     quadratic: 0.0              # Brightness = 1 + quadratic * r^2 + quartic * r^4, as measured by the command;
     quartic: 0.0                # r is the distance from the center, 1 = half of the image diagonal
+    fromLights: false           # true = measure quadratic and quartic from the sky background of the light frames
+                                # (no flat needed, enabled is implied), see "Vignette without flats from the lights"
   calibratedOutputDirectory: "astro-process/calibrated" # Output directory for calibrated images
   autoStretchPreview:            # Auto-stretched JPEG preview written next to each calibrated file
     enabled: false             # Set true to write a preview (default: false)
@@ -1801,6 +1882,28 @@ The vignette of a telescope and camera hardly changes, so it can be measured onc
 - The values are only valid for the same telescope, reducer, camera and camera orientation in the drawtube. The command warns
   if the flat is not radial or if its colours darken differently.
 - Light pollution and moonlight are not vignetting: keep a `removeBackground` step.
+
+#### Vignette without flats from the lights
+
+With `calibrate.vignette.fromLights: true` the vignette is measured from the light frames themselves, no flat frames and no
+`vignette` command are needed:
+
+```yaml
+calibrate:
+  blackLevel: 0.0427            # Recommended: the constant offset of the camera, see "Flats without bias frames"
+  vignette:
+    fromLights: true
+```
+
+- **Measurement:** the sky background of at most 24 evenly spaced light frames is fitted with a tilted plane (the light pollution
+  gradient) times the radial curve around the center of the image. Stars, nebulae and clouds are brighter or darker than that model
+  and are ignored. The median of the frames is used, rounded to 3 digits. The log shows the values, the brightness of the
+  corners and the `spread` between the frames.
+- **Mosaic:** the lights of all panels are measured together, so that all panels get the same correction and match at their edges.
+- **Limits:** the center of the vignette is the center of the image (use the `vignette` command with flats if the optics are decentered),
+  dust shadows are not corrected, and a large nebula or a bright glow around the center of most frames looks like vignetting. If
+  the log warns about a large spread, or the corners look wrong, measure with flats.
+- A flat frame still has priority. If the measured values change, the calibrated frames and everything after them are calibrated again.
 
 ### Background Correction Configuration
 Runs on calibrated frames before alignment. Combines level equalization across frames and per-frame gradient removal.

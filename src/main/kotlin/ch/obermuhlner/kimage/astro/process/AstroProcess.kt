@@ -1,6 +1,29 @@
 package ch.obermuhlner.kimage.astro.process
 
 import ch.obermuhlner.kimage.astro.align.*
+import ch.obermuhlner.kimage.astro.mosaic.FallbackPanelWcsResolver
+import ch.obermuhlner.kimage.astro.mosaic.HeaderPanelWcsResolver
+import ch.obermuhlner.kimage.astro.mosaic.MetadataPanelWcsResolver
+import ch.obermuhlner.kimage.astro.mosaic.MosaicReportRow
+import ch.obermuhlner.kimage.astro.mosaic.imageCopiesOfEnhance
+import ch.obermuhlner.kimage.astro.mosaic.logMosaicReport
+import ch.obermuhlner.kimage.astro.mosaic.writeMosaicReport
+import ch.obermuhlner.kimage.astro.mosaic.PanelPlacement
+import ch.obermuhlner.kimage.astro.mosaic.PlacementConfidence
+import ch.obermuhlner.kimage.astro.mosaic.SolverPanelWcsResolver
+import ch.obermuhlner.kimage.astro.mosaic.PANEL_STAMP_FILE
+import ch.obermuhlner.kimage.astro.mosaic.Panel
+import ch.obermuhlner.kimage.astro.mosaic.panelFingerprint
+import ch.obermuhlner.kimage.astro.mosaic.PanelWcsResolver
+import ch.obermuhlner.kimage.astro.mosaic.StitchPanel
+import ch.obermuhlner.kimage.astro.mosaic.TanWcs
+import ch.obermuhlner.kimage.astro.mosaic.findPanels
+import ch.obermuhlner.kimage.astro.mosaic.stitchPanels
+import ch.obermuhlner.kimage.astro.mosaic.mosaicFingerprint
+import ch.obermuhlner.kimage.astro.mosaic.writeFitsWithWcs
+import ch.obermuhlner.kimage.astro.mosaic.panelConfig
+import ch.obermuhlner.kimage.astro.mosaic.panelDirectory
+import ch.obermuhlner.kimage.astro.mosaic.requireMosaicConfig
 import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom
 import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.*
 import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.Green
@@ -105,6 +128,8 @@ import ch.obermuhlner.kimage.core.image.stack.StackConfig as CoreStackConfig
 private const val MEMORY_MARGIN_BYTES = 256L * 1024 * 1024
 
 /** Copies of a frame in memory while its star quality is analyzed (measured, see requirements.md). */
+/** The vignette of `calibrate.vignette.fromLights` is measured on at most this many frames. */
+private const val VIGNETTE_MAX_FRAMES = 24
 private const val COPIES_ANALYZE = 16
 private const val COPIES_CALIBRATE = 6
 private const val COPIES_NORMALIZE = 4
@@ -171,6 +196,39 @@ data class ProcessConfig(
     var output: OutputFormatConfig = OutputFormatConfig(),
     var sources: MutableList<SourceConfig>? = null,
     var performance: PerformanceConfig = PerformanceConfig(),
+    /** Several panels of a larger field that are stacked separately and stitched into one image. */
+    var mosaic: MosaicConfig = MosaicConfig(),
+)
+
+/** How a panel that cannot be placed on the sky is handled. */
+enum class OnUnsolvedPanel {
+    /** Warn and stitch the mosaic without the panel. */
+    Skip,
+    /** Stop with an error naming the panel. */
+    Abort,
+}
+
+/** How the background of the panels is matched in the overlaps. */
+enum class MatchBackground {
+    None,
+    /** A constant offset per panel. */
+    Offset,
+    /** A tilted plane per panel. */
+    Plane,
+}
+
+/** A mosaic of several panels (directories of light frames), see [ch.obermuhlner.kimage.astro.mosaic.findPanels]. */
+data class MosaicConfig(
+    var enabled: Boolean = false,
+    /** The panels with name and directory (relative to the working directory), `null` = every subdirectory of `format.inputDirectory` with light frames. */
+    var panels: MutableList<SessionConfig>? = null,
+    var onUnsolvedPanel: OnUnsolvedPanel = OnUnsolvedPanel.Skip,
+    /** Match the brightness scale of the panels in the overlaps. */
+    var normalizeScale: Boolean = true,
+    var matchBackground: MatchBackground = MatchBackground.Plane,
+    /** Pixel scale of the stitched image relative to the panels, above 0 and at most 1 (0.5 = half the width and height). */
+    var outputScale: Double = 1.0,
+    var resampling: Resampling = Resampling.Lanczos3,
 )
 
 data class PerformanceConfig(
@@ -409,6 +467,8 @@ data class VignetteConfig(
     var centerY: Double = 0.5,
     var quadratic: Double = 0.0,
     var quartic: Double = 0.0,
+    /** Measure `quadratic` and `quartic` from the sky background of the light frames, see [measureVignetteFromLights]. */
+    var fromLights: Boolean = false,
 ) {
     fun toRadialVignette() = RadialVignette(centerX, centerY, quadratic, quartic)
 }
@@ -1357,7 +1417,7 @@ class AstroProcess(val config: ProcessConfig) {
             require(it >= 0.0 && it < 1.0) { "$key.blackLevel must be at least 0 and less than 1, but is $it" }
         }
         val vignette = calibrate.vignette
-        if (!vignette.enabled) return
+        if (!vignette.enabled || vignette.fromLights) return
         for ((name, value) in listOf("centerX" to vignette.centerX, "centerY" to vignette.centerY)) {
             require(value in 0.0..1.0) { "$key.vignette.$name must be between 0 and 1 (relative to the image size), but is $value" }
         }
@@ -1366,6 +1426,54 @@ class AstroProcess(val config: ProcessConfig) {
         }
         require(vignette.toRadialVignette().minimumFactor() > 0.1) {
             "$key.vignette.quadratic ${vignette.quadratic} and quartic ${vignette.quartic} darken a corner of the image by more than 90%"
+        }
+    }
+
+    /**
+     * Replaces `calibrate.vignette` with the vignette measured from the sky background of the light [frames],
+     * if `calibrate.vignette.fromLights` is set. A flat frame still has priority over the vignette.
+     *
+     * The median over at most [VIGNETTE_MAX_FRAMES] evenly spaced frames is used, rounded to 3 digits so that the
+     * panels of a mosaic are not processed again because a frame was added.
+     */
+    private fun resolveVignetteFromLights(frames: List<File>) {
+        val setting = config.calibrate.vignette
+        if (!setting.fromLights) return
+        Log.info()
+        Log.info("### Measuring the vignette from the light frames ...")
+        val selected = if (frames.size <= VIGNETTE_MAX_FRAMES) frames else List(VIGNETTE_MAX_FRAMES) { frames[it * frames.size / VIGNETTE_MAX_FRAMES] }
+        val bayerMosaic = config.format.debayer.enabled && !config.calibrate.debayer.enabled
+        val fits = selected.mapNotNull { file ->
+            var image = ImageReader.read(file)
+            if (config.calibrate.debayer.enabled) {
+                image = debayerImageIfConfigured(image, config.format.debayer.copy(cleanupBadPixels = false))
+            }
+            fitRadialVignetteFromLight(image, null, config.calibrate.blackLevel, bayerMosaic)
+        }
+        val measured = fits.takeIf { it.isNotEmpty() }?.let { combineRadialVignettes(it) }
+        if (measured == null) {
+            Log.warn("The vignette could not be measured from the light frames (too few, too small or too dark), it is not corrected")
+            config.calibrate.vignette = VignetteConfig(enabled = false)
+            return
+        }
+        fun round(value: Double) = Math.round(value * 1000.0) / 1000.0
+        val vignette = VignetteConfig(enabled = true, quadratic = round(measured.vignette.quadratic), quartic = round(measured.vignette.quartic))
+        Log.info("Vignette measured on ${measured.frames} of ${frames.size} frames: quadratic ${vignette.quadratic}, quartic ${vignette.quartic} " +
+            "(corner brightness ${"%.0f".format(Locale.ROOT, 100.0 * vignette.toRadialVignette().minimumFactor())}% of the center, spread between frames ${"%.3f".format(Locale.ROOT, measured.spread)})")
+        if (config.calibrate.blackLevel == null) {
+            Log.info("calibrate.blackLevel is not set: if the camera adds a constant offset, the vignette is measured too weak")
+        }
+        if (measured.spread > 0.05) {
+            Log.warn("The vignette differs between the frames: the sky of some frames is not smooth (nebulae, clouds, moon), check the result")
+        }
+        if (vignette.quadratic == 0.0 && vignette.quartic == 0.0) {
+            Log.info("There is no vignette to correct")
+            config.calibrate.vignette = VignetteConfig(enabled = false)
+        } else if (vignette.toRadialVignette().minimumFactor() <= 0.1) {
+            Log.warn("The measured vignette darkens a corner by more than 90%, it is not corrected")
+            config.calibrate.vignette = VignetteConfig(enabled = false)
+        } else {
+            config.calibrate.vignette = vignette
         }
     }
 
@@ -1845,12 +1953,20 @@ class AstroProcess(val config: ProcessConfig) {
         Log.info("### Calibrating ${frames.size} images${session?.let { " of session ${it.name}" } ?: ""} ...")
 
         val outputDirectory = workingDirectory.resolve(config.calibrate.calibratedOutputDirectory)
+        // frames that were calibrated with another vignette (or without) are calibrated again
+        val vignetteSignature = masters.vignette?.toString() ?: "none"
+        // next to the directory: the calibrated directory contains only frames
+        val vignetteFile = outputDirectory.resolveSibling("${outputDirectory.name}-vignette-${session?.name ?: "all"}.txt")
+        val vignetteChanged = (if (vignetteFile.isFile) vignetteFile.readText().trim() else "none") != vignetteSignature
+        if (vignetteChanged && outputDirectory.listFiles().orEmpty().any { it.isFile && it.extension == config.format.outputImageExtension }) {
+            Log.info("The vignette changed, calibrating the frames again")
+        }
         val threads = logFrameThreads(frames.first().file, COPIES_CALIBRATE, reservedBytes = masterFramesBytes(masters.bias, masters.dark, masters.flat), debayerEnabled = config.format.debayer.enabled)
         val calibratedFrames = elapsed("Calibrating ${frames.size} light frames") {
             frames.parallelMapOrdered(threads) { _, frame ->
                 val outputFile = outputDirectory.resolve("${frame.name}.${config.format.outputImageExtension}")
                 // frames that are older than a master frame were calibrated before an interrupted run created it
-                if (outputFile.exists() && outputFile.lastModified() >= masters.newestMaster && !masters.dirty) {
+                if (outputFile.exists() && outputFile.lastModified() >= masters.newestMaster && !masters.dirty && !vignetteChanged) {
                     return@parallelMapOrdered CalibratedFrame(outputFile, wasProcessed = false)
                 }
 
@@ -1865,6 +1981,8 @@ class AstroProcess(val config: ProcessConfig) {
                 CalibratedFrame(outputFile, wasProcessed = true)
             }
         }
+        outputDirectory.mkdirs()
+        vignetteFile.writeText(vignetteSignature)
         return CalibratedSession(calibratedFrames, masters.used, masters.newestMaster, masters.dirty)
     }
 
@@ -1902,6 +2020,197 @@ class AstroProcess(val config: ProcessConfig) {
     private fun referenceSelectionMode(): String =
         if (config.align.referenceFile != null) "File" else config.align.reference.name
 
+    /** Calibrates, aligns and stacks every panel of the mosaic on its own, each in `astro-process/panels/<name>`. */
+    private fun processMosaicPanels() {
+        val panels = findPanels(workingDirectory, config)
+        Log.info()
+        Log.info("### Mosaic with ${panels.size} panels: ${panels.joinToString { it.name }}")
+        // the panels share the optics: one vignette from the lights of all panels, so that the panels match at their edges
+        resolveVignetteFromLights(panels.flatMap { panel ->
+            findInputFrames(workingDirectory, config.copy(sessions = panel.sessions.toMutableList(), format = config.format.copy(inputDirectory = "."))).map { it.file }
+        })
+        for ((index, panel) in panels.withIndex()) {
+            Log.info()
+            Log.info("### Panel ${index + 1}/${panels.size}: ${panel.name}")
+            val panelProcessConfig = panelConfig(config, panel)
+            val panelDir = panelDirectory(workingDirectory, panel)
+            val stampFile = panelDir.resolve(PANEL_STAMP_FILE)
+            val fingerprint = panelFingerprint(panelProcessConfig, workingDirectory)
+            if (hasStackedPanel(panel) && stampFile.isFile && stampFile.readText() == fingerprint) {
+                Log.info("The frames and settings of the panel ${panel.name} are unchanged, it is not processed again")
+                continue
+            }
+            stampFile.delete()
+            val process = AstroProcess(panelProcessConfig)
+            process.workingDirectory = workingDirectory
+            process.maxMemoryProvider = maxMemoryProvider
+            process.plateSolverFactory = plateSolverFactory
+            process.stopAfterStack = true
+            process.panelDirectory = panelDir
+            process.processAstroSteps()
+            stampFile.parentFile.mkdirs()
+            stampFile.writeText(fingerprint)
+        }
+        Log.info()
+        Log.info("### ${panels.size} panels stacked in ${workingDirectory.resolve("astro-process/panels").absoluteFile.normalize()}")
+        stitchMosaic(panels)
+    }
+
+    /** Finds where the stacked panels lie on the sky, by default from the plate solve of the panel or the FITS header. */
+    internal var panelWcsResolver: PanelWcsResolver? = null
+
+    /** The plate solve of the panel run, then the solver with the header RA/DEC as hint (if `platesolve.enabled`), then the WCS in the header. */
+    private fun defaultPanelWcsResolver(): PanelWcsResolver = FallbackPanelWcsResolver(
+        listOfNotNull(
+            MetadataPanelWcsResolver(),
+            if (config.platesolve.enabled) SolverPanelWcsResolver(plateSolverFactory(config.platesolve), workingDirectory) else null,
+            HeaderPanelWcsResolver(),
+        )
+    )
+
+    /** `true` if the panel has a stacked image with its metadata, so that it can be placed and stitched. */
+    private fun hasStackedPanel(panel: Panel): Boolean {
+        val directory = panelDirectory(workingDirectory, panel).resolve("stacked")
+        return directory.listFiles().orEmpty().any { it.isFile && it.extension == "fits" && "_stacked_" in it.name && stackedMetadataFile(it).isFile }
+    }
+
+    private fun stackedPanelFile(panel: Panel): File {
+        val directory = panelDirectory(workingDirectory, panel).resolve("stacked")
+        return directory.listFiles().orEmpty()
+            .filter { it.isFile && it.extension == "fits" && "_stacked_" in it.name }
+            .maxByOrNull { it.lastModified() }
+            ?: error("The panel ${panel.name} has no stacked image in ${directory.absoluteFile.normalize()}")
+    }
+
+    /**
+     * Places the stacked panels on one canvas, blends them to one linear image and runs the enhance, output and annotate steps on it.
+     *
+     * The stitched image is written like a stacked image (with metadata and WCS) to `stack.stackedOutputDirectory`.
+     */
+    private fun stitchMosaic(panels: List<Panel>) {
+        Log.info()
+        Log.info("### Stitching ${panels.size} panels ...")
+
+        class Placed(val panel: Panel, val file: File, val width: Int, val height: Int, val placement: PanelPlacement) {
+            val wcs: TanWcs get() = placement.wcs
+        }
+        val resolver = panelWcsResolver ?: defaultPanelWcsResolver()
+        val placed = mutableListOf<Placed>()
+        val unplaced = mutableListOf<Panel>()
+        for (panel in panels) {
+            val file = stackedPanelFile(panel)
+            val image = ImageReader.read(file)
+            val placement = resolver.resolve(panel, file, image)
+            if (placement == null) {
+                unplaced += panel
+                continue
+            }
+            Log.info("Panel '${panel.name}' placed by ${placement.source} (${placement.confidence} confidence)")
+            if (placement.confidence == PlacementConfidence.Lower) {
+                Log.warn("Panel '${panel.name}' is placed with lower confidence from the WCS in the FITS header, enable platesolve for a precise position")
+            }
+            placed += Placed(panel, file, image.width, image.height, placement)
+        }
+        val unplacedNames = unplaced.joinToString { "'${it.name}'" }
+        if (unplaced.isNotEmpty() && (config.mosaic.onUnsolvedPanel == OnUnsolvedPanel.Abort || placed.isEmpty())) {
+            // no stitched image of an earlier run may remain
+            workingDirectory.resolve(config.stack.stackedOutputDirectory).listFiles().orEmpty()
+                .filter { it.name.startsWith("mosaic_stacked_") }.forEach { it.delete() }
+        }
+        check(placed.isNotEmpty()) {
+            "No panel of the mosaic could be placed on the sky ($unplacedNames): enable platesolve or use frames with WCS in the header"
+        }
+        check(unplaced.isEmpty() || config.mosaic.onUnsolvedPanel != OnUnsolvedPanel.Abort) {
+            "The mosaic panel(s) $unplacedNames cannot be placed on the sky (no plate solve and no WCS in the header) and mosaic.onUnsolvedPanel is Abort: " +
+                "enable platesolve, fix the frames, or set mosaic.onUnsolvedPanel to Skip"
+        }
+        for (panel in unplaced) {
+            Log.warn("Panel '${panel.name}' cannot be placed on the sky (no plate solve and no WCS in the header), it is not part of the mosaic")
+        }
+
+        // the stitch is only repeated if a panel stack, its placement or a mosaic setting changed
+        val stackedDirectory = workingDirectory.resolve(config.stack.stackedOutputDirectory)
+        val fingerprintFile = stackedDirectory.resolve("mosaic-settings.txt")
+        val fingerprint = mosaicFingerprint(placed.map { Triple(it.panel.name, it.file, it.wcs) }, config.mosaic)
+        val existingStitched = stackedDirectory.listFiles().orEmpty().filter { it.name.startsWith("mosaic_stacked_") && it.extension == "fits" }
+        val existingMetadata = existingStitched.singleOrNull()?.let { stackedMetadataFile(it) }
+        if (existingMetadata != null && existingMetadata.isFile && fingerprintFile.isFile && fingerprintFile.readText() == fingerprint) {
+            Log.info("The panels and mosaic settings are unchanged, the stitched image ${existingStitched.single()} is reused")
+            val metadata = readStackedMetadata(existingMetadata)
+            enhanceStackedImage(ImageReader.read(existingStitched.single()), null, metadata.wcs, metadata.tokens, false)
+            return
+        }
+        fingerprintFile.delete()
+
+        val mosaic = elapsed("Stitching panels") {
+            stitchPanels(
+                placed.map { p -> StitchPanel(p.panel.name, p.width, p.height, p.wcs) { Log.info("Loading ${p.file}"); ImageReader.read(p.file) } },
+                config.mosaic.resampling,
+                config.mosaic.outputScale,
+                config.mosaic.normalizeScale,
+                config.mosaic.matchBackground,
+                enhanceCopies = imageCopiesOfEnhance(config.enhance),
+            )
+        }
+        val canvas = mosaic.canvas
+        val wcsData = canvas.wcs.toMap(canvas.width, canvas.height)
+
+        // the tokens come from the first panel, the counts are the sums over all panels
+        val panelMetadata = placed.mapNotNull { p -> stackedMetadataFile(p.file).takeIf { it.isFile }?.let { readStackedMetadata(it) } }
+        val infoTokens = (panelMetadata.firstOrNull()?.tokens ?: emptyMap()).filterKeys { !it.startsWith("wcs.") }.toMutableMap()
+        val stackedCount = panelMetadata.sumOf { it.stackedCount }
+        val inputCount = panelMetadata.sumOf { it.inputCount }
+        infoTokens[InfoTokens.stackedCount.name] = stackedCount.toString()
+        infoTokens[InfoTokens.inputCount.name] = inputCount.toString()
+        infoTokens[InfoTokens.processDate.name] = formatProcessDate()
+        wcsData.forEach { infoTokens["wcs." + it.key] = it.value }
+        val centerRa = canvas.wcs.crval1
+        val centerDec = canvas.wcs.crval2
+        infoTokens["ra"] = raToString(centerRa)
+        infoTokens["dec"] = decToString(centerDec)
+
+        stackedDirectory.listFiles().orEmpty().filter { it.name.startsWith("mosaic_stacked_") }.forEach { it.delete() }
+        val stitchedFile = stackedDirectory.resolve("mosaic_stacked_${placed.size}.fits")
+        Log.info("Saving $stitchedFile")
+        writeFitsWithWcs(mosaic.image, wcsData, stitchedFile)
+        writeStackedMetadata(
+            stackedMetadataFile(stitchedFile),
+            StackedMetadata(
+                stackedFile = stitchedFile.name,
+                algorithm = config.stack.algorithm.name,
+                stackedCount = stackedCount,
+                inputCount = inputCount,
+                tokens = infoTokens.toMap(),
+                referenceWidth = canvas.width,
+                referenceHeight = canvas.height,
+                autoCrop = null,
+                minCoverage = null,
+                wcs = wcsData,
+                frames = placed.map { it.panel.name },
+                rejected = emptyMap(),
+            )
+        )
+
+        val reportRows = panels.map { panel ->
+            val p = placed.firstOrNull { it.panel.name == panel.name }
+            if (p == null) {
+                MosaicReportRow(panel.name, "skipped", reason = "the panel could not be placed on the sky (no plate solve and no WCS in the header)")
+            } else {
+                val offset = canvas.offsets[panel.name]
+                MosaicReportRow(
+                    panel.name, "placed", p.placement.source.name, p.placement.confidence.name,
+                    offset?.first, offset?.second, p.wcs.pixelScale * 3600.0, mosaic.panelResiduals[panel.name],
+                )
+            }
+        }
+        writeMosaicReport(stackedDirectory.resolve("mosaic-report.tsv"), reportRows)
+        logMosaicReport(reportRows)
+
+        markEnhancedOutdated()
+        fingerprintFile.writeText(fingerprint)
+        enhanceStackedImage(mosaic.image, null, wcsData, infoTokens, true)
+    }
+
     /** Runs the pipeline and logs to the console and to a timestamped file in `astro-process/logs`. */
     fun processAstro() {
         Log.withFile(workingDirectory.resolve("astro-process/logs")) {
@@ -1910,10 +2219,24 @@ class AstroProcess(val config: ProcessConfig) {
         }
     }
 
+    /** Stops after stacking, used for the panels of a mosaic. */
+    internal var stopAfterStack: Boolean = false
+
+    /** The directory of the panel of a mosaic (`astro-process/panels/<name>`), `null` for a normal run. */
+    internal var panelDirectory: File? = null
+
     private fun processAstroSteps() {
+        requireMosaicConfig(config)
+        if (config.mosaic.enabled) {
+            processMosaicPanels()
+            return
+        }
         requirePerformanceConfig()
         requireCalibrateConfig()
         requireStarNetAvailable()
+        if (panelDirectory == null) {
+            resolveVignetteFromLights(findInputFrames(workingDirectory, config).map { it.file })
+        }
         val infoTokens = mutableMapOf<String, String>()
         val currentDir = workingDirectory
 
@@ -2137,7 +2460,7 @@ class AstroProcess(val config: ProcessConfig) {
         val correctedTargetConfig = resolvedTarget(config.target)
 
         // A WCS from a previous run may belong to other input files: only the solution of this run is used
-        val referenceWcsFile = currentDir.resolve("astro-process").resolve("reference.wcs")
+        val referenceWcsFile = (panelDirectory ?: currentDir.resolve("astro-process")).resolve("reference.wcs")
         if (config.platesolve.enabled) {
             referenceWcsFile.delete()
         }
@@ -2501,14 +2824,30 @@ class AstroProcess(val config: ProcessConfig) {
                     referenceHeight = referenceImageHeight,
                     autoCrop = crop,
                     minCoverage = if (config.stack.autoCrop.enabled) config.stack.autoCrop.minCoverage else null,
-                    wcs = wcsData,
+                    wcs = wcsData ?: keptPanelWcs(outputStackedFile, alignedFiles.map { it.nameWithoutExtension }),
                     frames = alignedFiles.map { it.nameWithoutExtension },
                     rejected = frameSelection.rejected.entries.sortedBy { it.key.name }.associate { it.key.nameWithoutExtension to it.value },
                 )
             )
 
-            enhanceStackedImage(stackedImage, crop, wcsData, infoTokens, dirty)
+            if (stopAfterStack) {
+                Log.info("Panel stacked: $outputStackedFile")
+            } else {
+                enhanceStackedImage(stackedImage, crop, wcsData, infoTokens, dirty)
+            }
         }
+    }
+
+    /**
+     * The plate solution that an earlier run stored for the same stacked frames of a panel, `null` for a normal run.
+     *
+     * A panel that is processed again without a plate solve (plate solving switched off or failed) keeps its placement.
+     */
+    private fun keptPanelWcs(stackedFile: File, frames: List<String>): Map<String, String>? {
+        if (panelDirectory == null) return null
+        val metadataFile = stackedMetadataFile(stackedFile).takeIf { it.isFile } ?: return null
+        val previous = runCatching { readStackedMetadata(metadataFile) }.getOrNull() ?: return null
+        return previous.wcs.takeIf { previous.stackedFile == stackedFile.name && previous.frames == frames }
     }
 
     /**
