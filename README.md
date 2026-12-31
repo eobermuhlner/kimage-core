@@ -1011,6 +1011,9 @@ The software automatically handles these steps:
 3. **Stacking** - Combines aligned images (reduces noise)
 4. **Enhancement** - Applies contrast stretching, noise reduction, color balance
 
+With `mosaic.enabled` the steps 1 to 3 run for every panel on its own, then the panels are placed on the sky and stitched into one image
+before the enhancement, see [Mosaic Configuration](#mosaic-configuration).
+
 ## Pipeline Variants
 
 The enhancement stage supports several advanced branching patterns that go beyond the single linear pipeline.
@@ -1721,7 +1724,14 @@ sessions:                       # null = no sessions (default)
 
 ### Mosaic Configuration
 Several panels of a larger field are calibrated, aligned and stacked on their own, then placed on the sky and stitched into one
-image that flows through `enhance`, `annotate` and `output` like a normal stack. Mosaics are off by default.
+image, which then goes through `enhance`, `annotate` and `output`. Mosaics are off by default.
+
+> **Status:** the stitching itself works (placement, matching, blending, reruns). The `enhance` steps do not yet respect the empty areas
+> around the panels, see [Known limitations of mosaics](#known-limitations-of-mosaics) before you rely on the enhanced result.
+
+**Prerequisites:** one subdirectory per panel with its light frames, a working plate solver
+([ASTAP](https://www.hnsky.org/astap.htm) with a star database, `platesolve.enabled: true`, see the `platesolve` section), and the same
+telescope, camera and orientation for all panels. At least 3 frames per panel are recommended, and overlapping edges of about 10 % or more.
 ```yaml
 mosaic:
   enabled: false                # true = every panel is stacked on its own and the panels are stitched
@@ -1766,8 +1776,9 @@ mosaic:
 ```
 
 - **Workflow:** every panel is calibrated, aligned and stacked into `astro-process/panels/<name>/{calibrated,aligned,stacked}`
-  (FITS). Each panel is placed on the sky with the plate solver (`platesolve.enabled: true`, the RA/DEC of the FITS header is used
-  as search hint), or with the WCS in the FITS header as lower confidence fallback. The panels are reprojected on one north-up canvas,
+  (FITS). Each panel is placed on the sky with the plate solver (`platesolve.enabled: true`), the RA/DEC of the first light frame of the
+  panel is used as search hint. There is no usable fallback without a plate solve: the stacked panel files do not contain a WCS, and a
+  panel that was never solved cannot be placed. The panels are reprojected on one north-up canvas,
   their overlaps are matched in scale and background, and blended with weights that fall toward the panel edges.
   The result is `mosaic_stacked_<N>.fits` in `stack.stackedOutputDirectory`, with a TAN WCS so that `annotate` lines up.
 - **Panels that cannot be placed:** `onUnsolvedPanel: Skip` stitches the others, and `Abort` stops without a stitched image. If no
@@ -1794,7 +1805,54 @@ mosaic:
   again without restacking the panels. Delete `panel-settings.txt` of a panel to process it again.
 - **Placement is kept:** the plate solution of a panel is stored with its stacked image. A panel that is processed again without a solve
   (`platesolve.enabled: false`, or a failed solve) keeps the placement of the same frames.
-- **Restrictions:** `mosaic` cannot be combined with `sessions` or `stack.perFrame`.
+- **Restrictions:** `mosaic` cannot be combined with `sessions` or `stack.perFrame`. A panel is one directory, several nights of a panel are not supported yet.
+- **Output name:** the output files are named after the first frame of the first panel and the total number of frames (`..._98x_...`), set
+  `output.outputName` to name the mosaic.
+
+#### Commands with mosaics
+
+| Command | With `mosaic.enabled: true` |
+|---------|-----------------------------|
+| `process` | Works. A rerun skips unchanged panels, see **Reruns**. |
+| `process --from-stacked` | Works on the stitched image `mosaic_stacked_<N>` and runs only `enhance`, `annotate` and `output`. |
+| `process` with `quick: true` | Every panel uses its first `quickCount` frames, all panels are still stacked and stitched. |
+| `vignette` | Works as before: it measures the flats. The frames of the panels are measured with `calibrate.vignette.fromLights`. |
+| `stars` | **Not supported:** it looks for frames in `format.inputDirectory` itself, finds none and prints an empty list. |
+| `archive` | **Not supported:** it does not look into the panel directories and frees nothing. Archive the panels by hand. |
+
+#### Known limitations of mosaics
+
+- **Empty areas in `enhance`:** the pixels outside the panels, and the holes of panels that could not be placed, are 0 in the stitched image.
+  The `enhance` steps do not know that and treat them as sky. In a test with 40 panels, a rotated grid and 4 missing panels, the enhanced
+  result was unusable (a smooth colour field with concentric ellipses, no nebula) although the stitched linear image is correct. Cropping
+  the stitched image to a fully covered area with a `crop` step before the other steps is the only workaround (not verified yet),
+  so plan the mosaic as a rectangle, or work on `astro-process/stacked/mosaic_stacked_<N>.fits` with other software.
+- **Bad panels are stitched like the others:** a panel with trailed stars or clouds is neither rejected nor weighted down. Look at the
+  previews `astro-process/panels/<name>/stacked/*_preview.jpg` and list only the good panels in `mosaic.panels`.
+- **Gradients between the panels** (different night time, light pollution, no flats) are only matched with a constant or a plane in
+  the overlaps (`matchBackground`). The result can still show broad bands. Flats, or `calibrate.vignette.fromLights` for a camera with
+  a real vignette, reduce this; on an ASI533MC it measured only 1 % corner darkening.
+- **Memory:** huge canvases need a lower `outputScale` (see **Large mosaics**).
+
+#### Troubleshooting mosaics
+
+- **A panel is skipped ("cannot be placed on the sky"):** look at `mosaic-report.tsv`, then at the panel directory. If all frames of the
+  panel failed to align (`astro-process/panels/<name>/aligned/failed.txt`), only the reference frame is stacked, which is often too
+  noisy or trailed to be plate solved. Frames taken in twilight, through clouds or with trailed stars are the usual reason. Add frames,
+  remove the panel, or loosen the `align` settings. Delete `panel-settings.txt` of the panel to process it again.
+- **No panel can be placed:** check that `platesolve.enabled` is `true` and that ASTAP finds its star database (run `astap_cli` on a
+  frame). With `platesolve.enabled: false` only an earlier solve of the same frames is used.
+- **"The mosaic canvas ... needs about ... MB":** lower `mosaic.outputScale` (0.5 halves the width and height, so a quarter of the pixels), or reduce the
+  number of `addToHighDynamicRange` exposures, or raise `-Xmx` (`JAVA_OPTS`).
+- **The rerun processes a panel again:** a changed setting up to the stack, a new or changed frame, or a new program version changes
+  its fingerprint. The log says which panels are skipped.
+
+#### Example and run times
+
+A real test: 40 panels (6 x 7 grid minus two) of 3 x 120 s frames, a 3008 x 3008 colour camera at 368 mm (2.1 arcsec per pixel, 1.75 degrees per panel),
+no calibration frames. The first run (calibrate, align, platesolve, stack) took about 3 to 4 hours, mostly alignment and plate solving
+of 40 panels. 36 panels could be placed. The stitch at `outputScale: 0.5` (10294 x 12302 pixels) took about 20 minutes; the enhance steps for a
+workflow with 8 HDR exposures at `outputScale: 0.35` (about 7200 x 8600 pixels) another 15 to 20 minutes. A rerun without changes skips all panels in seconds.
 
 ### Calibration Configuration
 ```yaml
