@@ -13,7 +13,6 @@ import ch.obermuhlner.kimage.core.image.crop.crop
 import ch.obermuhlner.kimage.core.math.Histogram
 import ch.obermuhlner.kimage.core.math.StandardDeviation
 import ch.obermuhlner.kimage.core.math.average
-import ch.obermuhlner.kimage.core.math.huberWinsorizeInplace
 import ch.obermuhlner.kimage.core.math.huberWinsorizedSigmaClipInplace
 import ch.obermuhlner.kimage.core.math.median
 import ch.obermuhlner.kimage.core.math.medianInplace
@@ -76,7 +75,7 @@ enum class StackPrecision {
  *
  * @param algorithm         stacking algorithm to apply per pixel
  * @param kappa             sigma-clip threshold (used by sigma-clip and winsorize variants)
- * @param iterations        sigma-clip iteration count
+ * @param iterations        sigma-clip iteration count (not used by the winsorized sigma-clip variants and SmartMax)
  * @param precision         whether to store intermediate pixel values as Float or Double
  * @param tempDir           directory for memory-mapped temp files; null = system temp dir
  * @param maxDiskSpaceBytes maximum bytes allowed for memory-mapped temp files.
@@ -301,13 +300,10 @@ private fun buildWeightedStackingMethod(
         weightedMean(values, weights, Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY)
     }
     StackAlgorithm.WinsorizedSigmaClipAverage -> { values, weights ->
-        val winsorized = values.copyOf().huberWinsorizeInplace()
-        val low = winsorized.min()
-        val high = winsorized.max()
-        val n = winsorized.sigmaClipInplace(kappa, iterations)
-        winsorized.sort(0, n)
-        val clampedValues = DoubleArray(values.size) { values[it].coerceIn(low, high) }
-        weightedMean(clampedValues, weights, winsorized[0]..winsorized[n - 1])
+        val clipped = values.copyOf()
+        val n = clipped.huberWinsorizedSigmaClipInplace(kappa)
+        clipped.sort(0, n)
+        weightedMean(values, weights, clipped[0]..clipped[n - 1])
     }
     else -> throw IllegalArgumentException("Stack algorithm $algorithm does not support weights")
 }
@@ -342,16 +338,16 @@ private fun buildDoubleStackingMethod(
         arr.average()
     }
     StackAlgorithm.SmartMax -> { arr ->
-        val n = arr.huberWinsorizedSigmaClipInplace(kappa, iterations, histogram = sigmaClipHistogram)
+        val n = arr.huberWinsorizedSigmaClipInplace(kappa, histogram = sigmaClipHistogram)
         arr.sort(0, n)
         arr[n - 1]
     }
     StackAlgorithm.WinsorizedSigmaClipMedian -> { arr ->
-        val n = arr.huberWinsorizedSigmaClipInplace(kappa, iterations, histogram = sigmaClipHistogram)
+        val n = arr.huberWinsorizedSigmaClipInplace(kappa, histogram = sigmaClipHistogram)
         arr.medianInplace(0, n)
     }
     StackAlgorithm.WinsorizedSigmaClipAverage -> { arr ->
-        val n = arr.huberWinsorizedSigmaClipInplace(kappa, iterations, histogram = sigmaClipHistogram)
+        val n = arr.huberWinsorizedSigmaClipInplace(kappa, histogram = sigmaClipHistogram)
         arr.average(0, n)
     }
     StackAlgorithm.SigmaClipWeightedMedian -> { arr ->

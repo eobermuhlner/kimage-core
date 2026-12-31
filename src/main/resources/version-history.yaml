@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.8.0"
+  changes:
+    - "stack.algorithm: WinsorizedSigmaClipAverage, WinsorizedSigmaClipMedian and SmartMax now remove outliers such as satellite trails completely and keep the good values (a single trail could cause many good values to be removed before, which left thin dark lines and more noise); stack.iterations has no effect on these algorithms anymore; nothing has to be changed in configurations, delete astro-process/stacked to stack existing images again."
+
 - version: "5.7.0"
   changes:
     - "mosaic: new optional section (enabled, panels, onUnsolvedPanel, normalizeScale, matchBackground, outputScale, resampling), disabled by default: set mosaic.enabled: true to calibrate, align and stack every subdirectory of format.inputDirectory with light frames (or every directory of mosaic.panels, with name and directory like a session) as its own panel into astro-process/panels/<name>/stacked; for panels with only 3 frames prefer stack.algorithm Median or Average; it cannot be combined with sessions."

@@ -101,6 +101,12 @@ fun DoubleArray.sigmaClipInplace(low: Double, high: Double, offset: Int = 0, len
 }
 
 fun FloatArray.huberWinsorizeInplace(offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population): FloatArray {
+    huberWinsorizeCenterAndSigmaInplace(offset, length, standardDeviationType)
+    return this
+}
+
+/** Winsorizes the values and returns their robust center and standard deviation, which outliers hardly influence. */
+private fun FloatArray.huberWinsorizeCenterAndSigmaInplace(offset: Int, length: Int, standardDeviationType: StandardDeviation): Pair<Float, Float> {
     val huberEpsilon = 0.0005
     val huberKappa = 1.5f
     val huberSigmaFactor = 1.345f
@@ -117,21 +123,37 @@ fun FloatArray.huberWinsorizeInplace(offset: Int = 0, length: Int = size-offset,
         val change = abs(sigma - lastSigma) / lastSigma
     } while (change > huberEpsilon)
 
-    return this
+    return Pair(median, sigma)
 }
 
-fun FloatArray.huberWinsorizedSigmaClipInplace(kappa: Float, iterations: Int = 1, offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population, histogram: Histogram? = null): Int {
-    huberWinsorizeInplace(offset, length, standardDeviationType)
-    return sigmaClipInplace(kappa, iterations, offset, length, standardDeviationType, histogram = histogram)
+/**
+ * Removes the values further than [kappa] robust standard deviations from the robust center.
+ *
+ * Winsorizing is only used to measure center and standard deviation, the values themselves are not changed.
+ * Clipping the winsorized values instead would remove all values at the winsorizing limits at once, or none of them,
+ * so that a single outlier could decide about many good values.
+ */
+fun FloatArray.huberWinsorizedSigmaClipInplace(kappa: Float, offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population, histogram: Histogram? = null): Int {
+    val winsorized = copyOfRange(offset, offset+length)
+    val (center, sigma) = winsorized.huberWinsorizeCenterAndSigmaInplace(0, length, standardDeviationType)
+    val clippedLength = sigmaClipInplace(center - kappa * sigma, center + kappa * sigma, offset, length)
+    histogram?.add(clippedLength)
+    return clippedLength
 }
 
-fun FloatArray.huberWinsorizedSigmaClip(kappa: Float, iterations: Int = 1, offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population, histogram: Histogram? = null): FloatArray {
+fun FloatArray.huberWinsorizedSigmaClip(kappa: Float, offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population, histogram: Histogram? = null): FloatArray {
     val array = copyOfRange(offset, offset+length)
-    val clippedLength = array.huberWinsorizedSigmaClipInplace(kappa, iterations, 0, length, standardDeviationType, histogram)
+    val clippedLength = array.huberWinsorizedSigmaClipInplace(kappa, 0, length, standardDeviationType, histogram)
     return array.copyOfRange(0, clippedLength)
 }
 
 fun DoubleArray.huberWinsorizeInplace(offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population): DoubleArray {
+    huberWinsorizeCenterAndSigmaInplace(offset, length, standardDeviationType)
+    return this
+}
+
+/** Winsorizes the values and returns their robust center and standard deviation, which outliers hardly influence. */
+private fun DoubleArray.huberWinsorizeCenterAndSigmaInplace(offset: Int, length: Int, standardDeviationType: StandardDeviation): Pair<Double, Double> {
     val huberEpsilon = 0.0005
     val huberKappa = 1.5
     val huberSigmaFactor = 1.345
@@ -148,17 +170,27 @@ fun DoubleArray.huberWinsorizeInplace(offset: Int = 0, length: Int = size-offset
         val change = abs(sigma - lastSigma) / lastSigma
     } while (change > huberEpsilon)
 
-    return this
+    return Pair(median, sigma)
 }
 
-fun DoubleArray.huberWinsorizedSigmaClipInplace(kappa: Double, iterations: Int = 1, offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population, histogram: Histogram? = null): Int {
-    huberWinsorizeInplace(offset, length, standardDeviationType)
-    return sigmaClipInplace(kappa, iterations, offset, length, standardDeviationType, histogram = histogram)
+/**
+ * Removes the values further than [kappa] robust standard deviations from the robust center.
+ *
+ * Winsorizing is only used to measure center and standard deviation, the values themselves are not changed.
+ * Clipping the winsorized values instead would remove all values at the winsorizing limits at once, or none of them,
+ * so that a single outlier could decide about many good values.
+ */
+fun DoubleArray.huberWinsorizedSigmaClipInplace(kappa: Double, offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population, histogram: Histogram? = null): Int {
+    val winsorized = copyOfRange(offset, offset+length)
+    val (center, sigma) = winsorized.huberWinsorizeCenterAndSigmaInplace(0, length, standardDeviationType)
+    val clippedLength = sigmaClipInplace(center - kappa * sigma, center + kappa * sigma, offset, length)
+    histogram?.add(clippedLength)
+    return clippedLength
 }
 
-fun DoubleArray.huberWinsorizedSigmaClip(kappa: Double, iterations: Int = 1, offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population, histogram: Histogram? = null): DoubleArray {
+fun DoubleArray.huberWinsorizedSigmaClip(kappa: Double, offset: Int = 0, length: Int = size-offset, standardDeviationType: StandardDeviation = StandardDeviation.Population, histogram: Histogram? = null): DoubleArray {
     val array = copyOfRange(offset, offset+length)
-    val clippedLength = array.huberWinsorizedSigmaClipInplace(kappa, iterations, 0, length, standardDeviationType, histogram)
+    val clippedLength = array.huberWinsorizedSigmaClipInplace(kappa, 0, length, standardDeviationType, histogram)
     return array.copyOfRange(0, clippedLength)
 }
 

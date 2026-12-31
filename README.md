@@ -2076,7 +2076,10 @@ stack:
   kappa: 2.0                    # Sigma-clip / winsorize rejection threshold in standard deviations
                                 # (used by all SigmaClip*, SigmaWinsorize*, WinsorizedSigmaClip*, SmartMax)
                                 # Lower = more aggressive rejection (try 1.5–3.0)
+                                # WinsorizedSigmaClip* and SmartMax measure the standard deviation robustly, so that
+                                # outliers do not widen the limit, and remove the values beyond it
   iterations: 10                # Number of sigma-clip iterations (3–10 is usually enough)
+                                # (used by SigmaClip*, not by WinsorizedSigmaClip* and SmartMax)
   precision: Float              # Pixel storage precision during stacking:
                                 #   Float  – 32-bit float (~7 significant digits); half the disk usage
                                 #   Double – 64-bit double (~15 significant digits); use for 32-bit FITS
