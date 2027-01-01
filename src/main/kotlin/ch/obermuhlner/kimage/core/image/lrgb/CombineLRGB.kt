@@ -48,6 +48,8 @@ fun combineGray(
     val combinedBlue = blue.copy()
 
     combinedRed.applyEach(combineFunc)
+    combinedGreen.applyEach(combineFunc)
+    combinedBlue.applyEach(combineFunc)
 
     return MatrixImage(luminance.cols, luminance.rows,
         Channel.Red to combinedRed,

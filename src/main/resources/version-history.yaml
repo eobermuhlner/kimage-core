@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.9.1"
+  changes:
+    - "Two errors in the image library are fixed (combineGray blended only the red channel, the conversion from YUV to RGB had a wrong blue); the processing of kimage-astro-process.yaml does not use them, nothing has to be changed in configurations."
+
 - version: "5.9.0"
   changes:
     - "enhance.steps.combineLuminance: new step that uses the luminance of a named source, for example an H-alpha stack, for the color image (LRGB); add it after the stretch and before the stars are merged back."
