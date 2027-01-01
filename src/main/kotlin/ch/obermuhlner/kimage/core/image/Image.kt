@@ -77,7 +77,7 @@ interface Image {
         return if (channels.contains(Channel.Gray)){
             getPixel(x, y, Channel.Gray)
         } else if (channels.containsAll(listOf(Channel.Y, Channel.U, Channel.V))) {
-            getPixel(x, y, Channel.Y) - 2.032 * getPixel(x, y, Channel.U)
+            getPixel(x, y, Channel.Y) + 2.032 * getPixel(x, y, Channel.U)
         } else if (channels.containsAll(listOf(Channel.Hue, Channel.Saturation, Channel.Brightness))) {
             convertHSBtoRGB(getPixel(x, y, Channel.Hue), getPixel(x, y, Channel.Saturation), getPixel(x, y, Channel.Brightness))[2]
         } else {

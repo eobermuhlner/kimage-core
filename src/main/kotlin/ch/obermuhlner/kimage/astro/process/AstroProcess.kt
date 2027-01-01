@@ -101,7 +101,9 @@ import ch.obermuhlner.kimage.core.image.io.writeImageAtomically
 import ch.obermuhlner.kimage.core.image.io.imageExtension
 import ch.obermuhlner.kimage.core.image.io.imageNameWithoutExtension
 import ch.obermuhlner.kimage.core.image.io.readFitsString
-import ch.obermuhlner.kimage.core.image.lrgb.replaceBrightness
+import ch.obermuhlner.kimage.core.image.lrgb.combineLuminance
+import ch.obermuhlner.kimage.core.image.lrgb.matchDistribution
+import ch.obermuhlner.kimage.core.image.lrgb.perceivedGray
 import ch.obermuhlner.kimage.core.image.noise.*
 import ch.obermuhlner.kimage.core.image.remap.SignalSpec
 import ch.obermuhlner.kimage.core.image.remap.SignalTransform
@@ -139,6 +141,8 @@ private const val MEMORY_MARGIN_BYTES = 256L * 1024 * 1024
 /** Copies of a frame in memory while its star quality is analyzed (measured, see requirements.md). */
 /** The vignette of `calibrate.vignette.fromLights` is measured on at most this many frames. */
 private const val VIGNETTE_MAX_FRAMES = 24
+/** Searches for the star patterns of a frame before it counts as not alignable. */
+private const val MAX_ALIGN_ATTEMPTS = 20
 private const val COPIES_ANALYZE = 16
 private const val COPIES_CALIBRATE = 6
 private const val COPIES_NORMALIZE = 4
@@ -613,6 +617,7 @@ data class EnhanceStepConfig(
     var decompose: DecomposeConfig? = null,
     var compositeChannels: CompositeChannelsConfig? = null,
     var mergeWith: MergeWithConfig? = null,
+    var combineLuminance: CombineLuminanceConfig? = null,
     var stackSources: StackSourcesConfig? = null,
     var maskedProcess: MaskedProcessConfig? = null,
     var quantize: QuantizeConfig? = null,
@@ -649,6 +654,7 @@ data class EnhanceStepConfig(
             decompose != null -> EnhanceStepType.Decompose
             compositeChannels != null -> EnhanceStepType.CompositeChannels
             mergeWith != null -> EnhanceStepType.MergeWith
+            combineLuminance != null -> EnhanceStepType.CombineLuminance
             stackSources != null -> EnhanceStepType.StackSources
             maskedProcess != null -> EnhanceStepType.MaskedProcess
             quantize != null -> EnhanceStepType.Quantize
@@ -686,6 +692,7 @@ enum class EnhanceStepType {
     Decompose,
     CompositeChannels,
     MergeWith,
+    CombineLuminance,
     StackSources,
     MaskedProcess,
     Quantize,
@@ -1087,6 +1094,16 @@ enum class MergeMethod {
 data class MergeWithConfig(
     var image: String = "",
     var method: MergeMethod = MergeMethod.Hdr,
+)
+
+/** Uses the luminance of a named source for the color of the image (LRGB, or H-alpha as luminance), see [combineLuminance]. */
+data class CombineLuminanceConfig(
+    var image: String = "",
+    /** 0.0 = luminance of the image itself, 1.0 = luminance of the source only. */
+    var strength: Double = 0.5,
+    /** Give the source the brightness distribution of the image first, so that only its structures are used. */
+    var matchBrightness: Boolean = true,
+    var saturation: Double = 1.0,
 )
 
 data class StackSourcesConfig(
@@ -1677,6 +1694,7 @@ class AstroProcess(val config: ProcessConfig) {
                     positionTolerance = config.align.positionTolerance,
                     minScale = 1.0 - config.align.maxScaleDeviation,
                     maxScale = 1.0 + config.align.maxScaleDeviation,
+                    maxAttempts = MAX_ALIGN_ATTEMPTS,
                 )
             }
             if (transform != null) {
@@ -3527,6 +3545,17 @@ class AstroProcess(val config: ProcessConfig) {
                         }
                     }
 
+                    EnhanceStepType.CombineLuminance -> {
+                        val cfg = enhanceStepConfig.combineLuminance!!
+                        require(cfg.strength in 0.0..1.0) { "combineLuminance.strength must be between 0.0 and 1.0, but is ${cfg.strength}" }
+                        require(cfg.saturation >= 0.0) { "combineLuminance.saturation must not be negative, but is ${cfg.saturation}" }
+                        val otherImage = registeredImage(cfg.image, sourceRegistry, enhanceConfig, formatConfig)
+                        require(it.width == otherImage.width && it.height == otherImage.height) { "Source '${cfg.image}' has the size ${otherImage.width}x${otherImage.height}, but the image is ${it.width}x${it.height}" }
+                        val sourceLuminance = otherImage.perceivedGray()
+                        val luminance = if (cfg.matchBrightness) matchDistribution(sourceLuminance, it.perceivedGray()) else sourceLuminance
+                        it.combineLuminance(luminance, cfg.strength, cfg.saturation)
+                    }
+
                     EnhanceStepType.StackSources -> {
                         val cfg = enhanceStepConfig.stackSources!!
                         val sourceImages = cfg.images.map { name ->
@@ -3918,7 +3947,7 @@ class AstroProcess(val config: ProcessConfig) {
         subCacheDir.mkdirs()
         return when (cfg.mode) {
             DecomposeMode.LRGB -> {
-                val luminanceMatrix = image[Channel.Gray]
+                val luminanceMatrix = image.perceivedGray()
                 val luminanceImage = MatrixImage(luminanceMatrix)
 
                 val processedLuminance = if (cfg.luminance != null) {
@@ -3937,7 +3966,7 @@ class AstroProcess(val config: ProcessConfig) {
                     image
                 }
 
-                processedColor.replaceBrightness(processedLuminance, 1.0, Channel.Gray)
+                processedColor.combineLuminance(processedLuminance[Channel.Gray])
             }
 
             DecomposeMode.RGB -> {

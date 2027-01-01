@@ -1,4 +1,4 @@
-version 5.8.0
+version 5.10.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01
@@ -49,6 +49,10 @@ CalibrateConfig.inputImageExtension: String = fit
 CalibrateConfig.pedestal: double = 0.01
 CalibrateConfig.searchParentDirectories: boolean = true
 CalibrateConfig.vignette: VignetteConfig = VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0, fromLights=false)
+CombineLuminanceConfig.image: String = 
+CombineLuminanceConfig.matchBrightness: boolean = true
+CombineLuminanceConfig.saturation: double = 1.0
+CombineLuminanceConfig.strength: double = 0.5
 CompositeChannelsConfig.blue: String = 
 CompositeChannelsConfig.green: String = 
 CompositeChannelsConfig.red: String = 
@@ -144,6 +148,7 @@ EnhanceStepConfig.addToHighDynamicRange: boolean = false
 EnhanceStepConfig.arcsinh: AsinhConfig = null
 EnhanceStepConfig.autoStretch: AutoStretchConfig = null
 EnhanceStepConfig.blur: BlurConfig = null
+EnhanceStepConfig.combineLuminance: CombineLuminanceConfig = null
 EnhanceStepConfig.compositeChannels: CompositeChannelsConfig = null
 EnhanceStepConfig.cosmeticCorrection: CosmeticCorrectionConfig = null
 EnhanceStepConfig.crop: RectangleConfig = null

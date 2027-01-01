@@ -115,6 +115,7 @@ class EnhanceStepImmutabilityTest {
         "edge" to EnhanceStepConfig(edge = EdgeConfig(strength = 0.5)),
         "remapChannels" to EnhanceStepConfig(remapChannels = RemapChannelsConfig(red = mapOf("red" to 0.5, "blue" to 0.5))),
         "mergeWith" to EnhanceStepConfig(mergeWith = MergeWithConfig(image = "other")),
+        "combineLuminance" to EnhanceStepConfig(combineLuminance = CombineLuminanceConfig(image = "other")),
         "stackSources" to EnhanceStepConfig(stackSources = StackSourcesConfig(images = mutableListOf("main", "other"))),
     )
 

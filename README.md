@@ -1317,11 +1317,45 @@ enhance:
 
 | Mode | Branches | Sub-image | Recombine |
 |------|----------|-----------|-----------|
-| `LRGB` | `luminance` (gray), `color` (RGB) | Y channel; full RGB | Brightness replacement |
+| `LRGB` | `luminance` (gray), `color` (RGB) | Perceived brightness (gray with the same CIE lightness); full RGB | Lightness of the luminance branch, hue of the color branch (CIE L\*a\*b\*) |
 | `RGB` | `red`, `green`, `blue` | Single-channel gray | `MatrixImage(r,g,b)` |
 | `HSB` | `hue`, `saturation`, `brightness` | Single-channel gray | HSB → RGB conversion |
 
 A null branch (omitted key) means pass-through — that component is unchanged.
+
+To take the luminance from another stack (a luminance filter, or H-alpha) use [`combineLuminance`](#luminance-from-another-stack--combineluminance).
+
+---
+
+### Luminance from Another Stack — `combineLuminance`
+
+Use the luminance of a [named source](#named-sources--combine-existing-stacks) for the color image: classic LRGB with a luminance filter, or the
+H-alpha image of a narrowband stack to bring out the structures of an emission nebula.
+
+```yaml
+sources:
+  - name: "ha"                  # astro-process/ha/stacked, aligned to this stack, same size, stretched, without stars
+
+enhance:
+  steps:
+    - targetStretch: { look: Natural }
+    - combineLuminance:
+        image: "ha"
+        strength: 0.5           # 0.0 = luminance of the image itself, 1.0 = only the source (default 0.5)
+        matchBrightness: true   # Give the source the brightness distribution of the image first (default true)
+        saturation: 1.15        # Color strength (default 1.0 = unchanged)
+```
+
+- **How it works:** the lightness is replaced in the CIE L\*a\*b\* color space, the hue is kept. The color becomes stronger
+  or weaker together with the lightness. Colors that cannot be displayed get less saturated instead of being clipped.
+- **Order:** use it on the stretched image, and best without stars: remove them with `extractStars`, and add the color
+  stars with `mergeWith` afterwards. Narrowband stars have another brightness and halos.
+- **`strength`:** for a luminance filter use `1.0`. For H-alpha use about `0.3` to `0.6`: it shows nothing of blue
+  reflection nebulae and OIII, they become dark with `1.0`.
+- **`matchBrightness`:** with `true` the source may be linear or stretched in another way, only the order of its values is
+  used. With `false` the source must already be stretched like the image.
+- The source is not changed by the enhance steps of this run. An RGB source is used with its perceived brightness, so
+  prepare an H-alpha source as gray image (for a dual-band stack with `remapChannels`, all three outputs from `red`).
 
 ---
 
@@ -2084,7 +2118,10 @@ stack:
   kappa: 2.0                    # Sigma-clip / winsorize rejection threshold in standard deviations
                                 # (used by all SigmaClip*, SigmaWinsorize*, WinsorizedSigmaClip*, SmartMax)
                                 # Lower = more aggressive rejection (try 1.5–3.0)
+                                # WinsorizedSigmaClip* and SmartMax measure the standard deviation robustly, so that
+                                # outliers do not widen the limit, and remove the values beyond it
   iterations: 10                # Number of sigma-clip iterations (3–10 is usually enough)
+                                # (used by SigmaClip*, not by WinsorizedSigmaClip* and SmartMax)
   precision: Float              # Pixel storage precision during stacking:
                                 #   Float  – 32-bit float (~7 significant digits); half the disk usage
                                 #   Double – 64-bit double (~15 significant digits); use for 32-bit FITS
@@ -2879,6 +2916,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
   > **Note:** Expression signals are most meaningful when the data is still linear (before stretching). Ratio formulas such as `ha / oiii` behave very differently on stretched vs. linear data — apply `remapChannels` early in the enhance step list, before any `sigmoid` or `autoStretch` step.
 - **`mergeWith`** - Merge a named source (a `sources` entry or the stars stored by `extractStars.starsOutputName`) into the current image. `method`: `Hdr` (HDR-blend, default), `Screen` (`1-(1-a)(1-b)`, adds without clipping) or `Add` (sum, clipped at 1)
+- **`combineLuminance`** - Use the luminance of a named source for the color image (LRGB, or H-alpha as luminance). Parameters: `image` (name of the source), `strength` (0.0-1.0, default 0.5), `matchBrightness` (default true), `saturation` (default 1.0)
 - **`stackSources`** - Combine named sources using any stack algorithm, with optional `weights` for the average based algorithms
 - **`maskedProcess`** - Apply different steps inside/outside a spatial mask
 - **`quantize`** - Reduce image to a fixed number of intensity levels per channel (posterization)

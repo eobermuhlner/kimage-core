@@ -70,6 +70,14 @@ class ReadmeExamplesTest {
     }
 
     @Test
+    fun `the example of combineLuminance is valid`() {
+        val example = examples("### Luminance from Another Stack — `combineLuminance`").single()
+        val step = example.enhance.steps.mapNotNull { it.combineLuminance }.single()
+        assertEquals(example.sources!!.single().name, step.image)
+        assertEquals(CombineLuminanceConfig(image = "ha", strength = 0.5, matchBrightness = true, saturation = 1.15), step)
+    }
+
+    @Test
     fun `named sources are described as they work`() {
         assertFalse(readme.contains("runs its own calibrate/align/stack pipeline"))
         assertFalse(readme.contains("Exposure time is read from the FITS `EXPTIME` header"))

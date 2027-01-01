@@ -4,9 +4,26 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
-- version: "5.8.0"
+- version: "5.10.0"
   changes:
     - "mosaic: the area outside the panels and the holes of a mosaic stay exactly black in the enhanced result, and the stretch, background, white balance and highDynamicRange steps measure only the covered area, which removes the concentric ellipses; no configuration change and no new stitch are needed, run process --from-stacked again and delete astro-process/enhanced of a mosaic that was enhanced before."
+
+- version: "5.9.1"
+  changes:
+    - "Two errors in the image library are fixed (combineGray blended only the red channel, the conversion from YUV to RGB had a wrong blue); the processing of kimage-astro-process.yaml does not use them, nothing has to be changed in configurations."
+
+- version: "5.9.0"
+  changes:
+    - "enhance.steps.combineLuminance: new step that uses the luminance of a named source, for example an H-alpha stack, for the color image (LRGB); add it after the stretch and before the stars are merged back."
+    - "enhance.steps.decompose: mode LRGB does not darken the image anymore (colorful areas lost up to two thirds of their brightness even without any luminance step) and the luminance is now the perceived brightness instead of the average of the colors; nothing has to be changed in configurations, but reduce stretches that compensated for the darkening."
+
+- version: "5.8.1"
+  changes:
+    - "align: good frames of dense star fields or of nights with another focal length are no longer skipped with 'no transformation found' because of an unlucky random search, the search is now repeated up to 20 times; nothing has to be changed in configurations, delete astro-process/aligned/failed.txt to try the skipped frames of an existing target again."
+
+- version: "5.8.0"
+  changes:
+    - "stack.algorithm: WinsorizedSigmaClipAverage, WinsorizedSigmaClipMedian and SmartMax now remove outliers such as satellite trails completely and keep the good values (a single trail could cause many good values to be removed before, which left thin dark lines and more noise); stack.iterations has no effect on these algorithms anymore; nothing has to be changed in configurations, delete astro-process/stacked to stack existing images again."
 
 - version: "5.7.0"
   changes:
