@@ -36,6 +36,7 @@ import ch.obermuhlner.kimage.astro.mosaic.requireMosaicConfig
 import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom
 import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.*
 import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.Green
+import ch.obermuhlner.kimage.astro.annotate.AnnotationColors
 import ch.obermuhlner.kimage.astro.annotate.DeepSkyObjects
 import ch.obermuhlner.kimage.astro.annotate.WCSConverter
 import ch.obermuhlner.kimage.astro.annotate.WCSParser
@@ -284,12 +285,47 @@ data class DecorationConfig(
     var subtitle: String = "",
     var text: String = "",
     var colorTheme: ColorTheme = Green,
+    var colors: AnnotationColorsConfig = AnnotationColorsConfig(),
     var platesolveMarkers: PlatesolveMarkersConfig = PlatesolveMarkersConfig(),
     var grid: Boolean = false,
     var coordinates: CoordinatesConfig = CoordinatesConfig(),
     var markerStyle: MarkerStyle = MarkerStyle.Rectangle,
     var markerLabelStyle: MarkerLabelStyle = MarkerLabelStyle.Index,
     var markers: MutableList<MarkerConfig> = mutableListOf()
+) {
+    /** The colors of [colorTheme], replaced by the given [colors]. */
+    fun resolveColors(): AnnotationColors {
+        fun color(name: String, value: String?, themeColor: String): String {
+            if (value == null) return themeColor
+            require(Regex("[0-9a-fA-F]{6}").matches(value)) {
+                "annotate.decorate.colors.$name must be a hex code with 6 digits and without #, for example \"ffb454\", but is '$value'"
+            }
+            return value
+        }
+        val theme = colorTheme.colors
+        return AnnotationColors(
+            background = color("background", colors.background, theme.background),
+            title = color("title", colors.title, theme.title),
+            text = color("text", colors.text, theme.text),
+            accent = color("accent", colors.accent, theme.accent),
+            secondary = color("secondary", colors.secondary, theme.secondary),
+            frame = color("frame", colors.frame, theme.frame),
+            grid = color("grid", colors.grid, theme.grid),
+            shadow = color("shadow", colors.shadow, theme.shadow),
+        )
+    }
+}
+
+/** Replaces single colors of the color theme, `null` uses the color of the theme. */
+data class AnnotationColorsConfig(
+    var background: String? = null,
+    var title: String? = null,
+    var text: String? = null,
+    var accent: String? = null,
+    var secondary: String? = null,
+    var frame: String? = null,
+    var grid: String? = null,
+    var shadow: String? = null,
 )
 
 data class CoordinatesConfig(
@@ -1615,6 +1651,10 @@ class AstroProcess(val config: ProcessConfig) {
         require(matchFrames.minStars >= 1) { "stack.matchFrames.minStars must be at least 1, but is ${matchFrames.minStars}" }
     }
 
+    private fun requireAnnotateConfig() {
+        if (config.annotate.enabled && config.annotate.decorate.enabled) config.annotate.decorate.resolveColors()
+    }
+
     private fun requirePerformanceConfig() {
         require(config.performance.threads >= 0) {
             "performance.threads must be 0 (automatic) or greater, but is ${config.performance.threads}"
@@ -2363,6 +2403,7 @@ class AstroProcess(val config: ProcessConfig) {
     internal var panelDirectory: File? = null
 
     private fun processAstroSteps() {
+        requireAnnotateConfig()
         requireMosaicConfig(config)
         if (config.mosaic.enabled) {
             processMosaicPanels()
@@ -3006,6 +3047,7 @@ class AstroProcess(val config: ProcessConfig) {
     fun processAstroFromStacked(stackedName: String? = null) {
         Log.withFile(workingDirectory.resolve("astro-process/logs")) {
             Log.info(Yaml().dumpAsMap(config))
+            requireAnnotateConfig()
             requireStarNetAvailable()
             check(!config.stack.perFrame) { "--from-stacked cannot be used with stack.perFrame, there is no stacked result" }
 
@@ -4131,7 +4173,7 @@ class AstroProcess(val config: ProcessConfig) {
             annotateZoom.title = annotateConfig.decorate.title.replaceAnnotationTokens(infoTokens)
             annotateZoom.subtitle = annotateConfig.decorate.subtitle.replaceAnnotationTokens(infoTokens)
             annotateZoom.text = annotateConfig.decorate.text.replaceAnnotationTokens(infoTokens)
-            annotateZoom.setColorTheme(annotateConfig.decorate.colorTheme)
+            annotateZoom.setColors(annotateConfig.decorate.resolveColors())
             annotateZoom.markerStyle = annotateConfig.decorate.markerStyle
             annotateZoom.markerLabelStyle = annotateConfig.decorate.markerLabelStyle
             annotateZoom.magnitude = Optional.ofNullable(config.annotate.decorate.platesolveMarkers.magnitude)

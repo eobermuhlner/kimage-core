@@ -10,7 +10,9 @@ import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.image.awt.graphics
 import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
 import ch.obermuhlner.kimage.image.AbstractImageProcessingTest
-import javax.swing.Spring.height
+import kotlin.math.roundToInt
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class AnnotateZoomTest : AbstractImageProcessingTest() {
@@ -123,6 +125,48 @@ class AnnotateZoomTest : AbstractImageProcessingTest() {
             }
         }
     }
+
+    @Test
+    fun `should fill the margin but not the image with the background color`() {
+        val image = MatrixImage(600, 300, Channel.Red, Channel.Green, Channel.Blue)
+        val annotateZoom = AnnotateZoom()
+        annotateZoom.setColors(ColorTheme.Aurora.colors.copy(background = "102030"))
+
+        val result = annotateZoom.annotate(image)
+
+        assertEquals(0x102030, rgb(result, 1, 1))
+        assertEquals(0x000000, rgb(result, result.width / 2, 150))
+    }
+
+    @Test
+    fun `should draw antialiased shapes`() {
+        val image = MatrixImage(600, 300, Channel.Red, Channel.Green, Channel.Blue)
+        val annotateZoom = AnnotateZoom()
+        annotateZoom.markerStyle = MarkerStyle.Circle
+        annotateZoom.markerLabelStyle = MarkerLabelStyle.None
+        annotateZoom.setColors(ColorTheme.Mono.colors.copy(accent = "ffffff"))
+        annotateZoom.addMarker(Marker("", 300, 150, 100, "", ""))
+
+        val result = annotateZoom.annotate(image)
+
+        val tones = mutableSetOf<Int>()
+        for (y in 110..210) for (x in 260..380) tones += rgb(result, x, y)
+        assertTrue(tones.size > 10, "smooth edges have many tones: ${tones.size}")
+    }
+
+    @Test
+    fun `should use the bundled Inter font with its license`() {
+        val font = AnnotateZoom.loadBundledFont(20f)
+        assertEquals("Inter Regular", font.getFontName(java.util.Locale.ENGLISH))
+        assertEquals(-1, font.canDisplayUpTo("12h26m11.7s +13°25′45.7″ äöü éñç αβγΔ Жя × – −"))
+        val license = AnnotateZoom::class.java.getResource("/Inter-LICENSE.txt")!!.readText()
+        assertTrue("SIL Open Font License" in license || "SIL OPEN FONT LICENSE" in license)
+    }
+
+    private fun rgb(image: Image, x: Int, y: Int): Int =
+        listOf(Channel.Red, Channel.Green, Channel.Blue).fold(0) { rgb, channel ->
+            rgb * 256 + (image.getPixel(x, y, channel) * 255).roundToInt()
+        }
 
     private fun createAnnotationTestImage(): Image {
         val width = 600

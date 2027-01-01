@@ -1,5 +1,7 @@
 package ch.obermuhlner.kimage.astro.process
 
+import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme
+import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.MarkerLabelStyle
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -26,6 +28,7 @@ class AnnotationTemplateTest {
             assertEquals("{targetName}", config.annotate.decorate.title, name)
             assertEquals("{integration}", config.annotate.decorate.subtitle, name)
             assertEquals("", config.annotate.decorate.text, name)
+            assertEquals(ColorTheme.Aurora, config.annotate.decorate.colorTheme, name)
         }
     }
 
@@ -50,6 +53,17 @@ class AnnotationTemplateTest {
             assertTrue(config.annotate.decorate.coordinates.grid, name)
             assertTrue(config.annotate.decorate.coordinates.scaleBar, name)
             assertTrue(config.annotate.decorate.platesolveMarkers.enabled, name)
+        }
+    }
+
+    @Test
+    fun `template comments list exactly the existing themes and label styles`() {
+        fun values(text: String, key: String) =
+            Regex("(?m)^ *$key:.*#[^:]*: (.*)$").find(text)!!.groupValues[1].trim().split(", ")
+        for (name in names) {
+            val text = WorkflowRegistry.loadFromClasspath(name)
+            assertEquals(ColorTheme.entries.map { it.name }.toSet(), values(text, "colorTheme").toSet(), name)
+            assertEquals(MarkerLabelStyle.entries.map { it.name }.toSet(), values(text, "markerLabelStyle").toSet(), name)
         }
     }
 }

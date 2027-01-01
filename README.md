@@ -2442,7 +2442,7 @@ blocks of the `annotate` section in the generated configuration (needs ASTAP). F
 
 <img src="docs/images/readme_annotated.jpg" width="600" alt="Annotated image of Markarian's Chain with coordinate grid, object markers, scale bar and object close-ups">
 
-*Markarian's Chain, 275 x 30 s, with `coordinates` and `platesolveMarkers` enabled (configuration version 2.2.0).*
+*Markarian's Chain, 275 x 30 s, with `coordinates` and `platesolveMarkers` enabled and `colorTheme: Aurora`.*
 
 ```yaml
 annotate:
@@ -2453,7 +2453,9 @@ annotate:
     title: "{targetName}"       # Main title (supports tokens like {targetName})
     subtitle: "{integration}"   # Subtitle (supports tokens), e.g. 68x180s = 3h24m
     text: ""                    # Additional text (optional)
-    colorTheme: "Cyan"          # White, Cyan, Red, Green, Blue
+    colorTheme: "Aurora"        # Aurora, Nebula, Gold, Hubble, Mono, White, Cyan, Red, Green, Blue (default: Green)
+    colors:                     # Replace single colors of the theme (optional, see Annotation Colors)
+      accent: null              # Hex color code without #, null = color of the theme
     grid: false                 # Same as coordinates.grid (kept for older configurations)
     coordinates:                # Coordinate grid (needs a plate solved image)
       grid: false               # Overlay a RA/Dec grid on the image
@@ -2522,6 +2524,41 @@ are searched as common names (for example `Sh2-281` finds the Orion Nebula).
   [OpenNGC](https://github.com/mattiaverga/OpenNGC) (CC-BY-SA-4.0, Mattia Verga) and tables of NASA HEASARC (the original authors are
   Lynds, Sharpless, van den Bergh, Green, Dias, Harris, Hickson, Galleti et al.).
 
+### Annotation Colors
+
+`annotate.decorate.colorTheme` selects the colors of the texts, markers, lines and the margin around the image. It never changes the image itself.
+
+| Theme | Look |
+|---|---|
+| `Aurora` | Mint markers and periwinkle names on a blue-black margin (used by the workflow templates) |
+| `Nebula` | Pink markers and violet names, fits emission nebulae |
+| `Gold` | Warm gold, fits galaxies |
+| `Hubble` | Orange markers and teal names, fits SHO images |
+| `Mono` | Only white and gray, leaves the color to the image |
+| `White`, `Cyan`, `Red`, `Green`, `Blue` | One color with neutral texts on a black margin (`Green` is used if `colorTheme` is missing) |
+
+`annotate.decorate.colors` replaces single colors of the theme. All keys are optional, the others keep the color of the theme.
+This example shows all keys with the colors of `Aurora`:
+
+```yaml
+annotate:
+  decorate:
+    colorTheme: "Aurora"
+    colors:
+      background: "0a0e14"      # Margin around the image ("000000" for a black margin)
+      title: "f2f5f9"           # Title
+      text: "8b98a9"            # Subtitle, text, object information, coordinate labels, ticks and scale bar
+      accent: "5eead4"          # Markers in the image and their index
+      secondary: "a5b4fc"       # Object names
+      frame: "3a4656"           # Borders of the image and the object close-ups
+      grid: "435466"            # Coordinate grid and the grid of the brightness graphs
+      shadow: "000000"          # Soft shadow behind texts and markers
+```
+
+The colors are hex codes with 6 digits without `#` (YAML treats the text after an unquoted ` #` as a comment). An invalid color stops the processing at the start.
+
+The texts use the bundled font [Inter](https://rsms.me/inter/) (SIL Open Font License 1.1, see `src/main/resources/Inter-LICENSE.txt`).
+
 ### Coordinate Grid, Ticks, Labels and Scale Bar
 
 `annotate.decorate.coordinates` draws the sky coordinates (RA/Dec) and the angular size onto the annotated image.
@@ -2563,7 +2600,7 @@ Requirements and behaviour:
   With `scaleBarLength: 0` its length is a round angle (arcseconds, arcminutes or degrees) that covers about a fifth of the image width;
   a `scaleBarLength` greater than 0 (in degrees) is used exactly. The bar is omitted if it would cover more than 90% of the image width.
   The length is measured on the sky at the image center, so it does not depend on the rotation of the image.
-- The colors follow `colorTheme`.
+- The colors follow `colorTheme` and `colors`, see [Annotation Colors](#annotation-colors).
 - `annotate.decorate.grid: true` from older configurations still works and is the same as `coordinates.grid: true`.
 
 #### Tokens in annotation texts

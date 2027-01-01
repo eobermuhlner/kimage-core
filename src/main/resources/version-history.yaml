@@ -4,6 +4,14 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.12.0"
+  changes:
+    - "annotate.decorate.colorTheme: new themes Aurora, Nebula, Gold, Hubble and Mono with two matching colors on a dark tinted margin; set for example colorTheme: Aurora to use them."
+    - "annotate.decorate.colors: new optional section that replaces single colors of the theme (background, title, text, accent, secondary, frame, grid, shadow), for example accent: \"ffb454\"."
+    - "annotate.decorate: texts and lines are drawn with smooth edges and a soft shadow, and the themes White, Cyan, Red, Green and Blue have neutral texts and quieter frames; nothing has to be changed in configurations, use annotate.decorate.colors to set other colors."
+    - "annotate.decorate: the texts use the font Inter instead of DejaVu Sans, so the margins differ by a few pixels; nothing has to be changed in configurations."
+    - "The workflow templates written by init now use colorTheme: Aurora; existing configurations are not changed."
+
 - version: "5.11.0"
   changes:
     - "New tokens {integration} (e.g. 68x180s = 3h24m, or 708x = 22h53m for more than two different exposure times), {totalExposure} (3h24m) and {dateRange} (2023-10-11 - 2025-09-18) are calculated from all stacked frames: in annotate.decorate.subtitle use \"{integration}\" instead of \"{stackedCount}x{exposureTime}\", which is wrong if the frames have different exposure times."

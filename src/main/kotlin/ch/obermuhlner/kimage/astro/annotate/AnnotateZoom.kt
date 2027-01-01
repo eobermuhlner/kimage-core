@@ -1,10 +1,5 @@
 package ch.obermuhlner.kimage.astro.annotate
 
-import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.Blue
-import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.Cyan
-import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.Green
-import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.Red
-import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.White
 import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.PointXY
@@ -36,7 +31,7 @@ class AnnotateZoom {
         fun loadBundledFont(size: Float): Font {
             if (bundledFont == null) {
                 bundledFont = try {
-                    AnnotateZoom::class.java.getResourceAsStream("/DejaVuSans.ttf")?.use { inputStream ->
+                    AnnotateZoom::class.java.getResourceAsStream("/Inter-Regular.ttf")?.use { inputStream ->
                         Font.createFont(Font.TRUETYPE_FONT, inputStream)
                     } ?: Font("SansSerif", Font.PLAIN, 1)
                 } catch (e: IOException) {
@@ -70,12 +65,18 @@ class AnnotateZoom {
         TopRight
     }
 
-    enum class ColorTheme {
-        White,
-        Cyan,
-        Red,
-        Green,
-        Blue
+    /** The colors in the order background, title, text, accent, secondary, frame, grid. */
+    enum class ColorTheme(val colors: AnnotationColors) {
+        White(AnnotationColors("000000", "ffffff", "a3a3a3", "e5e5e5", "d4d4d4", "525252", "5a5a5a")),
+        Cyan(AnnotationColors("000000", "f0fafc", "8fa3a8", "22d3ee", "a5e8f3", "37535a", "45636b")),
+        Red(AnnotationColors("000000", "faf2f2", "a89494", "f87171", "fca5a5", "5a3b3b", "664a4a")),
+        Green(AnnotationColors("000000", "f2faf4", "94a899", "4ade80", "a7e8bc", "385441", "46654f")),
+        Blue(AnnotationColors("000000", "f2f5fc", "949eb0", "60a5fa", "a9c8f5", "384a63", "485b78")),
+        Aurora(AnnotationColors("0a0e14", "f2f5f9", "8b98a9", "5eead4", "a5b4fc", "3a4656", "435466")),
+        Nebula(AnnotationColors("0d0a14", "f7f2fa", "a294b0", "f472b6", "a78bfa", "4a3f59", "554a66")),
+        Gold(AnnotationColors("0e0c0a", "faf6ef", "a89f91", "f5b85b", "e8d5b0", "4f473b", "5c5344")),
+        Hubble(AnnotationColors("080d10", "f1f6f6", "8a9ba0", "ff7a45", "4fb3bf", "35474e", "3f555d")),
+        Mono(AnnotationColors("0b0b0c", "fafafa", "8e8e93", "ffffff", "c7c7cc", "48484b", "535357"))
     }
 
     var magnitude: Optional<Double> = Optional.empty()
@@ -121,8 +122,9 @@ class AnnotateZoom {
     var thumbnailLabelColor: String = ""
     var thumbnailInfoColor: String = ""
     var thumbnailIndexColor: String = ""
-    var brightnessGraphColor: String = ""
     var shadowColor: String = ""
+    /** The color of the margin around the image. */
+    var backgroundColor: String = "000000"
 
     var titleFontSize = baseFontSize * titleFontSizeFactor
     var textFontSize = baseFontSize * textFontSizeFactor
@@ -139,98 +141,41 @@ class AnnotateZoom {
     var brightnessGraphGridColor = ""
     var brightnessGraphGridStrokeSize = brightnessGraphStrokeSize
 
+    /** The offsets are drawn on top of each other with [shadowOpacity], so the shadow gets softer to the outside. */
     val shadowOffsets: MutableList<PointXY> = mutableListOf(
-        PointXY(-1, 0),
-        PointXY(1, 0),
-        PointXY(0, -1),
-        PointXY(0, 1),
+        PointXY(-2, 0),
+        PointXY(2, 0),
+        PointXY(0, -2),
+        PointXY(0, 2),
+        PointXY(-1, -1),
+        PointXY(1, -1),
+        PointXY(-1, 1),
+        PointXY(1, 1),
     )
+    var shadowOpacity: Double = 0.35
     val markers = mutableListOf<Marker>()
 
     init {
         setColorTheme(ColorTheme.White)
     }
 
-    fun setColorTheme(colorTheme: ColorTheme) {
-        when(colorTheme) {
-            White -> {
-                titleColor = "ffffff"
-                subtitleColor = "cccccc"
-                textColor = "aaaaaa"
-                markerRectColor = "cccccc"
-                markerIndexColor = "aaaaaa"
-                thumbnailRectColor = "aaaaaa"
-                thumbnailLabelColor = "cccccc"
-                thumbnailInfoColor = "aaaaaa"
-                thumbnailIndexColor = "aaaaaa"
-                brightnessGraphColor = "aaaaaa"
-                gridColor = "888888"
-                brightnessGraphGridColor = "666666"
-                shadowColor = "000000"
-            }
-            Cyan -> {
-                titleColor = "ccffff"
-                subtitleColor = "88aaaa"
-                textColor = "88aaaa"
-                markerRectColor = "88ffff"
-                markerIndexColor = "aacccc"
-                thumbnailRectColor = "88ffff"
-                thumbnailLabelColor = "aaffff"
-                thumbnailInfoColor = "88aaaa"
-                thumbnailIndexColor = "aacccc"
-                brightnessGraphColor = "00cccc"
-                gridColor = "226666"
-                brightnessGraphGridColor = "226666"
-                //shadowColor = "006666"
-                shadowColor = "00aaaa"
-            }
-            Red -> {
-                titleColor = "ffcccc"
-                subtitleColor = "aa8888"
-                textColor = "cc8888"
-                markerRectColor = "ff8888"
-                markerIndexColor = "aa8888"
-                thumbnailRectColor = "ff8888"
-                thumbnailLabelColor = "ffaaaa"
-                thumbnailInfoColor = "cc8888"
-                thumbnailIndexColor = "aa8888"
-                brightnessGraphColor = "cc0000"
-                gridColor = "662222"
-                brightnessGraphGridColor = "662222"
-                shadowColor = "660000"
-            }
-            Green -> {
-                titleColor = "ccffcc"
-                subtitleColor = "88aa88"
-                textColor = "88cc88"
-                markerRectColor = "88ff88"
-                markerIndexColor = "88aa88"
-                thumbnailRectColor = "88ff88"
-                thumbnailLabelColor = "aaffaa"
-                thumbnailInfoColor = "88cc88"
-                thumbnailIndexColor = "88aa88"
-                brightnessGraphColor = "00cc00"
-                gridColor = "226622"
-                brightnessGraphGridColor = "226622"
-                shadowColor = "006600"
-            }
-            Blue -> {
-                titleColor = "ccccff"
-                subtitleColor = "8888aa"
-                textColor = "8888cc"
-                markerRectColor = "8888ff"
-                markerIndexColor = "8888aa"
-                thumbnailRectColor = "8888ff"
-                thumbnailLabelColor = "aaaaff"
-                thumbnailInfoColor = "8888cc"
-                thumbnailIndexColor = "8888aa"
-                brightnessGraphColor = "0000cc"
-                gridColor = "222266"
-                brightnessGraphGridColor = "222266"
-                shadowColor = "000066"
-            }
-        }
+    fun setColors(colors: AnnotationColors) {
+        backgroundColor = colors.background
+        titleColor = colors.title
+        subtitleColor = colors.text
+        textColor = colors.text
+        markerRectColor = colors.accent
+        markerIndexColor = colors.accent
+        thumbnailRectColor = colors.frame
+        thumbnailLabelColor = colors.secondary
+        thumbnailInfoColor = colors.text
+        thumbnailIndexColor = colors.accent
+        gridColor = colors.grid
+        brightnessGraphGridColor = colors.grid
+        shadowColor = colors.shadow
     }
+
+    fun setColorTheme(colorTheme: ColorTheme) = setColors(colorTheme.colors)
 
     private fun arePointsOnSameSide(ra1: Double, dec1: Double, ra2: Double, dec2: Double): Boolean {
         val x1 = cos(Math.toRadians(ra1)) * cos(Math.toRadians(dec1))
@@ -381,7 +326,7 @@ class AnnotateZoom {
         val marginBottom = thumbnailRows * thumbnailRowHeight + thumbnailMargin + extraBottom
         val marginRight = max(thumbnailMargin + extraRight, halfHorizontalLabel)
 
-        return graphics(inputImage, marginTop, marginLeft, marginBottom, marginRight) { graphics, width, height, offsetX, offsetY ->
+        return graphics(inputImage, marginTop, marginLeft, marginBottom, marginRight, java.awt.Color(backgroundColor.toInt(16)), antialias = true) { graphics, width, height, offsetX, offsetY ->
             val thumbnailStartX = offsetX
             val thumbnailStartY = offsetY + inputImage.height + extraBottom + thumbnailMargin + thumbnailLabelFontHeight + thumbnailInfoFontHeight + thumbnailInfoFontHeight
 
@@ -399,7 +344,9 @@ class AnnotateZoom {
             val thumbnailInfoFont = loadBundledFont(thumbnailInfoFontSize.toFloat())
             val thumbnailIndexFont = loadBundledFont(thumbnailIndexFontSize.toFloat())
 
-            val shadowColor = java.awt.Color(shadowColor.toInt(16))
+            val shadowColor = java.awt.Color(shadowColor.toInt(16)).let {
+                java.awt.Color(it.red, it.green, it.blue, (shadowOpacity * 255).roundToInt())
+            }
             fun Graphics2D.drawShadow(drawFunc: (dx: Int, dy: Int) -> Unit) {
                 val color = this.color
                 this.color = shadowColor
@@ -537,14 +484,14 @@ class AnnotateZoom {
                         graphics.translate(offsetX + marker.x, offsetY + marker.y)
                         graphics.rotate(Math.toRadians(marker.posAngle))
                         graphics.drawShadow { dx, dy ->
-                            graphics.drawRect(-marker.majAx / 2 + dx, -marker.minAx / 2, marker.majAx, marker.minAx + dy)
+                            graphics.drawRect(-marker.majAx / 2 + dx, -marker.minAx / 2 + dy, marker.majAx, marker.minAx)
                         }
                         graphics.transform = backupTransform
                     }
 
                     MarkerStyle.Circle -> {
                         graphics.drawShadow { dx, dy ->
-                            graphics.drawOval(offsetX + marker.x - marker.size / 2 + dx, offsetY + marker.y - marker.size / 2, marker.size, marker.size + dy)
+                            graphics.drawOval(offsetX + marker.x - marker.size / 2 + dx, offsetY + marker.y - marker.size / 2 + dy, marker.size, marker.size)
                         }
                     }
 
@@ -553,7 +500,7 @@ class AnnotateZoom {
                             val backupTransform = graphics.transform
                             graphics.translate(offsetX + marker.x, offsetY + marker.y)
                             graphics.rotate(Math.toRadians(marker.posAngle))
-                            graphics.drawOval(-marker.majAx / 2 + dx, -marker.minAx / 2, marker.majAx, marker.minAx + dy)
+                            graphics.drawOval(-marker.majAx / 2 + dx, -marker.minAx / 2 + dy, marker.majAx, marker.minAx)
                             graphics.transform = backupTransform
                         }
                     }
@@ -612,12 +559,11 @@ class AnnotateZoom {
                     for (channel in listOf(Channel.Red, Channel.Green, Channel.Blue)) {
                         val inputCropChannel = inputCrop[channel]
 
-                        //graphics.color = java.awt.Color(brightnessGraphColor.toInt(16))
                         graphics.color = java.awt.Color(
                             when (channel) {
-                                Channel.Red -> "ff4444".toInt(16)
-                                Channel.Green -> "44ff44".toInt(16)
-                                Channel.Blue -> "4444ff".toInt(16)
+                                Channel.Red -> "ff6b6b".toInt(16)
+                                Channel.Green -> "5fd38d".toInt(16)
+                                Channel.Blue -> "5b9dff".toInt(16)
                                 else -> "888888".toInt(16)
                             }
                         )

@@ -29,17 +29,26 @@ fun Graphics2D.drawStringCP(text: String, x: Int, y: Int) {
     fill(glyphVector.getOutline(x.toFloat(), y.toFloat()))
 }
 
-fun graphics(image: Image, marginTop: Int, marginLeft: Int, marginBottom: Int, marginRight: Int, func: (java.awt.Graphics2D, Int, Int, Int, Int) -> Unit): Image {
+fun graphics(
+    image: Image,
+    marginTop: Int,
+    marginLeft: Int,
+    marginBottom: Int,
+    marginRight: Int,
+    background: java.awt.Color = java.awt.Color.BLACK,
+    antialias: Boolean = false,
+    func: (java.awt.Graphics2D, Int, Int, Int, Int) -> Unit
+): Image {
     val width = image.width + marginLeft + marginRight
     val height = image.height + marginTop + marginBottom
     val result = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
     val graphics = result.createGraphics()
 
-    graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF)
+    graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, if (antialias) RenderingHints.VALUE_ANTIALIAS_ON else RenderingHints.VALUE_ANTIALIAS_OFF)
     graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF)
     graphics.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_OFF)
 
-    graphics.background = java.awt.Color.BLACK
+    graphics.background = background
     graphics.clearRect(0, 0, width, height)
 
     val bufferedImage = toBufferedImage(image)

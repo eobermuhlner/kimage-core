@@ -34,6 +34,17 @@ class ReadmeExamplesTest {
             .toList()
 
     @Test
+    fun `the annotation color example is valid and lists all colors and themes`() {
+        val decorate = examples("### Annotation Colors").single().annotate.decorate
+        assertEquals(decorate.colorTheme.colors, decorate.resolveColors(), "the example shows the colors of its theme")
+        val colors = decorate.colors
+        assertTrue(listOf(colors.background, colors.title, colors.text, colors.accent, colors.secondary, colors.frame, colors.grid, colors.shadow).none { it == null })
+        for (theme in ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.entries) {
+            assertTrue("`${theme.name}`" in section("### Annotation Colors"), theme.name)
+        }
+    }
+
+    @Test
     fun `examples of several nights are valid`() {
         val examples = examples("### Several Nights of One Target") + examples("### Sessions Configuration")
         assertEquals(4, examples.size)
