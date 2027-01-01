@@ -1805,6 +1805,19 @@ mosaic:
   again without restacking the panels. Delete `panel-settings.txt` of a panel to process it again.
 - **Placement is kept:** the plate solution of a panel is stored with its stacked image. A panel that is processed again without a solve
   (`platesolve.enabled: false`, or a failed solve) keeps the placement of the same frames.
+- **Uncovered areas are black:** the pixels outside the panels and the holes of panels that could not be placed are exactly black in the
+  enhanced result and in the output, whatever the `enhance` steps do. The stitch saves a coverage mask next to the stitched image
+  (`mosaic_coverage_<N>.fits`, 1 = covered, 0 = uncovered; the name does not start with `mosaic_stacked_`, so it is not taken for a
+  stitched image). Before the first `enhance` step the uncovered area is filled with smooth sky, so that filters, star detection and the
+  stretches see no hard edge; after the last step it is set back to black. The steps `linearPercentile`, `autoStretch`, `targetStretch`,
+  `removeBackground`, the measuring white balance types and `highDynamicRange` measure only the covered area, and the geometry steps
+  (`crop`, `rotate`, `scale`) transform the mask together with the image. A band of 2 pixels along the edge of the covered area is
+  also set to black, to hide the seam of the outermost pixels.
+- **Older stitched images:** a stitched image without a mask file (stitched before version 5.8.0) is still enhanced correctly: pixels that
+  are exactly 0 in all channels are taken as uncovered, and no new stitch is needed. Only `mosaic_stacked_<N>` files get this fallback,
+  other files given to `process --from-stacked` are treated as before. The log says where the mask came from
+  ("The coverage mask was loaded from ..." or "... was derived from black pixels ..."). The enhanced results in `astro-process/enhanced`
+  do not notice a change of the mask source: delete that directory to enhance an old mosaic again.
 - **Restrictions:** `mosaic` cannot be combined with `sessions` or `stack.perFrame`. A panel is one directory, several nights of a panel are not supported yet.
 - **Output name:** the output files are named after the first frame of the first panel and the total number of frames (`..._98x_...`), set
   `output.outputName` to name the mosaic.
@@ -1822,11 +1835,6 @@ mosaic:
 
 #### Known limitations of mosaics
 
-- **Empty areas in `enhance`:** the pixels outside the panels, and the holes of panels that could not be placed, are 0 in the stitched image.
-  The `enhance` steps do not know that and treat them as sky. In a test with 40 panels, a rotated grid and 4 missing panels, the enhanced
-  result was unusable (a smooth colour field with concentric ellipses, no nebula) although the stitched linear image is correct. Cropping
-  the stitched image to a fully covered area with a `crop` step before the other steps is the only workaround (not verified yet),
-  so plan the mosaic as a rectangle, or work on `astro-process/stacked/mosaic_stacked_<N>.fits` with other software.
 - **Bad panels are stitched like the others:** a panel with trailed stars or clouds is neither rejected nor weighted down. Look at the
   previews `astro-process/panels/<name>/stacked/*_preview.jpg` and list only the good panels in `mosaic.panels`.
 - **Gradients between the panels** (different night time, light pollution, no flats) are only matched with a constant or a plane in

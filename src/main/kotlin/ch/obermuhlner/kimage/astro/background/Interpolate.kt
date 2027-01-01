@@ -6,7 +6,9 @@ import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.image.PointXY
 import ch.obermuhlner.kimage.core.image.crop.crop
 import ch.obermuhlner.kimage.core.image.values.values
+import ch.obermuhlner.kimage.core.image.mask.COVERED_THRESHOLD
 import ch.obermuhlner.kimage.core.math.median
+import ch.obermuhlner.kimage.core.math.medianInplace
 import ch.obermuhlner.kimage.core.math.stddev
 import ch.obermuhlner.kimage.core.matrix.Matrix
 import ch.obermuhlner.kimage.core.matrix.values.values
@@ -69,13 +71,38 @@ fun Image.createFixPointEightCorners(
 
 fun Image.getFixPointValues(
     fixPoints: List<PointXY>,
-    medianRadius: Int = estimateMedianRadiusForInterpolate(fixPoints.size, this.width, this.height)
+    medianRadius: Int = estimateMedianRadiusForInterpolate(fixPoints.size, this.width, this.height),
+    mask: Matrix? = null,
 ): Map<Channel, List<PointXYValue>> {
     val result = mutableMapOf<Channel, List<PointXYValue>>()
+    if (mask == null) {
+        for (channel in this.channels) {
+            result[channel] = fixPoints.map { PointXYValue(it, medianAround(it.x, it.y, medianRadius)) }
+        }
+        return result
+    }
+    // fix points in the uncovered area are dropped, the others are measured on their covered pixels only
+    val covered = fixPoints.filter { isCovered(mask, it.x, it.y) }
+    // like the version without mask the median is taken over the pixels of all channels
+    val values = covered.map { PointXYValue(it, medianAround(it.x, it.y, medianRadius, mask)) }
     for (channel in this.channels) {
-        result[channel] = fixPoints.map { PointXYValue(it, medianAround(it.x, it.y, medianRadius)) }
+        result[channel] = values
     }
     return result
+}
+
+private fun isCovered(mask: Matrix, x: Int, y: Int): Boolean =
+    x in 0 until mask.cols && y in 0 until mask.rows && mask[y, x] > COVERED_THRESHOLD
+
+/** Median of the covered pixels of all channels in the box around ([x], [y]), the box is clipped at the border. */
+internal fun Image.medianAround(x: Int, y: Int, radius: Int, mask: Matrix): Double {
+    val values = ArrayList<Double>()
+    for (row in max(0, y - radius)..min(height - 1, y + radius)) {
+        for (col in max(0, x - radius)..min(width - 1, x + radius)) {
+            if (mask[row, col] > COVERED_THRESHOLD) for (channel in channels) values.add(this[channel][row, col])
+        }
+    }
+    return values.toDoubleArray().medianInplace()
 }
 
 fun sigmaClipFixPointValues(

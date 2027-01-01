@@ -10,7 +10,9 @@ import ch.obermuhlner.kimage.core.huge.SimpleMultiDimensionalFloatArray
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.image.hdr.highDynamicRange
+import ch.obermuhlner.kimage.core.image.mask.COVERED_THRESHOLD
 import ch.obermuhlner.kimage.core.matrix.FloatMatrix
+import ch.obermuhlner.kimage.core.matrix.Matrix
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -38,8 +40,11 @@ private const val MIDPOINT_LOWEST = 0.03
 /** The sky of the first exposure stays below this fraction of the sky target. */
 private const val FIRST_SKY_FRACTION = 0.5
 
-/** The median of every block of pixels, which ignores stars, sorted by brightness. */
-private fun sortedBlockMedians(image: Image): DoubleArray {
+/**
+ * The median of every block of pixels, which ignores stars, sorted by brightness.
+ * With a [mask] the blocks that touch the uncovered area are left out.
+ */
+private fun sortedBlockMedians(image: Image, mask: Matrix? = null): DoubleArray {
     val matrices = image.channels.map { image[it] }
     val block = minOf(STAR_BLOCK, image.width, image.height)
     val values = DoubleArray(block * block)
@@ -47,6 +52,7 @@ private fun sortedBlockMedians(image: Image): DoubleArray {
     var index = 0
     for (y in 0 until image.height / block) {
         for (x in 0 until image.width / block) {
+            if (mask != null && !blockCovered(mask, x * block, y * block, block)) continue
             for (dy in 0 until block) {
                 for (dx in 0 until block) {
                     values[dy * block + dx] = matrices.sumOf { it[y * block + dy, x * block + dx] } / matrices.size
@@ -56,12 +62,17 @@ private fun sortedBlockMedians(image: Image): DoubleArray {
             blocks[index++] = values[values.size / 2]
         }
     }
-    blocks.sort()
-    return blocks
+    return blocks.copyOf(index).also { it.sort() }
 }
 
-fun hdrChainLevels(image: Image): ChainLevels {
-    val blocks = sortedBlockMedians(image)
+private fun blockCovered(mask: Matrix, x: Int, y: Int, block: Int): Boolean {
+    for (dy in 0 until block) for (dx in 0 until block) if (mask[y + dy, x + dx] <= COVERED_THRESHOLD) return false
+    return true
+}
+
+fun hdrChainLevels(image: Image, mask: Matrix? = null): ChainLevels {
+    val blocks = sortedBlockMedians(image, mask)
+    if (blocks.isEmpty()) return ChainLevels(0.0, 0.0)
     fun percentile(p: Double) = blocks[((blocks.size - 1) * p).toInt()]
     return ChainLevels(percentile(SKY_PERCENTILE), percentile(OBJECT_PERCENTILE))
 }
@@ -70,8 +81,9 @@ fun hdrChainLevels(image: Image): ChainLevels {
  * The brightness of the sky as the peak of the brightness histogram, ignoring stars.
  * Unlike a low percentile this is not fooled by a darker vignetted corner or by noise below the sky.
  */
-fun hdrSkyMode(image: Image): Double {
-    val blocks = sortedBlockMedians(image)
+fun hdrSkyMode(image: Image, mask: Matrix? = null): Double {
+    val blocks = sortedBlockMedians(image, mask)
+    if (blocks.isEmpty()) return 0.0
     val counts = IntArray(MODE_BINS)
     for (value in blocks) counts[(value * MODE_BINS).toInt().coerceIn(0, MODE_BINS - 1)]++
     // the peak of the histogram smoothed over three bins
@@ -107,6 +119,7 @@ fun combineHighDynamicRange(
     exposures: List<Image>,
     config: HighDynamicRangeConfig,
     multiDimensionalFloatArraySupplier: ((Int, Int, Int) -> MultiDimensionalFloatArray)? = null,
+    mask: Matrix? = null,
 ): Image = highDynamicRange(
     exposures.map { exposure -> { exposure } },
     saturationBlurRadius = config.saturationBlurRadius,
@@ -115,6 +128,7 @@ fun combineHighDynamicRange(
     exposureWeight = config.exposureWeight,
     multiDimensionalFloatArraySupplier = multiDimensionalFloatArraySupplier
         ?: { d1, d2, d3 -> HugeMultiDimensionalFloatArray(d1, d2, d3) },
+    mask = mask,
 )
 
 /**
@@ -122,12 +136,12 @@ fun combineHighDynamicRange(
  * finalSky and its object on the finalObject.
  * A finalGamma changes the mid-tones in between, without moving sky and object.
  */
-fun applyHdrLevels(image: Image, config: HighDynamicRangeConfig): Image {
+fun applyHdrLevels(image: Image, config: HighDynamicRangeConfig, mask: Matrix? = null): Image {
     val finalSky = config.finalSky ?: return image
     val finalObject = config.finalObject ?: return image
     require(finalSky >= 0.0 && finalSky < finalObject && finalObject <= 1.0) { "finalSky must be below finalObject, both between 0 and 1" }
     require(config.finalGamma > 0.0) { "finalGamma must be positive: ${config.finalGamma}" }
-    val levels = ChainLevels(hdrSkyMode(image), hdrChainLevels(image).obj)
+    val levels = ChainLevels(hdrSkyMode(image, mask), hdrChainLevels(image, mask).obj)
     if (levels.obj <= levels.sky) return image
 
     val range = finalObject - finalSky
@@ -147,22 +161,22 @@ fun applyHdrLevels(image: Image, config: HighDynamicRangeConfig): Image {
 }
 
 /** Runs the stretches of an HDR chain like the enhancement pipeline does. */
-fun applyHdrChain(image: Image, steps: List<EnhanceStepConfig>): Image = runHdrChain(image, steps).second
+fun applyHdrChain(image: Image, steps: List<EnhanceStepConfig>, mask: Matrix? = null): Image = runHdrChain(image, steps, mask).second
 
 /** The exposures an HDR chain produces, in the order they are combined. */
-fun hdrChainExposures(image: Image, steps: List<EnhanceStepConfig>): List<Image> = runHdrChain(image, steps).first
+fun hdrChainExposures(image: Image, steps: List<EnhanceStepConfig>, mask: Matrix? = null): List<Image> = runHdrChain(image, steps, mask).first
 
-private fun runHdrChain(image: Image, steps: List<EnhanceStepConfig>): Pair<List<Image>, Image> {
+private fun runHdrChain(image: Image, steps: List<EnhanceStepConfig>, mask: Matrix? = null): Pair<List<Image>, Image> {
     var current = image
     val exposures = mutableListOf<Image>()
     for (step in steps.filter { it.enabled }) {
         current = when (step.type) {
             EnhanceStepType.LinearPercentile ->
-                current.stretchLinearPercentile(step.linearPercentile!!.minPercentile, step.linearPercentile!!.maxPercentile)
+                current.stretchLinearPercentile(step.linearPercentile!!.minPercentile, step.linearPercentile!!.maxPercentile, mask = mask)
             EnhanceStepType.AutoStretch ->
-                current.stretchAutoSTF(step.autoStretch!!.shadowClipping, step.autoStretch!!.targetBackground, step.autoStretch!!.perChannel)
+                current.stretchAutoSTF(step.autoStretch!!.shadowClipping, step.autoStretch!!.targetBackground, step.autoStretch!!.perChannel, mask = mask)
             EnhanceStepType.Sigmoid -> current.stretchSigmoidLike(step.sigmoid!!.midpoint, step.sigmoid!!.strength)
-            EnhanceStepType.HighDynamicRange -> combineHighDynamicRange(exposures, step.highDynamicRange!!, hdrArraySupplier())
+            EnhanceStepType.HighDynamicRange -> combineHighDynamicRange(exposures, step.highDynamicRange!!, hdrArraySupplier(), mask)
             else -> throw IllegalArgumentException("highDynamicRange with skyTarget does not support the step ${step.type} between its exposures")
         }
         if (step.addToHighDynamicRange) exposures.add(current)
@@ -170,8 +184,19 @@ private fun runHdrChain(image: Image, steps: List<EnhanceStepConfig>): Pair<List
     return exposures to current
 }
 
+private fun sampleStep(image: Image) = (maxOf(image.width, image.height) + SAMPLE_SIZE - 1) / SAMPLE_SIZE
+
+private fun sampleMask(image: Image, mask: Matrix?): Matrix? {
+    mask ?: return null
+    val step = sampleStep(image)
+    if (step <= 1) return mask
+    return FloatMatrix(image.height / step, image.width / step).also { matrix ->
+        matrix.applyEach { row, col, _ -> mask[row * step, col * step] }
+    }
+}
+
 private fun sample(image: Image): Image {
-    val step = (maxOf(image.width, image.height) + SAMPLE_SIZE - 1) / SAMPLE_SIZE
+    val step = sampleStep(image)
     if (step <= 1) return image
     return MatrixImage(image.width / step, image.height / step, image.channels) { channel, _, _ ->
         val source = image[channel]
@@ -204,7 +229,7 @@ private fun bisect(low: Double, high: Double, increasing: Boolean, target: Doubl
  *   darkObjectTarget (but its sky must stay dark, below half of the skyTarget)
  * - the midpoint of the sigmoids is solved so that the sky of the combined result lands on the skyTarget
  */
-fun solveHdrChain(image: Image, steps: List<EnhanceStepConfig>): List<EnhanceStepConfig> {
+fun solveHdrChain(image: Image, steps: List<EnhanceStepConfig>, mask: Matrix? = null): List<EnhanceStepConfig> {
     val config = steps.last().highDynamicRange ?: return steps
     val skyTarget = config.skyTarget ?: return steps
     require(skyTarget > 0.0 && skyTarget < 1.0) { "skyTarget must be between 0 and 1: $skyTarget" }
@@ -222,38 +247,39 @@ fun solveHdrChain(image: Image, steps: List<EnhanceStepConfig>): List<EnhanceSte
     }
 
     /** The levels of the exposure the autoStretch produces. */
-    fun firstLevels(source: Image, background: Double): ChainLevels {
+    fun firstLevels(source: Image, background: Double, sourceMask: Matrix?): ChainLevels {
         val candidate = chain(background, null)
         val exposureIndex = candidate.take(autoStretchIndex + 1).count { it.enabled && it.addToHighDynamicRange }
-        return hdrChainLevels(hdrChainExposures(source, candidate)[exposureIndex - 1])
+        return hdrChainLevels(hdrChainExposures(source, candidate, sourceMask)[exposureIndex - 1], sourceMask)
     }
 
-    fun solveBackground(source: Image, objectTarget: Double): Double {
+    fun solveBackground(source: Image, sourceMask: Matrix?, objectTarget: Double): Double {
         val configured = steps[autoStretchIndex].autoStretch!!.targetBackground
         if (darkObjectTarget == null) return configured
-        val byObject = bisect(AUTO_STRETCH_RANGE.first, AUTO_STRETCH_RANGE.second, true, objectTarget) { firstLevels(source, it).obj }
+        val byObject = bisect(AUTO_STRETCH_RANGE.first, AUTO_STRETCH_RANGE.second, true, objectTarget) { firstLevels(source, it, sourceMask).obj }
         // a faint object needs a bright stretch to reach its target, which must not lift the sky
         val skyLimit = skyTarget * FIRST_SKY_FRACTION
-        return if (firstLevels(source, byObject).sky <= skyLimit) byObject
-        else bisect(AUTO_STRETCH_RANGE.first, AUTO_STRETCH_RANGE.second, true, skyLimit) { firstLevels(source, it).sky }
+        return if (firstLevels(source, byObject, sourceMask).sky <= skyLimit) byObject
+        else bisect(AUTO_STRETCH_RANGE.first, AUTO_STRETCH_RANGE.second, true, skyLimit) { firstLevels(source, it, sourceMask).sky }
     }
 
-    fun solveMidpoint(source: Image, background: Double, sampleTarget: Double): Double? {
+    fun solveMidpoint(source: Image, sourceMask: Matrix?, background: Double, sampleTarget: Double): Double? {
         configuredMidpoint ?: return null
         // the lower the midpoint, the brighter the sigmoids
         return bisect(MIDPOINT_LOWEST, configuredMidpoint, false, sampleTarget) {
-            hdrChainLevels(applyHdrChain(source, chain(background, it))).sky
+            hdrChainLevels(applyHdrChain(source, chain(background, it), sourceMask), sourceMask).sky
         }
     }
 
-    fun solve(source: Image, objectTarget: Double, skyTargetHere: Double): Pair<Double, Double?> {
-        val background = solveBackground(source, objectTarget)
-        return background to solveMidpoint(source, background, skyTargetHere)
+    fun solve(source: Image, sourceMask: Matrix?, objectTarget: Double, skyTargetHere: Double): Pair<Double, Double?> {
+        val background = solveBackground(source, sourceMask, objectTarget)
+        return background to solveMidpoint(source, sourceMask, background, skyTargetHere)
     }
 
     val small = sample(image)
+    val smallMask = sampleMask(image, mask)
     val objectTarget = darkObjectTarget ?: 0.0
-    var (background, midpoint) = solve(small, objectTarget, skyTarget)
+    var (background, midpoint) = solve(small, smallMask, objectTarget, skyTarget)
     if (small === image) return chain(background, midpoint)
 
     // the sample does not predict the full image exactly (noise and neighbourhood weights differ)
@@ -261,14 +287,14 @@ fun solveHdrChain(image: Image, steps: List<EnhanceStepConfig>): List<EnhanceSte
     var sampleSkyTarget = skyTarget
     repeat(CORRECTIONS) {
         val full = chain(background, midpoint)
-        val actualSky = hdrChainLevels(applyHdrChain(image, full)).sky
-        val actualObject = if (darkObjectTarget != null) firstLevels(image, background).obj else objectTarget
+        val actualSky = hdrChainLevels(applyHdrChain(image, full, mask), mask).sky
+        val actualObject = if (darkObjectTarget != null) firstLevels(image, background, mask).obj else objectTarget
         val skyOk = abs(actualSky - skyTarget) <= SKY_TOLERANCE || actualSky <= 0.0
         val objectOk = darkObjectTarget == null || abs(actualObject - darkObjectTarget) <= OBJECT_TOLERANCE || actualObject <= 0.0
         if (skyOk && objectOk) return full
         if (!skyOk) sampleSkyTarget *= skyTarget / actualSky
         if (!objectOk) sampleObjectTarget *= darkObjectTarget!! / actualObject
-        val corrected = solve(small, sampleObjectTarget, sampleSkyTarget)
+        val corrected = solve(small, smallMask, sampleObjectTarget, sampleSkyTarget)
         background = corrected.first
         midpoint = corrected.second
     }

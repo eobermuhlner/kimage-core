@@ -5,6 +5,7 @@ import ch.obermuhlner.kimage.astro.quality.detectStars
 import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
+import ch.obermuhlner.kimage.core.image.mask.COVERED_THRESHOLD
 import ch.obermuhlner.kimage.core.math.medianInplace
 import ch.obermuhlner.kimage.core.matrix.FloatMatrix
 import ch.obermuhlner.kimage.core.matrix.Matrix
@@ -56,12 +57,12 @@ data class ColorGains(val red: Double, val green: Double, val blue: Double)
  * With fewer than [StarColorSettings.minStars] usable stars, or without red, green and blue channels,
  * a warning is logged and the unchanged image is returned.
  */
-fun Image.calibrateStarColors(settings: StarColorSettings = StarColorSettings()): Image {
+fun Image.calibrateStarColors(settings: StarColorSettings = StarColorSettings(), mask: Matrix? = null): Image {
     if (!channels.containsAll(RGB)) {
         Log.warn("whitebalance Stars: the image has no red, green and blue channels, the image is not changed")
         return this
     }
-    val measurement = measureStarColors(this, settings)
+    val measurement = measureStarColors(this, settings, mask)
     if (measurement.usedStars < settings.minStars) {
         Log.warn("whitebalance Stars: only ${measurement.usedStars} usable stars (minStars ${settings.minStars}), the image is not changed")
         return this
@@ -72,15 +73,15 @@ fun Image.calibrateStarColors(settings: StarColorSettings = StarColorSettings())
             Locale.ROOT, measurement.usedStars, measurement.redToGreen, measurement.blueToGreen, gains.red, gains.green, gains.blue
         )
     )
-    return applyGainsAboveSky(gains, settings.saturationLimit)
+    return applyGainsAboveSky(gains, settings.saturationLimit, mask)
 }
 
 /**
  * Measures the color of the brightest unsaturated stars of a linear image with red, green and blue channels.
  * Stars of unusual color are ignored.
  */
-fun measureStarColors(image: Image, settings: StarColorSettings): StarColorMeasurement {
-    val colors = collectStarColors(image, settings)
+fun measureStarColors(image: Image, settings: StarColorSettings, mask: Matrix? = null): StarColorMeasurement {
+    val colors = collectStarColors(image, settings, mask)
     val used = rejectColorOutliers(colors)
     if (used.isEmpty()) return StarColorMeasurement(0, Double.NaN, Double.NaN)
     return StarColorMeasurement(
@@ -94,7 +95,7 @@ fun measureStarColors(image: Image, settings: StarColorSettings): StarColorMeasu
  * Colors of the unsaturated stars of a linear image with red, green and blue channels, the brightest star first.
  * Stars of unusual color are not removed.
  */
-internal fun collectStarColors(image: Image, settings: StarColorSettings): List<StarColor> {
+internal fun collectStarColors(image: Image, settings: StarColorSettings, mask: Matrix? = null): List<StarColor> {
     val width = image.width
     val height = image.height
     val matrices = RGB.map { image[it] }
@@ -113,6 +114,7 @@ internal fun collectStarColors(image: Image, settings: StarColorSettings): List<
 
     val colors = mutableListOf<StarColor>()
     for (star in stars) {
+        if (mask != null && mask[star.y, star.x] <= COVERED_THRESHOLD) continue
         if (star.x - ringRadius < 0 || star.x + ringRadius >= width || star.y - ringRadius < 0 || star.y + ringRadius >= height) continue
 
         val fluxes = matrices.indices.map { apertureFlux(matrices[it], star.x, star.y, radius, ring, saturationLevels[it]) }
@@ -165,10 +167,10 @@ fun StarColorMeasurement.toGains(): ColorGains {
  * Saturated star cores become white: the color fades out while the weakest channel rises from the [saturationLimit]
  * to 1, as fraction of the maximum of its channel. With a limit of 1 nothing is blended.
  */
-fun Image.applyGainsAboveSky(gains: ColorGains, saturationLimit: Double = 1.0): Image {
+fun Image.applyGainsAboveSky(gains: ColorGains, saturationLimit: Double = 1.0, mask: Matrix? = null): Image {
     val sources = RGB.map { this[it] }
     val factors = doubleArrayOf(gains.red, gains.green, gains.blue)
-    val skies = skyLevels(sources)
+    val skies = skyLevels(sources, mask)
     val maxima = sources.map { maximum(it) }
     val blendCores = saturationLimit < 1.0 && maxima.all { it > 0.0 }
 
@@ -199,7 +201,7 @@ fun Image.applyGainsAboveSky(gains: ColorGains, saturationLimit: Double = 1.0): 
  * The tiles are selected on the mean of the [matrices], so that all levels are measured at the same places.
  * In contrast to the median of the image, a nebula that covers most of the image does not raise the level.
  */
-private fun skyLevels(matrices: List<Matrix>): DoubleArray {
+private fun skyLevels(matrices: List<Matrix>, mask: Matrix? = null): DoubleArray {
     val rows = matrices[0].rows
     val cols = matrices[0].cols
     val tileSize = (min(rows, cols) / 8).coerceIn(16, 64)
@@ -215,6 +217,11 @@ private fun skyLevels(matrices: List<Matrix>): DoubleArray {
         val col1 = (tile % tileCols + 1) * cols / tileCols
         fun medianOf(value: (Int, Int) -> Double): Double {
             val width = col1 - col0
+            if (mask != null) {
+                val covered = ArrayList<Double>()
+                for (row in row0 until row1) for (col in col0 until col1) if (mask[row, col] > COVERED_THRESHOLD) covered.add(value(row, col))
+                return if (covered.isEmpty()) Double.NaN else covered.toDoubleArray().medianInplace()
+            }
             return DoubleArray((row1 - row0) * width) { value(row0 + it / width, col0 + it % width) }.medianInplace()
         }
         Tile(
@@ -222,7 +229,9 @@ private fun skyLevels(matrices: List<Matrix>): DoubleArray {
             levels = matrices.map { matrix -> medianOf { row, col -> matrix[row, col] } },
         )
     }
-    val darkest = tiles.sortedBy { it.brightness }.take((tiles.size + 3) / 4)
+    // tiles without any covered pixel have no sky
+    val usable = if (mask == null) tiles else tiles.filter { !it.brightness.isNaN() }.ifEmpty { tiles }
+    val darkest = usable.sortedBy { it.brightness }.take((usable.size + 3) / 4)
     return DoubleArray(matrices.size) { i -> darkest.map { it.levels[i] }.toDoubleArray().medianInplace() }
 }
 

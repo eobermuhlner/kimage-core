@@ -41,4 +41,24 @@ class MosaicCanvasMemoryGuardTest {
         // the branches run one after the other: the largest one counts, plus the exposures of the common steps
         assertEquals(2 + 1 + 5, imageCopiesOfEnhance(nested))
     }
+
+    @Test
+    fun `the mask and the exposures of a high dynamic range chain are counted together`() {
+        val chain = EnhanceConfig(steps = MutableList(8) { exposure() })
+        val copies = imageCopiesOfEnhance(chain)
+
+        assertEquals(10, copies)
+        // 120 Mpixel: 10 copies need about 15 GB, the mask and the fill about 2.4 GB more
+        val e = assertThrows<IllegalArgumentException> { checkCanvasFits(canvas, 18 * gigabyte, copies = copies) }
+        assertTrue("mosaic.outputScale" in e.message!!, e.message)
+        checkCanvasFits(canvas, 24 * gigabyte, copies = copies)
+    }
+
+    @Test
+    fun `the mask and the fill of the enhance stage are counted`() {
+        // 120 Mpixel with two copies: 3 GB for the images, the mask and the fill need about 20 bytes per pixel more
+        checkCanvasFits(canvas, 8 * gigabyte)
+        val e = assertThrows<IllegalArgumentException> { checkCanvasFits(canvas, 5 * gigabyte) }
+        assertTrue("mosaic.outputScale" in e.message!!, e.message)
+    }
 }

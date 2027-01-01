@@ -7,6 +7,8 @@ import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.image.filter.KernelFilter
 import ch.obermuhlner.kimage.core.math.weightedAverage
+import ch.obermuhlner.kimage.core.image.mask.COVERED_THRESHOLD
+import ch.obermuhlner.kimage.core.matrix.Matrix
 import ch.obermuhlner.kimage.core.matrix.filter.convolute
 import ch.obermuhlner.kimage.core.matrix.filter.gaussianBlurFilter
 import kotlin.math.exp
@@ -19,6 +21,7 @@ fun highDynamicRange(
     saturationWeight: Double = 0.1,
     exposureWeight: Double = 1.0,
     multiDimensionalFloatArraySupplier: (Int, Int, Int) -> MultiDimensionalFloatArray = { dim1, dim2, dim3 -> HugeMultiDimensionalFloatArray(dim1, dim2, dim3) },
+    mask: Matrix? = null,
 ): Image {
     val baseImage = imageSuppliers[0]()
     val channels = baseImage.channels
@@ -47,6 +50,7 @@ fun highDynamicRange(
         val contrastMatrix = luminanceMatrix.convolute(KernelFilter.EdgeDetectionStrong)
 
         for (matrixIndex in 0 until luminanceMatrix.size) {
+            if (mask != null && mask[matrixIndex] <= COVERED_THRESHOLD) continue
             val wellExposed = exp(-(luminanceMatrix[matrixIndex] - 0.5).pow(2)/0.08)
             val contrast = contrastMatrix[matrixIndex]
             val saturation = saturationMatrix[matrixIndex]
@@ -71,6 +75,7 @@ fun highDynamicRange(
         val matrix = baseImage[channel]
         val resultMatrix = resultImage[channel]
         for (matrixIndex in 0 until matrix.size) {
+            if (mask != null && mask[matrixIndex] <= COVERED_THRESHOLD) continue
             for (imageIndex in imageSuppliers.indices) {
                 values[imageIndex] = huge[imageIndex, channelIndex, matrixIndex]
                 weightValues[imageIndex] = huge[imageIndex, weightChannelIndex, matrixIndex]

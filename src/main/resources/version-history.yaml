@@ -4,6 +4,10 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.8.0"
+  changes:
+    - "mosaic: the area outside the panels and the holes of a mosaic stay exactly black in the enhanced result, and the stretch, background, white balance and highDynamicRange steps measure only the covered area, which removes the concentric ellipses; no configuration change and no new stitch are needed, run process --from-stacked again and delete astro-process/enhanced of a mosaic that was enhanced before."
+
 - version: "5.7.0"
   changes:
     - "mosaic: new optional section (enabled, panels, onUnsolvedPanel, normalizeScale, matchBackground, outputScale, resampling), disabled by default: set mosaic.enabled: true to calibrate, align and stack every subdirectory of format.inputDirectory with light frames (or every directory of mosaic.panels, with name and directory like a session) as its own panel into astro-process/panels/<name>/stacked; for panels with only 3 frames prefer stack.algorithm Median or Average; it cannot be combined with sessions."

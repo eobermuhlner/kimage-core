@@ -30,6 +30,8 @@ data class StackedMetadata(
     val frames: List<String>,
     /** Names of the frames that were rejected, with the reason. */
     val rejected: Map<String, String>,
+    /** File name of the coverage mask of a stitched mosaic (in the same directory), `null` if there is none (not a mosaic, or an older file). */
+    val coverageFile: String? = null,
 ) {
     companion object {
         const val CURRENT_VERSION = 1
@@ -57,6 +59,7 @@ fun writeStackedMetadata(file: File, metadata: StackedMetadata) {
         "wcs" to (metadata.wcs?.let { jsonStringMap(it) } ?: "null"),
         "frames" to metadata.frames.joinToString(", ", "[", "]") { jsonString(it) },
         "rejected" to jsonStringMap(metadata.rejected),
+        "coverageFile" to (metadata.coverageFile?.let { jsonString(it) } ?: "null"),
     )
     file.writeText(fields.joinToString(",\n", "{\n", "\n}\n") { (key, value) -> "  ${jsonString(key)}: $value" })
 }
@@ -92,6 +95,7 @@ fun readStackedMetadata(file: File): StackedMetadata {
         wcs = stringMap(root["wcs"]),
         frames = (root["frames"] as? List<*>)?.map { it.toString() } ?: emptyList(),
         rejected = stringMap(root["rejected"]) ?: emptyMap(),
+        coverageFile = root["coverageFile"] as? String,
     )
 }
 

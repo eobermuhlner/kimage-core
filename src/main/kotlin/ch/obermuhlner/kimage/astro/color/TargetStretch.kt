@@ -2,6 +2,7 @@ package ch.obermuhlner.kimage.astro.color
 
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
+import ch.obermuhlner.kimage.core.matrix.Matrix
 import kotlin.math.asinh
 import kotlin.math.exp
 import kotlin.math.ln
@@ -25,7 +26,7 @@ private const val MAX_ASINH_STRENGTH = 1e6
 private const val MIN_ASINH_STRENGTH = 1e-3
 
 /** Histogram of all channel values clamped to 0..1, precise enough for levels of 16 bit data. */
-private class ValueHistogram(image: Image) {
+private class ValueHistogram(image: Image, mask: Matrix? = null) {
     private val bins = LongArray(BINS)
     private var count = 0L
 
@@ -33,6 +34,7 @@ private class ValueHistogram(image: Image) {
         for (channel in image.channels) {
             val matrix = image[channel]
             for (index in 0 until matrix.size) {
+                if (mask != null && mask[index] <= 0.5) continue
                 val value = matrix[index]
                 if (value.isNaN()) continue
                 bins[(value.coerceIn(0.0, 1.0) * (BINS - 1)).roundToInt()]++
@@ -89,17 +91,20 @@ private fun midtonesFor(x: Double, target: Double): Double =
  * background is exact; the asinh strength is only as large as needed to keep the highlights at their target
  * (0 if they stay below it anyway).
  * Values below median - [shadowClipping] sigma become black.
+ *
+ * With a [mask] (same size, covered if above 0.5) the levels are measured on covered pixels only.
  */
 fun Image.stretchToTarget(
     targetBackground: Double,
     targetHighlight: Double,
     shadowClipping: Double = 2.8,
     highlightPercentile: Double = 0.999,
+    mask: Matrix? = null,
 ): TargetStretchResult {
     require(targetBackground > 0.0 && targetBackground < 1.0) { "targetBackground must be between 0 and 1: $targetBackground" }
     require(targetHighlight > targetBackground && targetHighlight <= 1.0) { "targetHighlight must be above targetBackground and at most 1: $targetHighlight" }
 
-    val histogram = ValueHistogram(this)
+    val histogram = ValueHistogram(this, mask)
     val median = histogram.percentile(0.5)
     var black = (median - shadowClipping * histogram.sigma(median)).coerceAtLeast(0.0)
     if (median - black <= 0.0) black = 0.0

@@ -93,7 +93,7 @@ class MosaicStitchIntegrationTest {
 
         // one stitched stack, the panel stacks stay in their directories
         val stackedDirectory = workDir.resolve("astro-process/stacked")
-        val stitchedFiles = stackedDirectory.listFiles().orEmpty().filter { it.extension == "fits" }
+        val stitchedFiles = stackedDirectory.listFiles().orEmpty().filter { it.name.startsWith("mosaic_stacked_") && it.extension == "fits" }
         assertEquals(1, stitchedFiles.size, stitchedFiles.toString())
         val stitched = ImageReader.read(stitchedFiles.single())
         assertTrue(stitched.width in (455 * outputScale).toInt()..(470 * outputScale).toInt(), "width ${stitched.width}")

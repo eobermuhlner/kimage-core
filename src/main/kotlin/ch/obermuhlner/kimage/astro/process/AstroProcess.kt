@@ -21,6 +21,15 @@ import ch.obermuhlner.kimage.astro.mosaic.findPanels
 import ch.obermuhlner.kimage.astro.mosaic.stitchPanels
 import ch.obermuhlner.kimage.astro.mosaic.mosaicFingerprint
 import ch.obermuhlner.kimage.astro.mosaic.writeFitsWithWcs
+import ch.obermuhlner.kimage.astro.mosaic.readCoverageMask
+import ch.obermuhlner.kimage.core.image.mask.deriveCoverageMask
+import ch.obermuhlner.kimage.astro.mosaic.writeCoverageMask
+import ch.obermuhlner.kimage.core.image.mask.COVERAGE_EDGE_ERODE_PIXELS
+import ch.obermuhlner.kimage.core.image.mask.COVERED_THRESHOLD
+import ch.obermuhlner.kimage.core.image.mask.erodeMask
+import ch.obermuhlner.kimage.core.image.mask.applyMask
+import ch.obermuhlner.kimage.core.image.mask.fillUncovered
+import ch.obermuhlner.kimage.core.matrix.Matrix
 import ch.obermuhlner.kimage.astro.mosaic.panelConfig
 import ch.obermuhlner.kimage.astro.mosaic.panelDirectory
 import ch.obermuhlner.kimage.astro.mosaic.requireMosaicConfig
@@ -1268,6 +1277,68 @@ fun main(args: Array<String>) {
 }
 
 /**
+ * Applies the geometry enhance [step] (Crop, Rotate, Scale) to [image], returns `null` for any other step.
+ * The image and its coverage mask go through this one function, so they cannot diverge.
+ * [scaling] replaces the scaling method of the Scale step (the mask is scaled with nearest neighbour).
+ */
+internal fun transformGeometryStep(image: Image, step: EnhanceStepConfig, scaling: ch.obermuhlner.kimage.core.matrix.scaling.Scaling? = null): Image? {
+    return when (step.type) {
+        EnhanceStepType.Crop -> {
+            val crop = step.crop!!
+            val width = if (crop.width < 0) image.width - crop.x + crop.width else crop.width
+            val height = if (crop.height < 0) image.height - crop.y + crop.height else crop.height
+            // copy: a cropped view fails on reads beyond its border, later steps expect them to be clamped
+            val cropped = image.crop(crop.x, crop.y, width, height)
+            MatrixImage(cropped.width, cropped.height, cropped.channels) { channel, _, _ -> cropped[channel].copy() }
+        }
+
+        EnhanceStepType.Rotate -> {
+            when (step.rotate!!.angle) {
+                90.0, -270.0 -> image.rotateRight()
+                180.0, -180.0 -> image.rotateRight().rotateRight()
+                -90.0, 270.0 -> image.rotateLeft()
+                else -> {
+                    val angleRad = step.rotate!!.angle.toRadians()
+                    val cosA = cos(angleRad)
+                    val sinA = sin(angleRad)
+                    val transformationMatrix = DoubleMatrix.matrixOf(
+                        3, 3,
+                        cosA, -sinA, 0.0,
+                        sinA, cosA, 0.0,
+                        0.0, 0.0, 1.0
+                    )
+                    applyTransformationToImage(image, transformationMatrix)
+                }
+            }
+        }
+
+        EnhanceStepType.Scale -> {
+            val cfg = step.scale!!
+            image.scaleBy(cfg.factor, cfg.factor, scaling = scaling ?: cfg.scaling)
+        }
+
+        else -> null
+    }
+}
+
+/**
+ * Returns the coverage [mask] after the enhance [step] has produced an image of [outputWidth] x [outputHeight] pixels:
+ * the geometry steps transform the mask like the image (binary again afterwards), all other steps keep it.
+ * Returns `null` if the result does not have the size of the image, so a stale mask is never used.
+ */
+internal fun transformCoverageMask(mask: Matrix, step: EnhanceStepConfig, outputWidth: Int, outputHeight: Int): Matrix? {
+    val transformed = if (step.type == EnhanceStepType.Crop || step.type == EnhanceStepType.Rotate || step.type == EnhanceStepType.Scale) {
+        val result = transformGeometryStep(MatrixImage(mask, mask, mask), step, ch.obermuhlner.kimage.core.matrix.scaling.Scaling.Nearest)!![Channel.Red]
+        FloatMatrix(result.rows, result.cols).also { binary ->
+            for (index in 0 until result.rows * result.cols) binary[index] = if (result[index] > COVERED_THRESHOLD) 1.0 else 0.0
+        }
+    } else {
+        mask
+    }
+    return transformed.takeIf { it.cols == outputWidth && it.rows == outputHeight }
+}
+
+/**
  * Returns how the enhance [step] moves pixel positions from the input image to the output image,
  * so that a plate solve (WCS) can follow the image geometry.
  *
@@ -2115,7 +2186,7 @@ class AstroProcess(val config: ProcessConfig) {
         if (unplaced.isNotEmpty() && (config.mosaic.onUnsolvedPanel == OnUnsolvedPanel.Abort || placed.isEmpty())) {
             // no stitched image of an earlier run may remain
             workingDirectory.resolve(config.stack.stackedOutputDirectory).listFiles().orEmpty()
-                .filter { it.name.startsWith("mosaic_stacked_") }.forEach { it.delete() }
+                .filter { it.name.startsWith("mosaic_stacked_") || it.name.startsWith("mosaic_coverage_") }.forEach { it.delete() }
         }
         check(placed.isNotEmpty()) {
             "No panel of the mosaic could be placed on the sky ($unplacedNames): enable platesolve or use frames with WCS in the header"
@@ -2137,7 +2208,11 @@ class AstroProcess(val config: ProcessConfig) {
         if (existingMetadata != null && existingMetadata.isFile && fingerprintFile.isFile && fingerprintFile.readText() == fingerprint) {
             Log.info("The panels and mosaic settings are unchanged, the stitched image ${existingStitched.single()} is reused")
             val metadata = readStackedMetadata(existingMetadata)
-            enhanceStackedImage(ImageReader.read(existingStitched.single()), null, metadata.wcs, metadata.tokens, false)
+            val stitchedImage = ImageReader.read(existingStitched.single())
+            enhanceStackedImage(
+                stitchedImage, null, metadata.wcs, metadata.tokens, false,
+                loadCoverageMask(existingMetadata.parentFile, metadata, stitchedImage),
+            )
             return
         }
         fingerprintFile.delete()
@@ -2169,10 +2244,15 @@ class AstroProcess(val config: ProcessConfig) {
         infoTokens["ra"] = raToString(centerRa)
         infoTokens["dec"] = decToString(centerDec)
 
-        stackedDirectory.listFiles().orEmpty().filter { it.name.startsWith("mosaic_stacked_") }.forEach { it.delete() }
+        stackedDirectory.listFiles().orEmpty().filter { it.name.startsWith("mosaic_stacked_") || it.name.startsWith("mosaic_coverage_") }.forEach { it.delete() }
         val stitchedFile = stackedDirectory.resolve("mosaic_stacked_${placed.size}.fits")
         Log.info("Saving $stitchedFile")
         writeFitsWithWcs(mosaic.image, wcsData, stitchedFile)
+        // the mask must not start with `mosaic_stacked_`: the stitch and `--from-stacked` select the stitched image by that prefix
+        val coverageMask = mosaic.coverageMask()
+        val coverageFile = stackedDirectory.resolve("mosaic_coverage_${placed.size}.fits")
+        Log.info("Saving $coverageFile")
+        writeCoverageMask(coverageMask, wcsData, coverageFile)
         writeStackedMetadata(
             stackedMetadataFile(stitchedFile),
             StackedMetadata(
@@ -2188,6 +2268,7 @@ class AstroProcess(val config: ProcessConfig) {
                 wcs = wcsData,
                 frames = placed.map { it.panel.name },
                 rejected = emptyMap(),
+                coverageFile = coverageFile.name,
             )
         )
 
@@ -2208,7 +2289,29 @@ class AstroProcess(val config: ProcessConfig) {
 
         markEnhancedOutdated()
         fingerprintFile.writeText(fingerprint)
-        enhanceStackedImage(mosaic.image, null, wcsData, infoTokens, true)
+        enhanceStackedImage(mosaic.image, null, wcsData, infoTokens, true, coverageMask.also { Log.info("The coverage mask was loaded from $coverageFile") })
+    }
+
+    /**
+     * Reads the coverage mask named in the [metadata] of a stitched mosaic.
+     * If there is none (an older stitched image, a missing file) the mask is derived from the pixels of the [image] that are 0 in all channels.
+     * Stacked results that are not a mosaic have no mask (`null`).
+     */
+    private fun loadCoverageMask(directory: File, metadata: StackedMetadata, image: Image): Matrix? {
+        val name = metadata.coverageFile
+        if (name != null) {
+            val file = directory.resolve(name)
+            if (file.isFile) {
+                val mask = readCoverageMask(file)
+                Log.info("The coverage mask was loaded from $file")
+                return mask
+            }
+            Log.warn("The coverage mask $file named in the stacked metadata does not exist")
+        } else if (!metadata.stackedFile.startsWith("mosaic_stacked_")) {
+            return null
+        }
+        Log.info("The coverage mask was derived from black pixels (exactly 0 in all channels) of the stitched image")
+        return deriveCoverageMask(image)
     }
 
     /** Runs the pipeline and logs to the console and to a timestamped file in `astro-process/logs`. */
@@ -2881,7 +2984,8 @@ class AstroProcess(val config: ProcessConfig) {
             metadata.wcs?.forEach { Log.info("  wcs.${it.key} = ${it.value}") }
 
             val crop = if (config.stack.autoCrop.enabled) metadata.autoCrop else null
-            enhanceStackedImage(ImageReader.read(stackedImageFile), crop, metadata.wcs, infoTokens, false)
+            val stackedImage = ImageReader.read(stackedImageFile)
+            enhanceStackedImage(stackedImage, crop, metadata.wcs, infoTokens, false, loadCoverageMask(metadataFile.parentFile, metadata, stackedImage))
         }
     }
 
@@ -2892,6 +2996,7 @@ class AstroProcess(val config: ProcessConfig) {
         wcsData: Map<String, String>?,
         infoTokens: Map<String, String>,
         alreadyDirty: Boolean,
+        coverage: Matrix? = null,
     ) {
         val currentDir = workingDirectory
         val dirty = alreadyDirty || enhancedOutdatedFile().exists()
@@ -2920,6 +3025,23 @@ class AstroProcess(val config: ProcessConfig) {
             }
         }
 
+        // The uncovered area (mosaic) is filled with smooth sky for all steps and set back to black after the last step
+        val coverageMask = coverage?.takeIf { it.cols == mainImage.width && it.rows == mainImage.height }
+        if (coverage != null && coverageMask == null) {
+            Log.warn("The coverage mask of ${coverage.cols} x ${coverage.rows} pixels does not match the stacked image of ${mainImage.width} x ${mainImage.height} pixels, the uncovered area is not masked")
+        }
+        if (coverageMask != null) {
+            sourceRegistry["main"] = elapsed("Filling the uncovered area") { fillUncovered(mainImage, coverageMask) }
+        }
+        fun restoreUncovered(image: Image, mask: Matrix?): Image =
+            if (mask != null && image.width == mask.cols && image.height == mask.rows) {
+                // the band at the edge hides the interpolation edge of the stitched panels
+                applyMask(image, erodeMask(mask, COVERAGE_EDGE_ERODE_PIXELS))
+            } else {
+                if (coverageMask != null) Log.warn("The enhanced image has another size than the coverage mask, the uncovered area is not set to black")
+                image
+            }
+
         val inputSourceName = config.enhance.input ?: "main"
         val enhanceInputImage = sourceRegistry[inputSourceName] ?: mainImage
 
@@ -2942,22 +3064,23 @@ class AstroProcess(val config: ProcessConfig) {
         Log.info()
 
         if (!config.enhance.branches.isNullOrEmpty()) {
-            val (commonImage, commonDirty, commonWcs) = if (config.enhance.steps.isNotEmpty()) {
+            val (commonImage, commonDirty, commonWcs, commonMask) = if (config.enhance.steps.isNotEmpty()) {
                 val commonCacheDir = currentDir.resolve(config.enhance.enhancedOutputDirectory).resolve("common")
                 commonCacheDir.mkdirs()
                 elapsed("enhance common steps") {
                     processEnhanceSteps(
-                        enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry, enhanceInputWcs, enhanceInputWcsMissingReason
+                        enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, commonCacheDir, sourceRegistry, enhanceInputWcs, enhanceInputWcsMissingReason, coverageMask
                     )
                 }
             } else {
-                EnhanceResult(enhanceInputImage, dirty, enhanceInputWcs)
+                EnhanceResult(enhanceInputImage, dirty, enhanceInputWcs, coverageMask)
             }
 
             fun processBranch(
                 image: Image,
                 isDirty: Boolean,
                 wcs: Map<String, String>?,
+                mask: Matrix?,
                 namePath: List<String>,
                 parentCacheDir: File,
                 branch: BranchConfig,
@@ -2968,11 +3091,13 @@ class AstroProcess(val config: ProcessConfig) {
                 val branchCacheDir = parentCacheDir.resolve(segmentName)
                 branchCacheDir.mkdirs()
 
-                val (branchImage, branchDirty, branchWcs) = elapsed("enhance branch '${branch.name}'") {
+                val (branchStepsImage, branchDirty, branchWcs, branchMask) = elapsed("enhance branch '${branch.name}'") {
                     processEnhanceSteps(
-                        image, isDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry, wcs
+                        image, isDirty, branch.steps, config.format, config.enhance, branchCacheDir, sourceRegistry, wcs, null, mask
                     )
                 }
+                // intermediate images stay filled, only the images that are written are restored
+                val branchImage = if (branch.branches.isNullOrEmpty()) restoreUncovered(branchStepsImage, branchMask) else branchStepsImage
 
                 val currentNamePath = namePath + branch.name
 
@@ -2988,7 +3113,7 @@ class AstroProcess(val config: ProcessConfig) {
 
                 if (!branch.branches.isNullOrEmpty()) {
                     for (subBranch in branch.branches!!) {
-                        processBranch(branchImage, branchDirty, branchWcs, currentNamePath, branchCacheDir, subBranch, newInheritedOutputName, newNamesSinceInherited)
+                        processBranch(branchImage, branchDirty, branchWcs, branchMask, currentNamePath, branchCacheDir, subBranch, newInheritedOutputName, newNamesSinceInherited)
                     }
                 } else {
                     val branchName = when {
@@ -3008,13 +3133,14 @@ class AstroProcess(val config: ProcessConfig) {
 
             val enhancedBaseDir = currentDir.resolve(config.enhance.enhancedOutputDirectory)
             for (branch in config.enhance.branches!!) {
-                processBranch(commonImage, commonDirty, commonWcs, emptyList(), enhancedBaseDir, branch)
+                processBranch(commonImage, commonDirty, commonWcs, commonMask, emptyList(), enhancedBaseDir, branch)
             }
         } else {
-            val (enhancedImage, _, enhancedWcs) = elapsed("enhance") {
+            val (enhancedStepsImage, _, enhancedWcs, enhancedMask) = elapsed("enhance") {
                 val cacheDir = workingDirectory.resolve(config.enhance.enhancedOutputDirectory)
-                processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs, enhanceInputWcsMissingReason)
+                processEnhanceSteps(enhanceInputImage, dirty, config.enhance.steps, config.format, config.enhance, cacheDir, sourceRegistry, enhanceInputWcs, enhanceInputWcsMissingReason, coverageMask)
             }
+            val enhancedImage = restoreUncovered(enhancedStepsImage, enhancedMask)
 
             Log.info()
             Log.info("### Writing output images ...")
@@ -3083,6 +3209,7 @@ class AstroProcess(val config: ProcessConfig) {
         sourceRegistry: MutableMap<String, Image>,
         inputWcs: Map<String, String>? = null,
         inputWcsMissingReason: String? = null,
+        inputMask: Matrix? = null,
     ): EnhanceResult {
         val currentDir = workingDirectory
         cacheDir.mkdirs()
@@ -3091,6 +3218,7 @@ class AstroProcess(val config: ProcessConfig) {
         var dirty = alreadyDirty
         var wcs = inputWcs
         var wcsMissingReason = inputWcsMissingReason
+        var mask = inputMask
         var stepIndex = 1
 
         fun step(name: String, stretchFunc: (Image) -> Image) {
@@ -3139,7 +3267,7 @@ class AstroProcess(val config: ProcessConfig) {
         val hdrSourceImages = mutableListOf<Image>()
         val effectiveSteps = steps.toMutableList()
         for (enhanceStepIndex in steps.indices) {
-            solveHdrTargets(image, effectiveSteps, enhanceStepIndex)
+            solveHdrTargets(image, effectiveSteps, enhanceStepIndex, mask)
             val enhanceStepConfig = effectiveSteps[enhanceStepIndex]
             if (!enhanceStepConfig.enabled) {
                 stepIndex++
@@ -3167,38 +3295,8 @@ class AstroProcess(val config: ProcessConfig) {
                         it.debayer(debayerConfig.bayerPattern, interpolation = debayerConfig.interpolation, badpixelCoords = badPixels)
                     }
 
-                    EnhanceStepType.Crop -> {
-                        val width =
-                            if (enhanceStepConfig.crop!!.width < 0) it.width - enhanceStepConfig.crop!!.x + enhanceStepConfig.crop!!.width else enhanceStepConfig.crop!!.width
-                        val height =
-                            if (enhanceStepConfig.crop!!.height < 0) it.height - enhanceStepConfig.crop!!.y + enhanceStepConfig.crop!!.height else enhanceStepConfig.crop!!.height
-                        // copy: a cropped view fails on reads beyond its border, later steps expect them to be clamped
-                        copyImage(it.crop(enhanceStepConfig.crop!!.x, enhanceStepConfig.crop!!.y, width, height))
-                    }
-
-                    EnhanceStepType.Rotate -> {
-                        when (enhanceStepConfig.rotate!!.angle) {
-                            90.0, -270.0 -> it.rotateRight()
-                            180.0, -180.0 -> it.rotateRight().rotateRight()
-                            -90.0, 270.0 -> it.rotateLeft()
-                            else -> {
-                                val angleRad = enhanceStepConfig.rotate!!.angle.toRadians()
-                                val cosA = cos(angleRad)
-                                val sinA = sin(angleRad)
-                                val transformationMatrix = DoubleMatrix.matrixOf(
-                                    3, 3,
-                                    cosA, -sinA, 0.0,
-                                    sinA, cosA, 0.0,
-                                    0.0, 0.0, 1.0
-                                )
-                                applyTransformationToImage(it, transformationMatrix)
-                            }
-                        }
-                    }
-
-                    EnhanceStepType.Scale -> {
-                        val cfg = enhanceStepConfig.scale!!
-                        it.scaleBy(cfg.factor, cfg.factor, scaling = cfg.scaling)
+                    EnhanceStepType.Crop, EnhanceStepType.Rotate, EnhanceStepType.Scale -> {
+                        transformGeometryStep(it, enhanceStepConfig)!!
                     }
 
                     EnhanceStepType.LinearPercentile -> {
@@ -3206,12 +3304,15 @@ class AstroProcess(val config: ProcessConfig) {
                             it.stretchLinearPercentile(
                                 enhanceStepConfig.linearPercentile!!.minPercentile,
                                 enhanceStepConfig.linearPercentile!!.maxPercentile,
-                                it.crop(enhanceConfig.measure.x, enhanceConfig.measure.y, enhanceConfig.measure.width, enhanceConfig.measure.height).histogram()
+                                it.crop(enhanceConfig.measure.x, enhanceConfig.measure.y, enhanceConfig.measure.width, enhanceConfig.measure.height)
+                                    .histogram(mask?.crop(enhanceConfig.measure.y, enhanceConfig.measure.x, enhanceConfig.measure.height, enhanceConfig.measure.width)),
+                                mask,
                             )
                         } else {
                             it.stretchLinearPercentile(
                                 enhanceStepConfig.linearPercentile!!.minPercentile,
-                                enhanceStepConfig.linearPercentile!!.maxPercentile
+                                enhanceStepConfig.linearPercentile!!.maxPercentile,
+                                mask = mask,
                             )
                         }
                     }
@@ -3221,13 +3322,18 @@ class AstroProcess(val config: ProcessConfig) {
                         when (config.method) {
                             BackgroundMethod.Interpolate -> {
                                 val fixPoints = getFixPoints(it, config.fixPoints)
-                                val fixPointValues = it.getFixPointValues(fixPoints, config.medianRadius)
-                                val background = it.interpolate(fixPointValues, power = config.power)
-                                it - background + config.offset
+                                val fixPointValues = it.getFixPointValues(fixPoints, config.medianRadius, mask)
+                                if (fixPointValues.values.any { values -> values.isEmpty() }) {
+                                    Log.warn("removeBackground: no fix point lies in the covered area, the image is not changed")
+                                    it
+                                } else {
+                                    val background = it.interpolate(fixPointValues, power = config.power)
+                                    it - background + config.offset
+                                }
                             }
                             BackgroundMethod.Polynomial -> {
                                 val customPoints = if (config.fixPoints.type == FixPointType.Custom) getFixPoints(it, config.fixPoints) else null
-                                it.removePolynomialBackground(config.degree, config.sampleGrid, config.medianRadius, config.kappa, config.offset, customPoints)
+                                it.removePolynomialBackground(config.degree, config.sampleGrid, config.medianRadius, config.kappa, config.offset, customPoints, mask)
                             }
                         }
                     }
@@ -3237,6 +3343,7 @@ class AstroProcess(val config: ProcessConfig) {
                             enhanceStepConfig.autoStretch!!.shadowClipping,
                             enhanceStepConfig.autoStretch!!.targetBackground,
                             enhanceStepConfig.autoStretch!!.perChannel,
+                            mask = mask,
                         )
                     }
 
@@ -3246,10 +3353,10 @@ class AstroProcess(val config: ProcessConfig) {
                         // it may be shared with other branches, the source registry or highDynamicRange.
                         when (whitebalance.type) {
                             WhitebalanceType.Global -> copyImage(it).also { result ->
-                                result.applyWhitebalanceGlobal(whitebalance.valueRangeMin, whitebalance.valueRangeMax)
+                                result.applyWhitebalanceGlobal(whitebalance.valueRangeMin, whitebalance.valueRangeMax, mask)
                             }
                             WhitebalanceType.Local -> copyImage(it).also { result ->
-                                result.applyWhitebalanceLocal(getFixPoints(result, whitebalance.fixPoints), whitebalance.localMedianRadius)
+                                result.applyWhitebalanceLocal(getFixPoints(result, whitebalance.fixPoints), whitebalance.localMedianRadius, mask)
                             }
                             WhitebalanceType.Custom -> copyImage(it).also { result ->
                                 result.applyWhitebalanceCustom(whitebalance.customRed, whitebalance.customGreen, whitebalance.customBlue)
@@ -3260,7 +3367,8 @@ class AstroProcess(val config: ProcessConfig) {
                                     starSigma = whitebalance.starSigma,
                                     apertureRadius = whitebalance.starApertureRadius,
                                     saturationLimit = whitebalance.valueRangeMax,
-                                )
+                                ),
+                                mask,
                             )
                             // the plate solution has the geometry of the step input
                             WhitebalanceType.Catalog -> it.calibrateCatalogColors(
@@ -3277,6 +3385,7 @@ class AstroProcess(val config: ProcessConfig) {
                                     clippingSigma = whitebalance.catalogClippingSigma,
                                 ),
                                 wcsMissingReason,
+                                mask,
                             )
                         }
                     }
@@ -3296,6 +3405,7 @@ class AstroProcess(val config: ProcessConfig) {
                             cfg.targetHighlight ?: cfg.look.targetHighlight,
                             cfg.shadowClipping,
                             cfg.highlightPercentile,
+                            mask,
                         )
                         Log.info("  Stretch: asinh strength %.1f, midtones %.4f".format(Locale.ROOT, result.asinhStrength, result.midtones))
                         result.image
@@ -3348,8 +3458,9 @@ class AstroProcess(val config: ProcessConfig) {
 
                     EnhanceStepType.HighDynamicRange -> {
                         applyHdrLevels(
-                            combineHighDynamicRange(hdrSourceImages, enhanceStepConfig.highDynamicRange!!),
+                            combineHighDynamicRange(hdrSourceImages, enhanceStepConfig.highDynamicRange!!, mask = mask),
                             enhanceStepConfig.highDynamicRange!!,
+                            mask,
                         )
                     }
 
@@ -3498,6 +3609,11 @@ class AstroProcess(val config: ProcessConfig) {
                 }
                 stepResultImage
             }
+            if (mask != null) {
+                // the mask follows the geometry of the image, also when the step result was read from the cache
+                mask = transformCoverageMask(mask, enhanceStepConfig, image.width, image.height)
+                if (mask == null) Log.warn("The step $type changed the image size in an unknown way, the coverage mask can no longer be used")
+            }
             if (wcs != null) {
                 val pixelTransform = enhanceStepPixelTransform(enhanceStepConfig, stepInputWidth, stepInputHeight, image.width, image.height)
                 wcs = if (pixelTransform == null) {
@@ -3514,17 +3630,17 @@ class AstroProcess(val config: ProcessConfig) {
                 hdrSourceImages.add(image)
             }
         }
-        return EnhanceResult(image, dirty, wcs)
+        return EnhanceResult(image, dirty, wcs, mask)
     }
 
     /** Calculates the settings of an HDR chain with targets, when its first exposure is the next step. */
-    private fun solveHdrTargets(image: Image, steps: MutableList<EnhanceStepConfig>, index: Int) {
+    private fun solveHdrTargets(image: Image, steps: MutableList<EnhanceStepConfig>, index: Int, mask: Matrix?) {
         fun isExposure(step: EnhanceStepConfig) = step.enabled && step.addToHighDynamicRange
         if (!isExposure(steps[index]) || steps.subList(0, index).any { isExposure(it) }) return
         val end = (index until steps.size).firstOrNull { steps[it].enabled && steps[it].highDynamicRange != null } ?: return
         if (steps[end].highDynamicRange!!.skyTarget == null) return
 
-        val solved = solveHdrChain(image, steps.subList(index, end + 1).toList())
+        val solved = solveHdrChain(image, steps.subList(index, end + 1).toList(), mask)
         solved.forEachIndexed { offset, step -> steps[index + offset] = step }
         val autoStretch = solved.firstNotNullOf { it.autoStretch }
         val sigmoid = solved.firstNotNullOfOrNull { it.sigmoid }
@@ -3532,7 +3648,7 @@ class AstroProcess(val config: ProcessConfig) {
                 (sigmoid?.let { ", sigmoid midpoint %.3f".format(Locale.ROOT, it.midpoint) } ?: ""))
     }
 
-    private data class EnhanceResult(val image: Image, val dirty: Boolean, val wcs: Map<String, String>?)
+    private data class EnhanceResult(val image: Image, val dirty: Boolean, val wcs: Map<String, String>?, val mask: Matrix? = null)
 
     private fun prepareImageForStarFinding(image: Image): Image = image.stretchAutoSTF()
 

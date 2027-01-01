@@ -13,6 +13,7 @@ import ch.obermuhlner.kimage.core.math.medianAndMedianAbsoluteDeviation
 import ch.obermuhlner.kimage.core.math.sigmaClip
 import ch.obermuhlner.kimage.core.math.sigmoidLike
 import ch.obermuhlner.kimage.core.math.stddev
+import ch.obermuhlner.kimage.core.matrix.Matrix
 import ch.obermuhlner.kimage.core.matrix.values.values
 import kotlin.math.abs
 import kotlin.math.asinh
@@ -29,16 +30,28 @@ fun Image.stretchLinearFactor(factor: Double): Image {
 fun Image.stretchLinearPercentile(
     minPercentile: Double = 0.001,
     maxPercentile: Double = 0.999,
-    histogram: Histogram = histogram()
+    histogram: Histogram? = null,
+    mask: Matrix? = null,
 ): Image {
-    val minValue = histogram.estimatePercentile(minPercentile)
-    val maxValue = histogram.estimatePercentile(maxPercentile)
+    val measured = histogram ?: histogram(mask)
+    val minValue = measured.estimatePercentile(minPercentile)
+    val maxValue = measured.estimatePercentile(maxPercentile)
     return stretchLinear(minValue, maxValue)
 }
 
-fun Image.histogram(): Histogram {
+/** Histogram of all channels, with a [mask] (same size, covered if above 0.5) only of covered pixels. */
+fun Image.histogram(mask: Matrix? = null): Histogram {
     val histogram = Histogram()
-    this.channels.forEach { channel -> histogram.add(this[channel]) }
+    this.channels.forEach { channel ->
+        if (mask == null) {
+            histogram.add(this[channel])
+        } else {
+            val matrix = this[channel]
+            for (index in 0 until matrix.size) {
+                if (mask[index] > 0.5) histogram.add(matrix[index])
+            }
+        }
+    }
     return histogram
 }
 
@@ -193,16 +206,17 @@ fun Image.stretchAutoSTF(
     targetBackground: Double = 0.1,
     perChannel: Boolean = false,
     maxSamples: Int = STATISTICS_MAX_SAMPLES,
+    mask: Matrix? = null,
 ): Image {
     return if (perChannel) {
         MatrixImage(width, height, channels) { channel, _, _ ->
-            val (c0, m) = autoStfParams(this.sampleValues(maxSamples, listOf(channel)), shadowClipping, targetBackground)
+            val (c0, m) = autoStfParams(this.sampleValues(maxSamples, listOf(channel), mask), shadowClipping, targetBackground)
             val result = this[channel].copy()
             result.applyEach { v -> autoStfApply(c0, m, v) }
             result
         }
     } else {
-        val (c0, m) = autoStfParams(this.sampleValues(maxSamples), shadowClipping, targetBackground)
+        val (c0, m) = autoStfParams(this.sampleValues(maxSamples, mask = mask), shadowClipping, targetBackground)
         stretch { v -> autoStfApply(c0, m, v) }
     }
 }

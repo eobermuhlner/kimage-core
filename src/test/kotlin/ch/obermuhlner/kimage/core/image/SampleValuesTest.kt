@@ -75,4 +75,35 @@ class SampleValuesTest {
         }
         assertTrue(maxDifference < 0.02, "difference $maxDifference")
     }
+
+    @Test
+    fun maskedSampleContainsOnlyCoveredValues() {
+        val image = rampImage(20, 10)
+        val mask = DoubleMatrix.matrixOf(10, 20) { row, _ -> if (row < 4) 1.0 else 0.0 }
+
+        val values = image.sampleValues(100000, mask = mask)
+
+        assertEquals(4 * 20 * 3, values.size)
+        val rows = 0 until 4
+        val expected = image.channels.flatMap { c -> rows.flatMap { r -> (0 until 20).map { col -> image[c][r, col] } } }
+        assertArrayEquals(expected.toDoubleArray(), values)
+    }
+
+    @Test
+    fun maskedSampleRespectsTheCapOnCoveredPixels() {
+        val image = rampImage(200, 100)
+        val mask = DoubleMatrix.matrixOf(100, 200) { row, _ -> if (row < 30) 1.0 else 0.0 }
+
+        val values = image.sampleValues(3000, mask = mask)
+
+        assertTrue(values.size in 2000..3000, "size ${values.size}")
+        assertTrue(values.all { it < 0.31 || it > 0.24 }, "only covered values")
+    }
+
+    @Test
+    fun maskedSampleOfAnEmptyMaskIsEmpty() {
+        val image = rampImage(20, 10)
+
+        assertEquals(0, image.sampleValues(100, mask = DoubleMatrix.matrixOf(10, 20) { _, _ -> 0.0 }).size)
+    }
 }

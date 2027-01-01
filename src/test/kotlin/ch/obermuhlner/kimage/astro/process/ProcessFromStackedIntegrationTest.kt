@@ -102,6 +102,18 @@ class ProcessFromStackedIntegrationTest : AbstractAstroProcessIntegrationTest() 
     }
 
     @Test
+    fun `a non-mosaic run does not derive or load a coverage mask`() {
+        fullRun()
+        newProcess(config(), forbiddenSolver).processAstroFromStacked()
+
+        val logs = testDir.resolve("astro-process/logs").listFiles().orEmpty().map { it.readText() }
+        assertTrue(logs.any { "Using stacked result" in it }, "no from-stacked log")
+        for (log in logs) {
+            assertTrue("The coverage mask" !in log, log)
+        }
+    }
+
+    @Test
     fun `starting from the stacked result gives the same output as the full run`() {
         fullRun()
         val fullOutput = ImageReader.read(outputFile())

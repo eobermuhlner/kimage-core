@@ -9,6 +9,7 @@ import ch.obermuhlner.kimage.core.image.Channel
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.matrix.FloatMatrix
+import ch.obermuhlner.kimage.core.matrix.Matrix
 import nom.tam.fits.Fits
 import nom.tam.fits.FitsFactory
 import nom.tam.fits.Header
@@ -36,6 +37,13 @@ class StitchedMosaic(
     /** True if at least one panel has data at the canvas pixel. */
     fun coverage(x: Int, y: Int): Boolean = panelCount[y * canvas.width + x] > 0
 
+    /** The coverage as a mask for the enhance stage: 1 where at least one panel has data, 0 elsewhere (rows are the canvas height). */
+    fun coverageMask(): Matrix {
+        val mask = FloatMatrix(canvas.height, canvas.width)
+        for (index in panelCount.indices) if (panelCount[index] > 0) mask[index] = 1.0
+        return mask
+    }
+
     /** True if at least two panels have data at the canvas pixel. */
     fun overlaps(x: Int, y: Int): Boolean = panelCount[y * canvas.width + x] > 1
 }
@@ -51,14 +59,17 @@ private const val MATCHING_CANVAS_SIZE = 2000
 
 private const val ASSUMED_CHANNELS = 3
 
+/** The enhance stage holds the mask as floats (4 bytes) and the fill needs about 16 bytes per pixel for its temporary arrays. */
+private const val MASK_AND_FILL_BYTES_PER_PIXEL = 20L
+
 /**
  * Fails if a canvas of the size of [canvas] cannot be held in [availableMemory]: the result needs 4 bytes per pixel and channel,
- * 1 byte for the coverage, and the enhance stage holds [copies] copies of the image
+ * 1 byte for the coverage, the coverage mask and the fill of the uncovered area, and the enhance stage holds [copies] copies of the image
  * (see [imageCopiesOfEnhance]: the working image and every high dynamic range exposure).
  */
 internal fun checkCanvasFits(canvas: MosaicCanvas, availableMemory: Long, copies: Int = 2) {
     val pixels = canvas.width.toLong() * canvas.height
-    val needed = pixels * (ASSUMED_CHANNELS * 4L * copies + 1)
+    val needed = pixels * (ASSUMED_CHANNELS * 4L * copies + 1 + MASK_AND_FILL_BYTES_PER_PIXEL)
     require(pixels <= Int.MAX_VALUE && needed <= availableMemory * 0.8) {
         "The mosaic canvas of ${canvas.width} x ${canvas.height} pixels needs about ${needed / (1024 * 1024)} MB of memory (the result and $copies copies for the enhance steps) " +
             "but only ${availableMemory / (1024 * 1024)} MB are available: set mosaic.outputScale to a smaller value or give the program more memory (-Xmx)"
@@ -237,6 +248,20 @@ fun writeFitsWithWcs(image: Image, wcs: Map<String, String>, output: File) {
     }
     fits.addHDU(hdu)
     BufferedFile(output, "rw").use { fits.write(it) }
+}
+
+/** Writes the coverage [mask] (1 covered, 0 uncovered) as a single channel FITS file. */
+fun writeCoverageMask(mask: Matrix, wcs: Map<String, String>, output: File) {
+    writeFitsWithWcs(MatrixImage(mask.cols, mask.rows, listOf(Channel.Gray), listOf(mask)), wcs, output)
+}
+
+/** Reads a coverage mask written by [writeCoverageMask]. */
+fun readCoverageMask(file: File): Matrix {
+    val image = ch.obermuhlner.kimage.core.image.io.ImageReader.read(file)
+    val source = image[image.channels.first()]
+    val mask = FloatMatrix(image.height, image.width)
+    for (index in 0 until image.width * image.height) if (source[index] > 0.5) mask[index] = 1.0
+    return mask
 }
 
 /**

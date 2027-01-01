@@ -3,7 +3,9 @@ package ch.obermuhlner.kimage.astro.background
 import ch.obermuhlner.kimage.core.image.Image
 import ch.obermuhlner.kimage.core.image.MatrixImage
 import ch.obermuhlner.kimage.core.image.PointXY
+import ch.obermuhlner.kimage.core.image.mask.COVERED_THRESHOLD
 import ch.obermuhlner.kimage.core.math.medianInplace
+import ch.obermuhlner.kimage.core.matrix.Matrix
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -21,6 +23,7 @@ import kotlin.math.min
  * @param kappa samples further from the surface than [kappa] standard deviations are excluded
  * @param offset background brightness of the result
  * @param samplePoints sample points to use instead of the grid
+ * @param mask coverage mask: sample points in the uncovered area are dropped and the samples are measured on covered pixels only
  */
 fun Image.removePolynomialBackground(
     degree: Int = 2,
@@ -29,12 +32,16 @@ fun Image.removePolynomialBackground(
     kappa: Double = 2.0,
     offset: Double = 0.01,
     samplePoints: List<PointXY>? = null,
+    mask: Matrix? = null,
 ): Image {
     require(degree in 1..6) { "degree must be between 1 and 6: $degree" }
-    val points = samplePoints ?: (0 until sampleGrid).flatMap { row ->
+    val allPoints = samplePoints ?: (0 until sampleGrid).flatMap { row ->
         (0 until sampleGrid).map { col ->
             PointXY(((col + 0.5) * width / sampleGrid).toInt(), ((row + 0.5) * height / sampleGrid).toInt())
         }
+    }
+    val points = if (mask == null) allPoints else allPoints.filter {
+        it.x in 0 until width && it.y in 0 until height && mask[it.y, it.x] > COVERED_THRESHOLD
     }
     val exponents = (0..degree).flatMap { total -> (0..total).map { i -> i to total - i } }
     // a polynomial of this degree needs samples at more than 'degree' different positions in both directions
@@ -65,7 +72,7 @@ fun Image.removePolynomialBackground(
             val values = mutableListOf<Double>()
             for (y in max(0, point.y - sampleRadius)..min(height - 1, point.y + sampleRadius)) {
                 for (x in max(0, point.x - sampleRadius)..min(width - 1, point.x + sampleRadius)) {
-                    values.add(source[y, x])
+                    if (mask == null || mask[y, x] > COVERED_THRESHOLD) values.add(source[y, x])
                 }
             }
             values.toDoubleArray().medianInplace()

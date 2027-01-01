@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.astro.color
 
+import ch.obermuhlner.kimage.core.matrix.Matrix
 import ch.obermuhlner.kimage.astro.annotate.WCSConverter
 import ch.obermuhlner.kimage.astro.process.solvedCenter
 import ch.obermuhlner.kimage.core.image.Channel
@@ -331,7 +332,7 @@ private val WCS_KEYS = listOf("CRPIX1", "CRPIX2", "CRVAL1", "CRVAL2", "CDELT1", 
  * Without red, green and blue channels, without plate solution ([wcs]) or without catalog stars
  * a warning is logged and the same image instance is returned.
  */
-fun Image.calibrateCatalogColors(wcs: Map<String, String>?, catalog: ColorStarCatalog, settings: CatalogColorSettings = CatalogColorSettings(), wcsMissingReason: String? = null): Image {
+fun Image.calibrateCatalogColors(wcs: Map<String, String>?, catalog: ColorStarCatalog, settings: CatalogColorSettings = CatalogColorSettings(), wcsMissingReason: String? = null, mask: Matrix? = null): Image {
     if (!channels.containsAll(listOf(Channel.Red, Channel.Green, Channel.Blue))) {
         Log.warn("whitebalance Catalog: the image has no red, green and blue channels, the image is not changed")
         return this
@@ -357,7 +358,7 @@ fun Image.calibrateCatalogColors(wcs: Map<String, String>?, catalog: ColorStarCa
     }
     val converter = WCSConverter(wcs)
 
-    val measured = collectStarColors(this, StarColorSettings(settings.minStars, settings.starSigma, settings.apertureRadius, settings.saturationLimit))
+    val measured = collectStarColors(this, StarColorSettings(settings.minStars, settings.starSigma, settings.apertureRadius, settings.saturationLimit), mask)
     val statistics = MatchStatistics()
     val matches = matchStars(measured, stars, converter, settings.matchRadius, outerRingRadius(settings.apertureRadius).toDouble(), statistics)
     var outsideMagnitude = 0
@@ -389,5 +390,5 @@ fun Image.calibrateCatalogColors(wcs: Map<String, String>?, catalog: ColorStarCa
             redSpread, blueSpread, gains.red, gains.green, gains.blue
         )
     )
-    return applyGainsAboveSky(gains, settings.saturationLimit)
+    return applyGainsAboveSky(gains, settings.saturationLimit, mask)
 }
