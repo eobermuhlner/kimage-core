@@ -404,6 +404,12 @@ const val DEFAULT_MAX_SCALE = 2.0
 fun isPlausibleScale(components: TransformationComponents, minScale: Double, maxScale: Double): Boolean =
     components.scaleX in minScale..maxScale && components.scaleY in minScale..maxScale
 
+/**
+ * Finds the transformation of the [otherStars] to the [referenceStars] with randomly selected patterns of 4 stars.
+ *
+ * In dense star fields, or if the frames have different focal lengths, only few patterns exist in both frames, so that
+ * [maxIterations] random patterns can miss all of them. The search is then continued up to [maxAttempts] times.
+ */
 fun calculateTransformationMatrix(
     referenceStars: List<Star>,
     otherStars: List<Star>,
@@ -415,7 +421,8 @@ fun calculateTransformationMatrix(
     maxIterations: Int = 1000,
     minInliersThresholdFactor: Double = 0.1,
     minScale: Double = DEFAULT_MIN_SCALE,
-    maxScale: Double = DEFAULT_MAX_SCALE
+    maxScale: Double = DEFAULT_MAX_SCALE,
+    maxAttempts: Int = 1,
 ): Matrix? {
     var bestTransformation: Matrix? = null
     var bestInliers = 0
@@ -436,7 +443,7 @@ fun calculateTransformationMatrix(
     val nThreads = Runtime.getRuntime().availableProcessors()
     val iterationsPerThread = maxIterations / nThreads
 
-    val results = (0 until nThreads).map { threadIdx ->
+    fun search(): List<Result> = (0 until nThreads).map { threadIdx ->
         val start = threadIdx * iterationsPerThread
         val end = if (threadIdx == nThreads - 1) maxIterations else (threadIdx + 1) * iterationsPerThread
 
@@ -502,9 +509,13 @@ fun calculateTransformationMatrix(
         Result(transformation, inliers, score, 0.0)
     }
 
-    val bestResult = (results + listOfNotNull(translationResult)).maxByOrNull { it.score } ?: return null
-
-    if (bestResult.inliers < minInliersThreshold) {
+    var bestResult: Result? = null
+    for (attempt in 1..maxAttempts) {
+        if (attempt > 1) Log.info("No transformation found, attempt $attempt of $maxAttempts")
+        bestResult = (search() + listOfNotNull(translationResult)).maxByOrNull { it.score }
+        if (bestResult != null && bestResult.inliers >= minInliersThreshold) break
+    }
+    if (bestResult == null || bestResult.inliers < minInliersThreshold) {
         return null
     }
 

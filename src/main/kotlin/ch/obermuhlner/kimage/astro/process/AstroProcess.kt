@@ -130,6 +130,8 @@ private const val MEMORY_MARGIN_BYTES = 256L * 1024 * 1024
 /** Copies of a frame in memory while its star quality is analyzed (measured, see requirements.md). */
 /** The vignette of `calibrate.vignette.fromLights` is measured on at most this many frames. */
 private const val VIGNETTE_MAX_FRAMES = 24
+/** Searches for the star patterns of a frame before it counts as not alignable. */
+private const val MAX_ALIGN_ATTEMPTS = 20
 private const val COPIES_ANALYZE = 16
 private const val COPIES_CALIBRATE = 6
 private const val COPIES_NORMALIZE = 4
@@ -1606,6 +1608,7 @@ class AstroProcess(val config: ProcessConfig) {
                     positionTolerance = config.align.positionTolerance,
                     minScale = 1.0 - config.align.maxScaleDeviation,
                     maxScale = 1.0 + config.align.maxScaleDeviation,
+                    maxAttempts = MAX_ALIGN_ATTEMPTS,
                 )
             }
             if (transform != null) {
