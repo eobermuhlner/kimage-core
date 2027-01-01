@@ -45,6 +45,14 @@ class StackedMetadataTest {
     }
 
     @Test
+    fun `exposures and observation times survive a write and read`() {
+        val file = dir.resolve("m.json")
+        val original = metadata().copy(exposures = listOf(180.0, null), observationTimes = listOf("2026-12-16T23:25:09", null))
+        writeStackedMetadata(file, original)
+        assertEquals(original, readStackedMetadata(file))
+    }
+
+    @Test
     fun `metadata without crop and wcs survives a write and read`() {
         val file = dir.resolve("m.json")
         val original = metadata(autoCrop = null, wcs = null)

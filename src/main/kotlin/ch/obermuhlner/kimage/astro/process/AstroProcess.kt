@@ -62,6 +62,8 @@ import ch.obermuhlner.kimage.astro.starremoval.CommandRunner
 import ch.obermuhlner.kimage.astro.starremoval.ProcessCommandRunner
 import ch.obermuhlner.kimage.astro.starremoval.StarNetStarRemover
 import ch.obermuhlner.kimage.astro.annotate.PixelTransform
+import ch.obermuhlner.kimage.astro.annotate.formatDec
+import ch.obermuhlner.kimage.astro.annotate.formatRa
 import ch.obermuhlner.kimage.astro.quality.FRAME_MATCH_VERSION
 import ch.obermuhlner.kimage.astro.quality.FrameConditions
 import ch.obermuhlner.kimage.astro.quality.FrameMatch
@@ -983,6 +985,12 @@ enum class InfoTokens {
     date,
     /** Date (`yyyy-MM-dd`) of the processing run. */
     processDate,
+    /** Number of stacked frames, their exposure times and the total, for example `68x180s = 3h24m`. */
+    integration,
+    /** Total exposure time of the stacked frames, for example `3h24m`. */
+    totalExposure,
+    /** First and last night of the stacked frames, for example `2023-10-11 - 2025-09-18`. */
+    dateRange,
 }
 
 data class BranchConfig(
@@ -2222,13 +2230,21 @@ class AstroProcess(val config: ProcessConfig) {
         val fingerprintFile = stackedDirectory.resolve("mosaic-settings.txt")
         val fingerprint = mosaicFingerprint(placed.map { Triple(it.panel.name, it.file, it.wcs) }, config.mosaic)
         val existingStitched = stackedDirectory.listFiles().orEmpty().filter { it.name.startsWith("mosaic_stacked_") && it.extension == "fits" }
+        // the tokens come from the first panel, the counts, exposures and dates from all panels
+        val panelMetadata = placed.mapNotNull { p -> stackedMetadataFile(p.file).takeIf { it.isFile }?.let { readStackedMetadata(it) } }
+        val stackedCount = panelMetadata.sumOf { it.stackedCount }
+        val exposures = panelMetadata.flatMap { it.frameExposures() }
+        val observationTimes = panelMetadata.flatMap { it.frameObservationTimes() }
+
         val existingMetadata = existingStitched.singleOrNull()?.let { stackedMetadataFile(it) }
         if (existingMetadata != null && existingMetadata.isFile && fingerprintFile.isFile && fingerprintFile.readText() == fingerprint) {
             Log.info("The panels and mosaic settings are unchanged, the stitched image ${existingStitched.single()} is reused")
             val metadata = readStackedMetadata(existingMetadata)
             val stitchedImage = ImageReader.read(existingStitched.single())
+            val existingTokens = metadata.tokens.toMutableMap()
+            addFrameTokens(existingTokens, frameTokens(stackedCount, exposures, observationTimes), exposures)
             enhanceStackedImage(
-                stitchedImage, null, metadata.wcs, metadata.tokens, false,
+                stitchedImage, null, metadata.wcs, existingTokens, false,
                 loadCoverageMask(existingMetadata.parentFile, metadata, stitchedImage),
             )
             return
@@ -2248,10 +2264,7 @@ class AstroProcess(val config: ProcessConfig) {
         val canvas = mosaic.canvas
         val wcsData = canvas.wcs.toMap(canvas.width, canvas.height)
 
-        // the tokens come from the first panel, the counts are the sums over all panels
-        val panelMetadata = placed.mapNotNull { p -> stackedMetadataFile(p.file).takeIf { it.isFile }?.let { readStackedMetadata(it) } }
         val infoTokens = (panelMetadata.firstOrNull()?.tokens ?: emptyMap()).filterKeys { !it.startsWith("wcs.") }.toMutableMap()
-        val stackedCount = panelMetadata.sumOf { it.stackedCount }
         val inputCount = panelMetadata.sumOf { it.inputCount }
         infoTokens[InfoTokens.stackedCount.name] = stackedCount.toString()
         infoTokens[InfoTokens.inputCount.name] = inputCount.toString()
@@ -2261,6 +2274,7 @@ class AstroProcess(val config: ProcessConfig) {
         val centerDec = canvas.wcs.crval2
         infoTokens["ra"] = raToString(centerRa)
         infoTokens["dec"] = decToString(centerDec)
+        addFrameTokens(infoTokens, frameTokens(stackedCount, exposures, observationTimes), exposures)
 
         stackedDirectory.listFiles().orEmpty().filter { it.name.startsWith("mosaic_stacked_") || it.name.startsWith("mosaic_coverage_") }.forEach { it.delete() }
         val stitchedFile = stackedDirectory.resolve("mosaic_stacked_${placed.size}.fits")
@@ -2287,6 +2301,8 @@ class AstroProcess(val config: ProcessConfig) {
                 frames = placed.map { it.panel.name },
                 rejected = emptyMap(),
                 coverageFile = coverageFile.name,
+                exposures = exposures,
+                observationTimes = observationTimes,
             )
         )
 
@@ -2760,6 +2776,11 @@ class AstroProcess(val config: ProcessConfig) {
 
         val sourceRegistry = mutableMapOf<String, Image>()
 
+        val inputFileByName = inputFrames.associate { it.name to it.file }
+        val stackedInputFiles = alignedFiles.map { inputFileByName.getValue(it.nameWithoutExtension) }
+        val exposures = stackedInputFiles.map { exposureOf(it) }
+        val observationTimes = stackedInputFiles.map { observationTimeOf(it, config.format.dateFilenamePattern, config.format.date) }
+
         if (config.stack.perFrame) {
             reportConditions(emptyMap(), emptyMap())
             Log.info()
@@ -2771,6 +2792,8 @@ class AstroProcess(val config: ProcessConfig) {
                 val frameImage = ImageReader.read(alignedFile)
                 val frameInfoTokens = infoTokens.toMutableMap()
                 frameInfoTokens[InfoTokens.frameIndex.name] = (frameIndex + 1).toString()
+                val frameExposure = listOf(exposures[frameIndex])
+                addFrameTokens(frameInfoTokens, frameTokens(1, frameExposure, listOf(observationTimes[frameIndex])), frameExposure)
 
                 val frameCacheDir = currentDir.resolve(config.enhance.enhancedOutputDirectory)
                     .resolve(alignedFile.nameWithoutExtension)
@@ -2789,6 +2812,7 @@ class AstroProcess(val config: ProcessConfig) {
             Log.info()
             Log.info("### Stacking ${alignedFiles.size} aligned images ...")
             infoTokens[InfoTokens.stackedCount.name] = alignedFiles.size.toString()
+            addFrameTokens(infoTokens, frameTokens(alignedFiles.size, exposures, observationTimes), exposures)
 
             val matches = if (config.stack.matchFrames.anyEnabled()) {
                 val sessionByName = inputFrames.associate { it.name to it.session }
@@ -2948,6 +2972,8 @@ class AstroProcess(val config: ProcessConfig) {
                     wcs = wcsData ?: keptPanelWcs(outputStackedFile, alignedFiles.map { it.nameWithoutExtension }),
                     frames = alignedFiles.map { it.nameWithoutExtension },
                     rejected = frameSelection.rejected.entries.sortedBy { it.key.name }.associate { it.key.nameWithoutExtension to it.value },
+                    exposures = exposures,
+                    observationTimes = observationTimes,
                 )
             )
 
@@ -2999,6 +3025,7 @@ class AstroProcess(val config: ProcessConfig) {
             infoTokens[InfoTokens.stackedCount.name] = metadata.stackedCount.toString()
             infoTokens[InfoTokens.inputCount.name] = metadata.inputCount.toString()
             infoTokens[InfoTokens.processDate.name] = formatProcessDate()
+            addFrameTokens(infoTokens, metadata.frameTokens(), metadata.frameExposures())
             metadata.wcs?.forEach { Log.info("  wcs.${it.key} = ${it.value}") }
 
             val crop = if (config.stack.autoCrop.enabled) metadata.autoCrop else null
@@ -4101,9 +4128,9 @@ class AstroProcess(val config: ProcessConfig) {
 
         annotatedImage = if (annotateConfig.decorate.enabled) {
             val annotateZoom = AnnotateZoom()
-            annotateZoom.title = annotateConfig.decorate.title.replaceTokens(infoTokens)
-            annotateZoom.subtitle = annotateConfig.decorate.subtitle.replaceTokens(infoTokens)
-            annotateZoom.text = annotateConfig.decorate.text.replaceTokens(infoTokens)
+            annotateZoom.title = annotateConfig.decorate.title.replaceAnnotationTokens(infoTokens)
+            annotateZoom.subtitle = annotateConfig.decorate.subtitle.replaceAnnotationTokens(infoTokens)
+            annotateZoom.text = annotateConfig.decorate.text.replaceAnnotationTokens(infoTokens)
             annotateZoom.setColorTheme(annotateConfig.decorate.colorTheme)
             annotateZoom.markerStyle = annotateConfig.decorate.markerStyle
             annotateZoom.markerLabelStyle = annotateConfig.decorate.markerLabelStyle
@@ -4178,7 +4205,7 @@ class AstroProcess(val config: ProcessConfig) {
 
                         DrawStepType.Text -> {
                             val textConfig = drawStepConfig.text!!
-                            val text = textConfig.text.replaceTokens(infoTokens)
+                            val text = textConfig.text.replaceAnnotationTokens(infoTokens)
                             graphics2D.drawString(text, textConfig.x, textConfig.y)
                         }
                     }
@@ -4204,6 +4231,18 @@ class AstroProcess(val config: ProcessConfig) {
 
         return annotatedImage
     }
+
+    /** Adds the tokens of all stacked frames, except for file name tokens with the same name. Warns if `{exposureTime}` would be misleading. */
+    private fun addFrameTokens(infoTokens: MutableMap<String, String>, frameTokens: Map<String, String>, exposures: List<Double?>) {
+        val filenameTokens = if (config.format.filenameTokens.enabled) config.format.filenameTokens.names.toSet() else emptySet()
+        infoTokens += frameTokens.filterKeys { it !in filenameTokens }
+        if (exposures.filterNotNull().distinct().size > 1 && config.annotate.usesToken("exposureTime")) {
+            Log.warn("The stacked frames have different exposure times, but {exposureTime} in the annotation is only the one of the first frame: use {integration} instead of {stackedCount}x{exposureTime}")
+        }
+    }
+
+    private fun String.replaceAnnotationTokens(tokenValues: Map<String, String>): String =
+        replaceTokens(tokenValues.mapValues { (name, value) -> annotationTokenValue(name, value) })
 
     private fun String.replaceTokens(tokenValues: Map<String, String>): String {
         val tokenRegex = Regex("\\{(\\w+)}")
@@ -4302,20 +4341,7 @@ class AstroProcess(val config: ProcessConfig) {
     }
 }
 
-fun raToString(raDegrees: Double): String {
-    val totalHours = raDegrees / 15.0
-    val hours = floor(totalHours).toInt()
-    val minutes = floor((totalHours - hours) * 60).toInt()
-    val seconds = (totalHours * 3600) - (hours * 3600) - (minutes * 60)
-    return String.format("%02dh %02dm %05.2fs", hours, minutes, seconds)
-}
+fun raToString(raDegrees: Double): String = formatRa(raDegrees, 2, " ")
 
-fun decToString(decDegrees: Double): String {
-    val sign = if (decDegrees >= 0) "+" else "-"
-    val absDeg = abs(decDegrees)
-    val degrees = floor(absDeg).toInt()
-    val minutes = floor((absDeg - degrees) * 60).toInt()
-    val seconds = (absDeg * 3600) - (degrees * 3600) - (minutes * 60)
-    return String.format("%s%02d° %02d' %05.2f\"", sign, degrees, minutes, seconds)
-}
+fun decToString(decDegrees: Double): String = formatDec(decDegrees, 2, " ")
 

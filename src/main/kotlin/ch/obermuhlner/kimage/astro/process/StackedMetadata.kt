@@ -32,6 +32,10 @@ data class StackedMetadata(
     val rejected: Map<String, String>,
     /** File name of the coverage mask of a stitched mosaic (in the same directory), `null` if there is none (not a mosaic, or an older file). */
     val coverageFile: String? = null,
+    /** Exposure time in seconds of every stacked frame (of all panels of a mosaic), `null` in a file of an older version. */
+    val exposures: List<Double?>? = null,
+    /** Observation time (`yyyy-MM-ddTHH:mm:ss` or `yyyy-MM-dd`) of every stacked frame, `null` in a file of an older version. */
+    val observationTimes: List<String?>? = null,
 ) {
     companion object {
         const val CURRENT_VERSION = 1
@@ -60,6 +64,8 @@ fun writeStackedMetadata(file: File, metadata: StackedMetadata) {
         "frames" to metadata.frames.joinToString(", ", "[", "]") { jsonString(it) },
         "rejected" to jsonStringMap(metadata.rejected),
         "coverageFile" to (metadata.coverageFile?.let { jsonString(it) } ?: "null"),
+        "exposures" to (metadata.exposures?.joinToString(", ", "[", "]") { it?.toString() ?: "null" } ?: "null"),
+        "observationTimes" to (metadata.observationTimes?.joinToString(", ", "[", "]") { time -> time?.let { jsonString(it) } ?: "null" } ?: "null"),
     )
     file.writeText(fields.joinToString(",\n", "{\n", "\n}\n") { (key, value) -> "  ${jsonString(key)}: $value" })
 }
@@ -96,6 +102,8 @@ fun readStackedMetadata(file: File): StackedMetadata {
         frames = (root["frames"] as? List<*>)?.map { it.toString() } ?: emptyList(),
         rejected = stringMap(root["rejected"]) ?: emptyMap(),
         coverageFile = root["coverageFile"] as? String,
+        exposures = (root["exposures"] as? List<*>)?.map { (it as? Number)?.toDouble() },
+        observationTimes = (root["observationTimes"] as? List<*>)?.map { it?.toString() },
     )
 }
 

@@ -4,6 +4,13 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.11.0"
+  changes:
+    - "New tokens {integration} (e.g. 68x180s = 3h24m, or 708x = 22h53m for more than two different exposure times), {totalExposure} (3h24m) and {dateRange} (2023-10-11 - 2025-09-18) are calculated from all stacked frames: in annotate.decorate.subtitle use \"{integration}\" instead of \"{stackedCount}x{exposureTime}\", which is wrong if the frames have different exposure times."
+    - "The workflow templates written by init now use {integration} in annotate.decorate.subtitle; existing configurations are not changed."
+    - "The annotate texts show tidier token values (180s instead of 180.0s, -10°C instead of -10.1C, 'bias, flat', right ascension and declination in whole seconds); output.outputName still uses the unchanged values, nothing has to be changed in configurations."
+    - "The tokens {ra} and {dec} always use a decimal point and never show 60 seconds, independent of the system language; nothing has to be changed in configurations."
+
 - version: "5.10.0"
   changes:
     - "mosaic: the area outside the panels and the holes of a mosaic stay exactly black in the enhanced result, and the stretch, background, white balance and highDynamicRange steps measure only the covered area, which removes the concentric ellipses; no configuration change and no new stitch are needed, run process --from-stacked again and delete astro-process/enhanced of a mosaic that was enhanced before."

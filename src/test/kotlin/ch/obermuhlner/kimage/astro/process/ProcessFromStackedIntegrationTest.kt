@@ -161,6 +161,29 @@ class ProcessFromStackedIntegrationTest : AbstractAstroProcessIntegrationTest() 
     }
 
     @Test
+    fun `the exposure and date range tokens cover all stacked frames`() {
+        initTestRun()
+        createRandomAstroImages(testDir, "light", 6, addBiasNoise = false)
+        val names = listOf("60.0s_20261216-230000", "60.0s_20261217-010000", "60.0s_20261218-230000", "60.0s_20261219-010000", "60.0s_20261219-020000", "60.0s_20261219-030000")
+        for ((index, name) in names.withIndex()) {
+            check(testDir.resolve("light${index + 1}.png").renameTo(testDir.resolve("light_${index + 1}_$name.png")))
+        }
+        val config = config()
+        config.output.outputName = "{totalExposure} {integration} {dateRange}"
+        newProcess(config, fixedSolver).processAstro()
+
+        val metadata = readStackedMetadata(sidecar())
+        val count = metadata.stackedCount
+        assertEquals(List<Double?>(count) { 60.0 }, metadata.exposures)
+        val expected = "${count}m ${count}x60s = ${count}m ${formatDateRange(metadata.observationTimes!!)}"
+        assertEquals(expected, outputFile().nameWithoutExtension)
+
+        archiveAndForgetResults()
+        newProcess(config, forbiddenSolver).processAstroFromStacked()
+        assertEquals(expected, outputFile().nameWithoutExtension)
+    }
+
+    @Test
     fun `a stacked image can be named explicitly`() {
         fullRun()
         archiveAndForgetResults()

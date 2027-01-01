@@ -55,7 +55,7 @@ class MosaicStitchIntegrationTest {
             val shifted = stars.map { SyntheticStar(it.x - offset, it.y, it.peak, it.redToGreen, it.blueToGreen) }
             val image: Image = syntheticStarField(shifted, panelWidth, panelHeight, sky = listOf(0.1, 0.1, 0.1), saturatedStar = false)
             for (index in 1..3) {
-                val file = workDir.resolve("$name/light_000$index.tif")
+                val file = workDir.resolve("$name/light_60.0s_000$index.tif")
                 file.parentFile.mkdirs()
                 ImageWriter.write(image, file)
             }
@@ -108,6 +108,7 @@ class MosaicStitchIntegrationTest {
         // the metadata has a TAN WCS and the counts of all panels
         val metadata = readStackedMetadata(findStackedMetadataFile(stackedDirectory, null))
         assertEquals(9, metadata.stackedCount)
+        assertEquals("9x60s = 9m", metadata.tokens["integration"])
         val wcs = TanWcs.fromMap(metadata.wcs ?: error("no wcs"))
         assertNotNull(wcs)
 

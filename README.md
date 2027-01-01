@@ -447,7 +447,7 @@ annotate:
   decorate:
     enabled: true
     title: "{targetName}"
-    subtitle: "{stackedCount}x{exposureTime}"
+    subtitle: "{integration}"
 
 output:
   outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_{calibration}_{branchName}"
@@ -1744,6 +1744,7 @@ sessions:                       # null = no sessions (default)
   names. `align.referenceFile` accepts this name, or the original name if only one session has a frame with this name (otherwise the
   run stops before anything is calibrated and lists the candidates). `{firstInput}`, the file name tokens and the name of the stacked image use
   the original name of the first frame of the first session. `{calibration}` lists everything that is used by any session.
+  `{integration}`, `{totalExposure}` and `{dateRange}` cover the frames of all sessions, see [Tokens in annotation texts](#tokens-in-annotation-texts).
 - **Adding a night:** add it at the end of the list and set `align.referenceFile`. Then only the new frames are calibrated and
   aligned, and the stack is repeated. A new master frame affects only the frames of the sessions that use it.
 - **Adding `sessions` to a target that was already processed** renames its frames, so they are processed again. The old files without
@@ -2434,7 +2435,7 @@ enhance:
 
 ### Annotation Configuration
 
-The workflow templates annotate every image with the title (`{targetName}`), the subtitle and a frame.
+The workflow templates annotate every image with the title (`{targetName}`), the exposure (`{integration}`, for example `68x180s = 3h24m`) and a frame.
 The object markers, the RA/Dec grid and the scale bar need a plate solution: for image sets with small targets or several
 identifiable objects (galaxy fields, clusters) uncomment the `platesolve` section and the `coordinates` and `platesolveMarkers`
 blocks of the `annotate` section in the generated configuration (needs ASTAP). For a single large target the plain annotation is enough.
@@ -2450,7 +2451,7 @@ annotate:
   decorate:                     # Text and marker decorations
     enabled: true               # Whether to add decorations
     title: "{targetName}"       # Main title (supports tokens like {targetName})
-    subtitle: "{stackedCount}x{exposureTime}" # Subtitle (supports tokens)
+    subtitle: "{integration}"   # Subtitle (supports tokens), e.g. 68x180s = 3h24m
     text: ""                    # Additional text (optional)
     colorTheme: "Cyan"          # White, Cyan, Red, Green, Blue
     grid: false                 # Same as coordinates.grid (kept for older configurations)
@@ -2565,6 +2566,47 @@ Requirements and behaviour:
 - The colors follow `colorTheme`.
 - `annotate.decorate.grid: true` from older configurations still works and is the same as `coordinates.grid: true`.
 
+#### Tokens in annotation texts
+
+`title`, `subtitle`, `text` and the `draw` texts accept all tokens of `output.outputName`, see [Output Configuration](#output-configuration).
+Three tokens describe the whole stack, calculated from every stacked frame (rejected frames do not count) and for a mosaic from all panels:
+
+| Token | Stack | Text |
+|---|---|---|
+| `{integration}` | One exposure time | `68x180s = 3h24m` |
+| | Two exposure times | `104x60s + 2x120s = 1h48m` |
+| | More than two exposure times | `708x = 22h53m` |
+| | The exposure time of any frame is unknown | `31x` |
+| `{totalExposure}` | | `3h24m` (rounded to minutes from one hour; empty if any exposure time is unknown) |
+| `{dateRange}` | One night, also past midnight | `2026-12-16` |
+| | Several nights | `2023-10-11 - 2025-09-18` |
+
+```yaml
+annotate:
+  decorate:
+    title: "{targetName}"
+    subtitle: "{integration}"
+    text: "{dateRange}"
+```
+
+- **Do not use `{stackedCount}x{exposureTime}` for mixed exposures:** `{exposureTime}` is a part of the file name of the *first* frame only.
+  The log has a warning if the frames have different exposure times and an annotation uses `{exposureTime}`.
+- **Exposure time:** FITS `EXPTIME` or `EXPOSURE`, or else a part of the file name such as `180.0s` or `500ms`.
+- **Nights:** frames that are more than 6 hours apart belong to different nights. A night has the date of its first frame.
+  If the time of any frame is unknown, the first and the last date are used.
+- **Changing only the texts:** run `process --from-stacked`. For a stack made before version 5.11.0 the values come from the names of the
+  frames, and the last date can be one day late; run a normal `process` once to correct it.
+
+Annotations show some values in a tidier form, the file names use the unchanged values:
+
+| Token | File name | Annotation |
+|---|---|---|
+| `{exposureTime}` | `180.0s` | `180s` |
+| `{temperature}` | `-10.1C` | `-10°C` |
+| `{calibration}` | `bias,flat` | `bias, flat` |
+| `{ra}` | `05h 35m 17.30s` | `05h35m17s` |
+| `{dec}` | `-05° 23' 28.10"` | `-05°23'28"` |
+
 ### Output Configuration
 ```yaml
 output:
@@ -2581,6 +2623,10 @@ output:
   #                  the file name (format.dateFilenamePattern, then yyyyMMdd-HHmmss, yyyy-MM-dd, yyyyMMdd),
   #                  or else format.date; empty if none exists
   # {processDate}  - Date (yyyy-MM-dd) of the processing run
+  # {integration}  - Stacked frames, exposure time and total: "68x180s = 3h24m", "104x60s + 2x120s = 1h48m",
+  #                  "708x = 22h53m" for more than two different exposure times, "31x" if an exposure is unknown
+  # {totalExposure} - Total exposure time of the stacked frames, e.g. "3h24m" (empty if an exposure is unknown)
+  # {dateRange}    - First and last night of the stacked frames, e.g. "2023-10-11 - 2025-09-18", or one date
   # {ra}, {dec}    - Position from the plate solution, or else from target (only set if known)
   # Custom tokens (e.g. {targetName}, {exposureTime}, {iso}) are only available
   # when filenameTokens.enabled is true and the token name is listed under

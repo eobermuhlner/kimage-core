@@ -20,7 +20,6 @@ import java.awt.Font
 import java.awt.FontFormatException
 import java.awt.Graphics2D
 import java.io.IOException
-import java.util.Locale
 import java.util.Optional
 import kotlin.math.absoluteValue
 import kotlin.math.ceil
@@ -705,21 +704,7 @@ class AnnotateZoom {
         val posAngle: Double = 0.0
     )
 
-    fun formatDegreesToHMS(degrees: Double): String {
-        val totalSeconds = (degrees / 360 * 24 * 3600)
-        val h = (totalSeconds / 3600).toLong()
-        val m = (totalSeconds % 3600).toLong() / 60
-        val s = totalSeconds % 60
+    fun formatDegreesToHMS(degrees: Double): String = formatRa(degrees, 1)
 
-        return String.format(Locale.US, "%02dh%02dm%04.1fs", h, m, s)
-    }
-
-    fun formatDegreesToDMS(degrees: Double): String {
-        val totalSeconds = degrees.absoluteValue * 3600
-        val d = (totalSeconds / 3600).toLong()
-        val m = (totalSeconds % 3600).toLong() / 60
-        val s = totalSeconds % 60
-        val sign = if (degrees > 0.0) '+' else '-'
-
-        return String.format(Locale.US, "%s%02d°%02d'%04.1f\"", sign, d, m, s)
-    }}
+    fun formatDegreesToDMS(degrees: Double): String = formatDec(degrees, 1)
+}

@@ -170,7 +170,7 @@ annotate:
   decorate:                     # Text and marker decorations
     enabled: true               # Enable decorative elements
     title: "{targetName}"        # Main title (use tokens like {targetName})
-    subtitle: "{stackedCount}x{exposureTime}" # Subtitle with dynamic info
+    subtitle: "{integration}"   # Frames, exposure time and total, e.g. 68x180s = 3h24m
     text: ""                    # Additional descriptive text (optional)
     markerStyle: Square         # Marker shape: Square, Rectangle, Circle
     markerLabelStyle: Index     # Label style: Index, Name, Info1, Info2, None

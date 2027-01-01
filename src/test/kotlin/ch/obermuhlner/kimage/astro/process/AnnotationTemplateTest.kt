@@ -24,6 +24,7 @@ class AnnotationTemplateTest {
             assertTrue(config.annotate.enabled, name)
             assertTrue(config.annotate.decorate.enabled, name)
             assertEquals("{targetName}", config.annotate.decorate.title, name)
+            assertEquals("{integration}", config.annotate.decorate.subtitle, name)
             assertEquals("", config.annotate.decorate.text, name)
         }
     }
