@@ -82,7 +82,8 @@ Smart init detected:
 Created kimage-astro-process.yaml
 ```
 Check the summary and correct `kimage-astro-process.yaml` if something is wrong. The calibration line shows the directory names
-that will be used, also if they do not exist: missing calibration frames are simply skipped.
+that will be used, also if they do not exist: a missing or empty directory is skipped. Calibration frames must have the same file extension as the light frames,
+a directory with only other files stops the run with an error.
 
 ### Try It with a Few Images First
 Processing all frames can take hours. For a first test set quick mode in `kimage-astro-process.yaml`:
@@ -126,19 +127,24 @@ With `osc-broadband` look at `RGB` first, it has the unchanged colours. Delete t
 
 **Step 1 — What camera type?**
 - **OSC (one-shot colour)** — single sensor capturing R, G, B via a Bayer filter → use any `osc-*` workflow
-- **Mono** — single-channel sensor with separate RGB filter exposures → use `mono-rgb`
+- **Mono** — single-channel sensor → use `mono-rgb`, once for every filter. The program does not separate frames by filter: R, G and B frames in one
+  directory are stacked into one gray image. See [Mono Camera — Combine the Filters](#mono-camera--combine-the-filters)
 
 **Step 2 — What kind of target?**
 
 | If you are shooting… | Use |
 |---|---|
 | Galaxies, star clusters, emission nebulae under dark skies | `osc-broadband` ← default |
-| Narrowband with Ha + OIII filters (HOO palette) | `osc-narrowband-ha-oiii` |
-| Narrowband with Ha + OIII + SII filters (SHO palette) | `osc-narrowband-ha-oiii-sii` |
-| Narrowband with Ha + OIII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-starnet` |
-| Narrowband with Ha + OIII + SII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-sii-starnet` |
-| A small/compact target and want 2× resolution via drizzle | `osc-small-object` |
+| Emission nebulae with a dual-band Ha + OIII filter (HOO palette) | `osc-narrowband-ha-oiii` |
+| A dual-band filter, and you want a synthetic SHO-style palette (see the note below) | `osc-narrowband-ha-oiii-sii` |
+| The same HOO palette, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-starnet` |
+| The same SHO-style palette, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-sii-starnet` |
+| A small/compact target, dithered frames, and you want 2× resolution via drizzle | `osc-small-object` |
 | Any target where you want to process stars and nebulosity independently | `starless` |
+
+**SHO with a color camera is synthetic:** Ha and SII are both recorded by the red pixels and cannot be separated. The `osc-narrowband-ha-oiii-sii` workflows
+use the red channel for both, so red and green of the palette start with the same data. For a true SHO image stack the
+frames of every filter separately and combine them, see [Named Sources](#named-sources--combine-existing-stacks).
 
 **Not sure?** Start with `osc-broadband` — it handles most targets well. Switch any time by rerunning `kimage-astro-process init <name> --force`.
 
@@ -150,12 +156,12 @@ These workflow templates are built in (`kimage-astro-process init` lists them to
 |---|---|
 | `osc-broadband` | OSC camera, broadband RGB targets (galaxies, nebulae) — **default** |
 | `osc-narrowband-ha-oiii` | OSC camera, two-band narrowband (HOO palette) |
-| `osc-narrowband-ha-oiii-sii` | OSC camera, three-band narrowband (SHO palette) |
+| `osc-narrowband-ha-oiii-sii` | OSC camera, synthetic SHO-style palette (SII and Ha are both taken from the red channel) |
 | `osc-narrowband-ha-oiii-starnet` | Like `osc-narrowband-ha-oiii`, but the stars are separated with StarNet++ (must be installed): small neutral stars, a stretch tuned to the nebula only, and a starless HOO output |
 | `osc-narrowband-ha-oiii-sii-starnet` | Like `osc-narrowband-ha-oiii-sii`, but the stars are separated with StarNet++ (must be installed): small neutral stars on a stretch tuned to the nebula only, and a starless SHO output |
-| `osc-small-object` | OSC camera, small objects — includes crop and drizzle steps |
+| `osc-small-object` | OSC camera, small objects — includes crop and 2× drizzle, needs dithered frames |
 | `starless` | Separate star/nebulosity processing with recombination |
-| `mono-rgb` | Mono camera, pre-debayered RGB or luminance frames |
+| `mono-rgb` | Mono camera (one filter per run), or frames that are already debayered |
 
 Templates are extracted to a per-user directory on first use so you can inspect and copy them.
 
@@ -172,13 +178,25 @@ your-project/                   working directory: run init and process here
 └── kimage-astro-process.yaml   # Configuration file (created by init)
 ```
 
-Calibration directories that several targets share can also be up to two levels above the working directory, the nearest one wins:
+Calibration directories that several targets share can also be above the working directory, the nearest one wins:
 ```
 <session>/
 ├── bias/  dark/  darkflat/  flat/
 ├── <target 1>/                 working directory of the first target
 └── <target 2>/                 working directory of the second target
 ```
+
+`process` searches all parent directories for the configured names, `init` looks for other spellings only up to two levels up.
+Check the log for the directories that were used, so that an unrelated `dark` or `flat` directory further up is not taken by mistake.
+Set `calibrate.searchParentDirectories: false` to use only the working directory.
+
+**Use matching calibration frames.** The program does not check them:
+- Dark frames: same camera, gain, offset, temperature and exposure time as the light frames.
+- Bias frames: same camera, gain and offset.
+- Flat frames: same telescope, camera orientation, focus and filter. Darkflat frames: same exposure time, gain and offset as the flat frames.
+
+**Delete the master after changing calibration frames.** The stacked masters are stored next to the calibration frames (`master_dark_bayer.tif`, `master_flat_bayer.tif`, ...)
+and always reused. New, removed or replaced calibration frames have no effect until you delete the `master_*` file in that directory. The light frames are then calibrated again automatically.
 
 `init` also recognises these common variants automatically:
 - Light frames in a `light/` or `lights/` subdirectory (any capitalisation)
@@ -225,18 +243,18 @@ Enhancement uses a flexible step-by-step approach. Common steps include:
 - **crop** - Remove unwanted edges
 - **scale** - Resize the image by a uniform scale factor
 - **whitebalance** - Color correction
-- **autoStretch** - Automatic STF stretch (luminance-based, PixInsight-compatible)
+- **autoStretch** - Automatic stretch with a midtones transfer function (STF)
 - **edge** - Edge detection/enhancement (Sobel, Laplacian, etc.)
 - **linearPercentile** - Histogram stretching
-- **arcsinh** - Hyperbolic arcsine stretch (preserves star colour)
-- **generalizedHyperbolicStretch** - Generalized Hyperbolic Stretch (state-of-the-art parametric stretch with precise control)
+- **arcsinh** - Hyperbolic arcsine stretch
+- **generalizedHyperbolicStretch** - Parametric stretch around a chosen brightness
 - **sigmoid** - S-curve contrast enhancement
 - **reduceNoise** - Noise reduction (multi-scale median wavelet)
 - **tgvDenoise** - TGV2 denoising (Total Generalized Variation, edge-preserving)
 - **deconvolve** - Richardson-Lucy deconvolution (restores resolution)
 - **highDynamicRange** - HDR processing
 
-The default configuration includes a sophisticated pipeline that works well for most images.
+The workflows contain a complete list of steps, see [The Default Pipeline](#the-default-pipeline--osc-broadband).
 
 ### Calibration Frames
 ```yaml
@@ -414,19 +432,15 @@ stack:
   # tempDir: "D:/tmp"           # Windows
 ```
 
-**Problem: No disk space to spare — use tile-based stacking**
+**Problem: Not enough disk space for the temporary files**
 
-Set `maxDiskSpaceBytes: 0` to process row-by-row without any temp files. Each image is loaded from disk once per row strip, so it's slower but requires zero additional disk space:
-```yaml
-stack:
-  maxDiskSpaceBytes: 0          # tile-based, no disk usage
-```
-
-Or set a specific limit (e.g. 4 GB) and let the pipeline decide automatically:
+Limit their size. The image is then stacked in strips, and every frame is read again for every strip, which is slower:
 ```yaml
 stack:
   maxDiskSpaceBytes: 4GB        # or 4000000000
 ```
+Use the largest limit that fits. Small limits are extremely slow: `maxDiskSpaceBytes: 0` stacks row by row, so 50 frames with 3000 rows
+are read 150,000 times. It still writes one small temporary file per row.
 
 **Problem: Changed settings have no effect, or processing steps must be redone**
 
@@ -763,7 +777,7 @@ enhance:
   - crop:
       x: 100                    # pixels from left
       y: 100                    # pixels from top
-      width: -100               # negative = full width minus this many pixels
+      width: -100               # negative = this many pixels from the right edge (here 100 on both sides)
       height: -100
 
   # Background — flatten vignetting and gradients (a low degree does not eat extended nebulae)
@@ -782,11 +796,11 @@ enhance:
       maxPercentile: 0.9999
     addToHighDynamicRange: true # snapshot this result for HDR combination later
 
-  # Step 5 — autoStretch: adaptive non-linear stretch (PixInsight-compatible STF)
+  # Step 5 — autoStretch: adaptive non-linear stretch (STF)
   - autoStretch:
       shadowClipping: 2.8       # black point = median − (2.8 × noise); raise for dark skies
       targetBackground: 0.005   # start under-exposed (calculated from darkObjectTarget below)
-      perChannel: false         # false = luminance-based (preserves colour); true = per-channel
+      perChannel: false         # false = the same curve for all channels (keeps the colour balance); true = one curve per channel
     addToHighDynamicRange: true
 
   # Steps 6–11 — Sigmoid ×6: lift the under-exposed first exposure step by step
@@ -1018,7 +1032,7 @@ stack:
 
 ## Drizzle Stacking (Advanced)
 
-Drizzle recovers resolution beyond the Nyquist limit when your frames have sub-pixel dithering between exposures. Instead of stacking pre-aligned images on a shared grid, each input pixel is forward-projected onto a supersampled output grid, distributing its flux proportionally across the output pixels it overlaps.
+Drizzle recovers resolution that is lost to coarse sampling (small stars, large pixels) when your frames have sub-pixel dithering between exposures. It cannot recover detail that the seeing or the optics have blurred. Instead of stacking pre-aligned images on a shared grid, each input pixel is forward-projected onto a supersampled output grid, distributing its flux proportionally across the output pixels it overlaps.
 
 Enable drizzle by setting `algorithm: Drizzle` in the `stack` block:
 
@@ -1124,6 +1138,9 @@ enhance:
     - name: "HOO"
       steps:
         - remapChannels:          # colour mapping runs once for all children
+            signals:
+              ha:   { from: { red: 1.0 } }
+              oiii: { from: { green: 0.7, blue: 0.3 } }
             red:  { ha: 1.0 }
             green: { oiii: 1.0 }
             blue:  { oiii: 1.0 }
@@ -1153,12 +1170,12 @@ enhance:
     - name: "HOO"
       outputName: "Palette"       # overrides the join prefix for all descendants
       steps:
-        - remapChannels: { … }
+        - remapChannels: { green: { blue: 1.0 } }
       branches:
         - name: "Soft"            # {branchName} → "Palette_Soft"
-          steps: [ … ]
+          steps: [ { sigmoid: { midpoint: 0.35 } } ]
         - name: "Hard"            # {branchName} → "Palette_Hard"
-          steps: [ … ]
+          steps: [ { sigmoid: { midpoint: 0.25 } } ]
 ```
 
 Resolution rules (evaluated at each leaf, innermost wins):
@@ -1214,7 +1231,7 @@ enhance:
         inpaint: Erosion                         # Background fill: None | Annulus | Erosion | Polynomial | RBF | Telea
         starImageAlgorithm: Subtract             # Star image creation: Copy | Subtract | SoftMaskedMultiply | StarNet
         mergeAlgorithm: AdditiveMerge            # Branch merge: LinearSoftBlend | AdditiveMerge | None
-        starThreshold: 0.2                       # findStars threshold (FwhmEllipse / GaussianPsfFit / RegionGrowing)
+        starThreshold: 0.1                       # Lower = more stars (FwhmEllipse / GaussianPsfFit / RegionGrowing)
         channel: Gray                            # Channel for star detection / mask computation
         # Algorithm-specific parameters (only the relevant ones take effect):
         diskRadius: 10                           # WhiteTopHat: morphological disk radius in pixels
@@ -1445,6 +1462,33 @@ enhance:
 
 ---
 
+### Mono Camera — Combine the Filters
+
+The frames of a mono camera are stacked separately for every filter, and the finished stacks are combined into one color image:
+
+1. Use one directory per filter (`R/`, `G/`, `B/`) and run `kimage-astro-process init mono-rgb` and `kimage-astro-process process` in each of them.
+2. Align the G and B stacks to the R stack with another program. They need the same size and framing.
+   Use the linear images in `astro-process/stacked/`, not the finished images in `astro-process/output/`.
+3. In the directory `R/` put the aligned stacks into `astro-process/G/stacked/` and `astro-process/B/stacked/`, and change `kimage-astro-process.yaml`:
+   add `sources`, and make `compositeChannels` the **first** enhance step, before `rotate` and `crop`:
+
+   ```yaml
+   sources:
+     - name: "G"
+     - name: "B"
+
+   enhance:
+     steps:
+       - compositeChannels: { red: "main", green: "G", blue: "B" }
+       # ... the other steps of the workflow
+   ```
+
+4. Delete `astro-process/enhanced` and run `kimage-astro-process process --from-stacked` in `R/`.
+
+True narrowband images (SHO, HOO) from separate Ha, OIII and SII filters work in the same way, see the next section, also for the rules for the files.
+
+---
+
 ### Named Sources — Combine Existing Stacks
 
 Enhance steps can combine the stacked image of this run with other stacked images, for example of another filter. Declare each of
@@ -1623,9 +1667,12 @@ For power users, the software also supports:
 - **Drizzle Stacking** - Recover resolution beyond the native pixel scale from dithered frames
 
 <details>
-<summary><b>Complete configuration reference</b>: all settings with their defaults, mosaics, plate solving, annotation and every enhancement step (click to open)</summary>
+<summary><b>Complete configuration reference</b>: all settings, mosaics, plate solving, annotation and every enhancement step (click to open)</summary>
 
 ## Complete Configuration Reference
+
+The examples show typical values, which are not always the defaults: the default is given in the comment or text if it differs.
+Run `kimage-astro-process config` to print all settings that are in effect, including the defaults.
 
 ### Top-Level Configuration
 ```yaml
@@ -1704,7 +1751,7 @@ target:
 platesolve:
   enabled: false                # Whether to run plate solving on the reference image
   platesolveType: "Astap"       # Solver type: Astap, Internal, Custom
-  executable: "astap_cli"       # Path to Astap solver executable (required for type: Astap)
+  executable: "astap_cli"       # Path of the ASTAP program (default: astap_cli on the PATH)
 ```
 
 #### Solver Types
@@ -1714,7 +1761,7 @@ platesolve:
   - Caches star catalog data locally in `~/.kimage-astro-process/star-catalog/`.
   - Requests only the brighter stars (Gaia G < 15) and searches in a radius of 0.75 * `target.fov` around the target position (2 degrees without `target.fov`): set `target.fov` to the field of view of the image in degrees.
   - Uses gnomonic projection and robust quad-based pattern matching.
-- **Custom**: Placeholder for user-defined external solvers.
+- **Custom**: Not implemented, the run fails with an error.
 
 
 Plate solving determines the sky coordinates (RA/DEC) of the image. When enabled, the WCS result
@@ -1822,8 +1869,7 @@ sessions:                       # null = no sessions (default)
 Several panels of a larger field are calibrated, aligned and stacked on their own, then placed on the sky and stitched into one
 image, which then goes through `enhance`, `annotate` and `output`. Mosaics are off by default.
 
-> **Status:** the stitching itself works (placement, matching, blending, reruns). The `enhance` steps do not yet respect the empty areas
-> around the panels, see [Known limitations of mosaics](#known-limitations-of-mosaics) before you rely on the enhanced result.
+See [Known limitations of mosaics](#known-limitations-of-mosaics) before you rely on the result.
 
 **Prerequisites:** one subdirectory per panel with its light frames, a working plate solver
 ([ASTAP](https://www.hnsky.org/astap.htm) with a star database, `platesolve.enabled: true`, see the `platesolve` section), and the same
@@ -2186,7 +2232,7 @@ stack:
                                 # (used by SigmaClip*, not by WinsorizedSigmaClip* and SmartMax)
   precision: Float              # Pixel storage precision during stacking:
                                 #   Float  – 32-bit float (~7 significant digits); half the disk usage
-                                #   Double – 64-bit double (~15 significant digits); use for 32-bit FITS
+                                #   Double – 64-bit double (~15 significant digits); twice the disk usage, rarely useful
   tempDir: null                 # Directory for memory-mapped temp files (null = system temp dir)
                                 # Set this if your system temp partition is small (e.g. a ramdisk)
   maxDiskSpaceBytes: max        # Maximum bytes allowed for mmap temp files (max = no limit).
@@ -2194,8 +2240,9 @@ stack:
                                 #   numImages × numChannels × numPixels × bytesPerElement
                                 # When the requirement exceeds this limit, stacking automatically
                                 # falls back to tile-based processing: images are loaded in full
-                                # for each strip of pixels, using only in-memory buffers.
-                                # Set to 0 to always use tile-based (row-by-row, zero disk usage).
+                                # for each strip of pixels, the temp file holds only one strip.
+                                # Smaller limit = more strips = every image is read more often.
+                                # 0 = one strip per row: minimal disk usage, but extremely slow.
                                 # Example values:
                                 #   500000000 or 500MB
                                 #   2GB  (units kB, MB, GB, TB or KiB, MiB, GiB, TiB)
@@ -2292,8 +2339,9 @@ directory `astro-process/normalized`.
 and the correction is applied to the unaligned frames that are drizzled. It has no effect with `perFrame: true`.
 
 **Stacking precision notes:**
-- `precision: Float` (default) — uses 32-bit floats for the stacking buffer. Sufficient for images from 8-bit or 16-bit sensors; halves disk and memory usage compared to Double.
-- `precision: Double` — uses 64-bit doubles. Recommended when input frames are 32-bit float FITS files where the extra dynamic range and precision matter.
+- `precision: Float` (default) — 32-bit floats in the stacking buffer. The frames are also held as 32-bit floats, so this is enough for all input formats.
+- `precision: Double` — 64-bit doubles, twice the disk space. It does not add precision to the frames.
+- The precision of the files between the stages depends on `format.outputImageExtension`: `tif` stores 16-bit integers, `fits` stores 32-bit floats and needs about twice the disk space.
 
 **Memory and disk management:**
 
@@ -2374,15 +2422,15 @@ enhance:
         scaling: Bicubic        # Interpolation algorithm: Nearest, Bilinear, Bicubic
     # White Balance Step
     - whitebalance:
-        type: "Local"           # Global, Local, Custom, Stars, Catalog (use Stars and Catalog after removeBackground and before stretching)
+        type: "Local"           # Default: Global. Global, Local, Custom, Stars, Catalog (use Stars and Catalog after removeBackground and before stretching)
         fixPoints:              # Fix points for local white balance
           type: "FourCorners"   # Grid, FourCorners, EightCorners, Custom
           borderDistance: 100   # Distance from image border
           gridSize: 2           # Grid size (for Grid type)
           customPoints: []      # Custom point coordinates (for Custom type)
         localMedianRadius: 50   # Radius for local median calculation
-        valueRangeMin: 0.0      # Minimum value range for white balance
-        valueRangeMax: 0.9      # Maximum value range for white balance (for Stars and Catalog: saturation limit, fraction of the channel maximum)
+        valueRangeMin: 0.0      # Minimum value range (only for Global type)
+        valueRangeMax: 0.9      # Maximum value range (for Global; for Stars and Catalog: saturation limit, fraction of the channel maximum)
         customRed: 1.0          # Custom red multiplier (for Custom type)
         customGreen: 1.0        # Custom green multiplier (for Custom type)
         customBlue: 1.0         # Custom blue multiplier (for Custom type)
@@ -2407,7 +2455,7 @@ enhance:
     - autoStretch:
         shadowClipping: 2.8      # black point = median - k*noise
         targetBackground: 0.1    # where to place the background after stretch (0.05–0.3)
-        perChannel: false        # false = luminance-based (preserves color), true = per-channel
+        perChannel: false        # false = same curve for all channels (keeps the color balance), true = one curve per channel
     # Linear Percentile Stretch
     - linearPercentile:
         minPercentile: 0.0001   # Minimum percentile (0.0001-0.01)
@@ -2427,8 +2475,8 @@ enhance:
       addToHighDynamicRange: true # Add this result to HDR processing
     # Sigmoid Stretch with highlight protection
     - sigmoid:
-        midpoint: 0.01          # Midpoint of sigmoid curve (0.001-1.0)
-        strength: 1.1           # Strength of sigmoid curve (0.1-5.0)
+        midpoint: 0.01          # Midpoint of sigmoid curve (0.001-1.0, default 0.5)
+        strength: 1.1           # Strength of sigmoid curve (0.1-5.0, default 1.0)
       highlightProtection:
         threshold: 0.5          # Luminance threshold above which pixels blend back to original (0.0-1.0)
       addToHighDynamicRange: true # Add this result to HDR processing
@@ -2529,11 +2577,11 @@ annotate:
       scaleBarPosition: "BottomLeft" # BottomLeft, BottomRight, TopLeft, TopRight
     platesolveMarkers:          # Auto-markers from plate solve results
       enabled: true             # Whether to add markers for detected objects
-      magnitude: 10.0           # Only show objects brighter than this magnitude
+      magnitude: 10.0           # Only show objects brighter than this magnitude (default: no limit)
       minObjectSize: 50         # Minimum object size in pixels to display
       whiteList: null           # Only show these object names (null = show all)
       blackList: null           # Never show these object names (null = block none)
-    markerStyle: "Square"       # Square, Rectangle, Circle, Oval, None
+    markerStyle: "Square"       # Square, Rectangle, Circle, Oval, None (default: Rectangle)
     markerLabelStyle: "Index"   # Index, Name, None
     markers:                    # List of manually placed markers
       - name: "Star Name"       # Marker name
@@ -2555,7 +2603,7 @@ annotate:
       - stroke:                 # Set stroke width
           width: 1.0            # Stroke width in pixels
       - fontSize:               # Set font size
-          size: 12.0            # Font size in points
+          size: 12.0            # Font size in points (default 1.0)
       - line:                   # Draw line
           x1: 0                 # Start X coordinate
           y1: 0                 # Start Y coordinate
@@ -2740,7 +2788,7 @@ output:
   # {firstInput}   - First input filename (without extension)
   # {inputCount}   - Number of input files processed
   # {stackedCount} - Number of successfully stacked files
-  # {calibration}  - Calibration types used (e.g., "bias,dark,flat")
+  # {calibration}  - Calibration types used (e.g., "bias,flat,dark")
   # {branchName}   - Current branch name (only set when enhance.branches is used)
   # {frameIndex}   - 1-based frame number (only set when stack.perFrame is true)
   # {date}         - Observation date (yyyy-MM-dd) of the first input frame: FITS DATE-OBS, or else a date in
@@ -2939,11 +2987,11 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
   ![before](docs/images/enhance_linear_baseline.png) → ![after](docs/images/enhance_linearpercentile_after.png)
 
-- **`arcsinh`** - Hyperbolic arcsine stretch; maps [0,1]→[0,1] via `asinh(β·x)/asinh(β)`, preserving star colour while revealing faint nebulosity
+- **`arcsinh`** - Hyperbolic arcsine stretch; maps [0,1]→[0,1] via `asinh(β·x)/asinh(β)`, lifts faint nebulosity. Every channel is stretched on its own, so bright colours become less saturated
 
   ![before](docs/images/enhance_linear_baseline.png) → ![after](docs/images/enhance_arcsinh_after.png)
 
-- **`generalizedHyperbolicStretch`** - Generalized Hyperbolic Stretch; state-of-the-art parametric stretch (as in Siril/PixInsight). Uses `SP + asinh(D·sinh(b·(x−SP)))/b` internally, with linear extrapolation outside `[LP, HP]` to protect shadows and highlights. When `b=0`, degenerates to a linear stretch with gain `D`.
+- **`generalizedHyperbolicStretch`** - Parametric stretch around the symmetry point `SP`. The formula differs from the Generalized Hyperbolic Stretch of Siril and PixInsight, so their parameter values cannot be used here. Uses `SP + asinh(D·sinh(b·(x−SP)))/b` internally, with linear extrapolation outside `[LP, HP]` to protect shadows and highlights. When `b=0`, degenerates to a linear stretch with gain `D`.
 
   ![before](docs/images/enhance_linear_baseline.png) → ![after](docs/images/enhance_generalizedhyperbolicstretch_after.png)
 
@@ -3009,7 +3057,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
   **Output channel weights** — each of `red`, `green`, `blue` is a map from source name to weight. Source names are raw channel names (`red`, `green`, `blue`) or declared signal names. Omitting a channel leaves it at its identity default.
 
   **`signals` block (optional)** — defines named intermediate values computed before output channels are mixed. Each signal entry has one of:
-  - `from` — map from raw channel name (`red`, `green`, `blue`) to weight; the weighted sum is clamped to [0, 1] before the optional transform. `from:` and `expression:` are mutually exclusive.
+  - `from` — map from raw channel name (`red`, `green`, `blue`) to weight; the weighted sum is clamped to [0, 1] after the optional transform. `from:` and `expression:` are mutually exclusive.
   - `expression` (`String`) — a free-form mathematical formula evaluated per pixel. May reference raw channel names (`red`, `green`, `blue`) and any previously defined signal names (both `from:`-based and expression-based). Signals are evaluated in topologically sorted dependency order regardless of their declaration order in YAML, so an expression signal may reference another expression signal defined later in the file. A cycle between expression signals produces an `IllegalArgumentException` at pipeline start. Supported operators and functions:
     - Arithmetic: `+`, `-`, `*`, `/` with standard precedence; unary `-`; parentheses
     - Numeric literals: integer and decimal (e.g. `2`, `0.05`)
@@ -3034,6 +3082,8 @@ The enhancement pipeline supports these step types (use exactly one per step):
     - `type: sigmoid` — applies a logistic S-curve `1 / (1 + exp(-strength * (value - midpoint)))`; `midpoint` defaults to `0.5` (inflection point), `strength` defaults to `5.0` (steepness). Compresses extreme values while preserving midtone contrast.
     - `type: asinh` — applies a normalized arc-hyperbolic-sine stretch `asinh(scale * value) / asinh(scale)`; `scale` defaults to `1.0`. Higher scale = more aggressive shadow lift. Maps 0→0 and 1→1 regardless of scale.
 
+  Use only letters, digits and `_` in signal names: a name with `-` cannot be used in an expression.
+
   Signal values are computed once per pixel and shared across all output channels that reference them. Signal names cannot appear in another signal's `from` map; use `expression:` for signal-to-signal references. Unknown source names in output weight maps or signal `from` maps produce an `IllegalArgumentException` at pipeline start.
 
   **Narrowband HOO with expression signal example** — extracts Ha from Red and Oiii from Green/Blue, then computes a synthetic ratio signal and routes everything into output channels:
@@ -3050,12 +3100,12 @@ The enhancement pipeline supports these step types (use exactly one per step):
               from:
                 green: 0.7
                 blue: 0.3
-            s-synthetic:
+            s_synthetic:
               expression: "ha * ha / (oiii + 0.05)"
           red:
             ha: 1.0
           green:
-            s-synthetic: 1.0
+            s_synthetic: 1.0
           blue:
             oiii: 1.0
   ```
@@ -3072,17 +3122,17 @@ The enhancement pipeline supports these step types (use exactly one per step):
             ha:
               from:
                 red: 1.0
-            ha-norm:
+            ha_norm:
               expression: "(ha - min(ha)) / (max(ha) - min(ha))"
           red:
-            ha-norm: 1.0
+            ha_norm: 1.0
           green:
-            ha-norm: 0.5
+            ha_norm: 0.5
           blue:
-            ha-norm: 0.0
+            ha_norm: 0.0
   ```
 
-  `min(ha)` and `max(ha)` each scan all pixels of the `ha` signal once before the per-pixel loop begins, so every output pixel sees the same globally computed scalar. Aggregate functions work on computed (expression) signals too — `max(ha-norm)` would scan the fully-evaluated `ha-norm` matrix.
+  `min(ha)` and `max(ha)` each scan all pixels of the `ha` signal once before the per-pixel loop begins, so every output pixel sees the same globally computed scalar. Aggregate functions work on computed (expression) signals too — `max(ha_norm)` would scan the fully-evaluated `ha_norm` matrix.
 
   > **Note:** Expression signals are most meaningful when the data is still linear (before stretching). Ratio formulas such as `ha / oiii` behave very differently on stretched vs. linear data — apply `remapChannels` early in the enhance step list, before any `sigmoid` or `autoStretch` step.
 - **`mergeWith`** - Merge a named source (a `sources` entry or the stars stored by `extractStars.starsOutputName`) into the current image. `method`: `Hdr` (HDR-blend, default), `Screen` (`1-(1-a)(1-b)`, adds without clipping) or `Add` (sum, clipped at 1)
@@ -3113,7 +3163,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 **Auto Stretch (autoStretch):**
 - `shadowClipping`: 1.0 (bright background) to 5.0 (dark background) — multiplier for MAD-based noise estimate that sets the black point; default 2.8 matches PixInsight AutoSTF
 - `targetBackground`: 0.05 (dark) to 0.3 (bright) — normalized value where the background lands after stretching; default 0.1
-- `perChannel`: `false` (luminance-based, preserves color balance) / `true` (per-channel, more aggressive but may shift colors)
+- `perChannel`: `false` (one curve for all channels, keeps the color balance) / `true` (one curve per channel, more aggressive and may shift colors). In both cases the curve is applied to every channel, so bright colors become less saturated: use `saturation` afterwards if needed
 
 **Enhancement Values:**
 - `minPercentile`: 0.0001 (conservative) to 0.01 (aggressive, clips more shadows)
