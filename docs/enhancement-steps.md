@@ -382,6 +382,12 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`blur`** - Apply Gaussian blur
 - **`sharpen`** - Apply sharpening filter
 - **`unsharpMask`** - Apply unsharp mask filter
+
+  ![Original, sharpen, unsharpMask, gentle deconvolution, default deconvolution and too strong unsharpMask](images/enhance_sharpening.jpg)
+  *Eagle Nebula, 140 frames, enlarged. Top: original, `sharpen` with `strength: 0.5`, `unsharpMask` with `radius: 3`, `strength: 1`.
+  Bottom: `deconvolve` with `psfSigma: 1.0`, `iterations: 5`, then with the defaults (`1.5` and `20`), which are too strong for this image: dark rings around the stars.
+  Right: `unsharpMask` with `strength: 5` amplifies the noise and the edges.*
+
 - **`reduceNoise`** - Multi-scale median-wavelet noise reduction
 
   See the comparison at `tgvDenoise`.
@@ -391,7 +397,8 @@ The enhancement pipeline supports these step types (use exactly one per step):
   ![Noisy image, after reduceNoise and after tgvDenoise](images/enhance_noise.jpg)
   *Eagle Nebula, only 9 frames, enlarged. `reduceNoise` with `thresholds: [0.06, 0.04, 0.02]`, `tgvDenoise` with `lambda: 5`. Both are much stronger than the defaults to make the effect visible: faint stars and fine details are softened too.*
 
-- **`deconvolve`** - Richardson-Lucy or Wiener deconvolution to restore resolution
+- **`deconvolve`** - Richardson-Lucy or Wiener deconvolution to restore resolution. Dark rings around the stars mean that it is too strong:
+  lower `psfSigma` and `iterations`, for example to `1.0` and `5`. See the comparison at `unsharpMask`
 - **`cosmeticCorrection`** - Remove hot/cold pixels
 - **`highDynamicRange`** - Combine multiple enhancement results
 

@@ -40,6 +40,7 @@ SOURCES = {
     "narrowband": ("2026-05-22 to 2026-05-24 M16/M16", 500, 300, 2400, 5),
     "core": ("2026-12-16 M42/M 42", 550, 250, 1920, 4),
     "noise": ("_testcases/noise-experiment/t07/runs/m16-few10", 1400, 1350, 240, 1),
+    "detail": ("2026-05-22 to 2026-05-24 M16/M16", 1400, 1350, 240, 1),
 }
 
 BACKGROUND = {"removeBackground": {"method": "Polynomial", "degree": 2}}
@@ -74,7 +75,16 @@ def degree(value):
     return [{"removeBackground": {"method": "Polynomial", "degree": value}}, GLOBAL, PERCENTILE, auto_stretch(0.15)]
 
 
-NOISY = [PERCENTILE, auto_stretch(0.35), {"sigmoid": {"midpoint": 0.4, "strength": 2.5}}]
+def deconvolve(sigma, iterations):
+    return {"deconvolve": {"algorithm": "RichardsonLucy", "psfSigma": sigma, "iterations": iterations}}
+
+
+def unsharp(radius, strength):
+    return {"unsharpMask": {"radius": radius, "strength": strength}}
+
+
+CONTRAST = [auto_stretch(0.35), {"sigmoid": {"midpoint": 0.4, "strength": 2.5}}]
+NOISY = [PERCENTILE] + CONTRAST
 BRANCHES = {
     "galaxy": {
         "wb_none": [PERCENTILE, auto_stretch(0.15)],
@@ -100,6 +110,14 @@ BRANCHES = {
         "none": NOISY,
         "reduce": NOISY + [{"reduceNoise": {"thresholding": "Soft", "thresholds": [0.06, 0.04, 0.02]}}],
         "tgv": NOISY + [{"tgvDenoise": {"lambda": 5.0}}],
+    },
+    "detail": {
+        "none": [PERCENTILE] + CONTRAST,
+        "sharpen": [PERCENTILE] + CONTRAST + [{"sharpen": {"strength": 0.5}}],
+        "unsharp": [PERCENTILE] + CONTRAST + [unsharp(3, 1.0)],
+        "deconvolve": [PERCENTILE, deconvolve(1.0, 5)] + CONTRAST,
+        "deconvolve_default": [PERCENTILE, deconvolve(1.5, 20)] + CONTRAST,
+        "unsharp_strong": [PERCENTILE] + CONTRAST + [unsharp(3, 5.0)],
     },
 }
 
@@ -254,6 +272,9 @@ def main():
                                        ("sho_green", "SHO + removeGreenNoise")]),
         "noise": row("noise", [("none", "Original (9 frames)"), ("reduce", "reduceNoise"), ("tgv", "tgvDenoise")],
                      with_histogram=False),
+        "sharpening": row("detail", [("none", "Original"), ("sharpen", "sharpen"), ("unsharp", "unsharpMask"),
+                                     ("deconvolve", "deconvolve"), ("deconvolve_default", "deconvolve, defaults"),
+                                     ("unsharp_strong", "unsharpMask, too strong")], with_histogram=False),
         "hdr": row("core", [("auto", "autoStretch"), ("auto", "autoStretch, core", core), ("gamma135", "highDynamicRange"),
                             ("gamma135", "highDynamicRange, core", core)], 2, False),
         "finalgamma": row("core", [("gamma1", "finalGamma: 1.0"), ("gamma135", "finalGamma: 1.35"), ("gamma2", "finalGamma: 2.0")]),

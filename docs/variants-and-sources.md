@@ -49,6 +49,13 @@ The shared prefix result is cached under `astro-process/enhanced/common/`; each 
 
 A branch can contain its own `branches` list, letting you share a common processing step across related variants without repeating YAML. Output files are written only at the leaf branches; intermediate parent branches produce no output.
 
+```mermaid
+flowchart LR
+    stack[Stacked image] --> hoo["HOO: remapChannels (runs once)"]
+    hoo --> soft["Soft: sigmoid"] --> f1([HOO_Soft])
+    hoo --> hard["Hard: sigmoid"] --> f2([HOO_Hard])
+```
+
 ```yaml
 enhance:
   branches:
@@ -134,6 +141,16 @@ A stretch that is strong enough for a faint nebula also makes the stars bright a
 *Eagle Nebula (M16), 149 x 60 s broadband, version 5.5.0, stars separated with StarNet++ (`starImageAlgorithm: StarNet`).
 1: stars and nebula stretched together. 2: starless image (`backgroundBranch`) with the same stretch settings. 3: star image (`starsBranch`) with a gentle stretch.
 4: 2 and 3 recombined: the stars are smaller and the structure of the nebula is visible. Configuration: [tools/readme/starless.yaml](../tools/readme/starless.yaml).*
+
+```mermaid
+flowchart LR
+    image[Image] --> split{{extractStars}}
+    split -->|stars| stars["starsBranch: gentle stretch"]
+    split -->|starless| background["backgroundBranch: strong stretch"]
+    stars --> merge{{"mergeAlgorithm"}}
+    background --> merge
+    merge --> result[Recombined image]
+```
 
 The background is reconstructed by inpainting star regions, giving a hole-free background image. The stars branch receives the inpainted-background-subtracted signal — pure star excess with no nebulosity contribution. Set `inpaint: None` to fall back to the legacy copy-and-subtract method.
 

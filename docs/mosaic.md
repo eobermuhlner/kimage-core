@@ -5,6 +5,16 @@
 Several panels of a larger field are calibrated, aligned and stacked on their own, then placed on the sky and stitched into one
 image, which then goes through `enhance`, `annotate` and `output`. Mosaics are off by default.
 
+```mermaid
+flowchart LR
+    p1[Frames of panel 1] --> s1["Calibrate, align, stack"] --> w1[Plate solve]
+    p2[Frames of panel 2] --> s2["Calibrate, align, stack"] --> w2[Plate solve]
+    w1 --> place[Place on the sky]
+    w2 --> place
+    place --> match[Match brightness and background in the overlaps]
+    match --> stitch[Stitched image] --> enhance[Enhance]
+```
+
 See [Known limitations of mosaics](#known-limitations-of-mosaics) before you rely on the result.
 
 **Prerequisites:** one subdirectory per panel with its light frames, a working plate solver

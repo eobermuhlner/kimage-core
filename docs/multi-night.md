@@ -5,6 +5,19 @@
 List the nights in `sessions` to stack them into one image. Every night is calibrated with its own calibration frames, then all
 frames are aligned to one reference and stacked together:
 
+```mermaid
+flowchart LR
+    l1[Lights of night 1] --> c1[Calibrate]
+    m1[Flats and darks of night 1] --> c1
+    l2[Lights of night 2] --> c2[Calibrate]
+    m2[Flats and darks of night 2] --> c2
+    c1 --> align[Align all frames to one reference]
+    c2 --> align
+    align --> stack[One stack] --> enhance[Enhance]
+```
+
+The directories:
+
 ```
 M42/                              working directory: run process here
 ├── kimage-astro-process.yaml
