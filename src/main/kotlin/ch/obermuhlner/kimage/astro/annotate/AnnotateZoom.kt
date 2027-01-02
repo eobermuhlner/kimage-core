@@ -76,7 +76,11 @@ class AnnotateZoom {
         Nebula(AnnotationColors("0d0a14", "f7f2fa", "a294b0", "f472b6", "a78bfa", "4a3f59", "554a66")),
         Gold(AnnotationColors("0e0c0a", "faf6ef", "a89f91", "f5b85b", "e8d5b0", "4f473b", "5c5344")),
         Hubble(AnnotationColors("080d10", "f1f6f6", "8a9ba0", "ff7a45", "4fb3bf", "35474e", "3f555d")),
-        Mono(AnnotationColors("0b0b0c", "fafafa", "8e8e93", "ffffff", "c7c7cc", "48484b", "535357"))
+        Mono(AnnotationColors("0b0b0c", "fafafa", "8e8e93", "ffffff", "c7c7cc", "48484b", "535357")),
+        /** Dark texts on a white margin for printing, with bright colors for everything on the image. */
+        Paper(AnnotationColors("ffffff", "14181d", "4a535e", "4dd8f0", "1f4e8c", "aab2bb", "7b8792", overlay = "e8ecf0")),
+        /** Like [Paper] without colors, for black and white printing. */
+        PaperMono(AnnotationColors("ffffff", "111111", "505050", "ffffff", "2b2b2b", "b0b0b0", "868686", overlay = "ececec"))
     }
 
     var magnitude: Optional<Double> = Optional.empty()
@@ -123,6 +127,8 @@ class AnnotateZoom {
     var thumbnailInfoColor: String = ""
     var thumbnailIndexColor: String = ""
     var shadowColor: String = ""
+    /** The color of the scale bar and the ticks on the image. */
+    var overlayColor: String = ""
     /** The color of the margin around the image. */
     var backgroundColor: String = "000000"
 
@@ -173,6 +179,7 @@ class AnnotateZoom {
         gridColor = colors.grid
         brightnessGraphGridColor = colors.grid
         shadowColor = colors.shadow
+        overlayColor = colors.overlay
     }
 
     fun setColorTheme(colorTheme: ColorTheme) = setColors(colorTheme.colors)
@@ -344,9 +351,11 @@ class AnnotateZoom {
             val thumbnailInfoFont = loadBundledFont(thumbnailInfoFontSize.toFloat())
             val thumbnailIndexFont = loadBundledFont(thumbnailIndexFontSize.toFloat())
 
+            val lightBackground = java.awt.Color(backgroundColor.toInt(16)).let { 0.299 * it.red + 0.587 * it.green + 0.114 * it.blue > 127 }
             val shadowColor = java.awt.Color(shadowColor.toInt(16)).let {
                 java.awt.Color(it.red, it.green, it.blue, (shadowOpacity * 255).roundToInt())
             }
+            /** Only for drawing on the image and the thumbnails: in the margin a shadow would blur the texts on a light background. */
             fun Graphics2D.drawShadow(drawFunc: (dx: Int, dy: Int) -> Unit) {
                 val color = this.color
                 this.color = shadowColor
@@ -373,7 +382,7 @@ class AnnotateZoom {
                     }
                 }
                 if (ticks) {
-                    graphics.color = java.awt.Color(textColor.toInt(16))
+                    graphics.color = java.awt.Color(overlayColor.toInt(16))
                     graphics.stroke = java.awt.BasicStroke((baseStrokeSize * 0.7).toFloat())
                     val tickLength = coordinateFontSize * 0.6
                     for (label in borderLabels) {
@@ -403,13 +412,13 @@ class AnnotateZoom {
                         BorderLabel.Side.Top -> Pair(offsetX + p - stringWidth / 2, offsetY - coordinateGap - metrics.descent)
                         BorderLabel.Side.Bottom -> Pair(offsetX + p - stringWidth / 2, offsetY + inputImage.height + coordinateGap + metrics.height - metrics.descent)
                     }
-                    graphics.drawShadow { dx, dy -> graphics.drawStringCP(label.text, x + dx, y + dy) }
+                    graphics.drawStringCP(label.text, x, y)
                 }
                 graphics.stroke = java.awt.BasicStroke(baseStrokeSize.toFloat())
             }
 
             if (scaleBarToDraw != null) {
-                graphics.color = java.awt.Color(textColor.toInt(16))
+                graphics.color = java.awt.Color(overlayColor.toInt(16))
                 graphics.stroke = java.awt.BasicStroke(baseStrokeSize.toFloat())
                 graphics.font = loadBundledFont(coordinateFontSize.toFloat())
                 val metrics = graphics.fontMetricsCP
@@ -512,20 +521,14 @@ class AnnotateZoom {
 
                 graphics.color = java.awt.Color(thumbnailLabelColor.toInt(16))
                 setAdaptiveFont(graphics, thumbnailLabelFont, marker.name, thumbnailSize)
-                graphics.drawShadow { dx, dy ->
-                    graphics.drawStringCP(marker.name, thumbnailX + dx, thumbnailY - thumbnailInfoFontHeight - thumbnailInfoFontHeight - graphics.fontMetricsCP.descent + dy)
-                }
+                graphics.drawStringCP(marker.name, thumbnailX, thumbnailY - thumbnailInfoFontHeight - thumbnailInfoFontHeight - graphics.fontMetricsCP.descent)
 
                 graphics.color = java.awt.Color(thumbnailInfoColor.toInt(16))
                 setAdaptiveFont(graphics, thumbnailInfoFont, marker.info1, thumbnailSize)
-                graphics.drawShadow { dx, dy ->
-                    val m = graphics.fontMetricsCP
-                    graphics.drawStringCP(marker.info1, thumbnailX + dx, thumbnailY - m.height - m.descent + dy)
-                }
+                val infoMetrics = graphics.fontMetricsCP
+                graphics.drawStringCP(marker.info1, thumbnailX, thumbnailY - infoMetrics.height - infoMetrics.descent)
                 setAdaptiveFont(graphics, thumbnailInfoFont, marker.info2, thumbnailSize)
-                graphics.drawShadow { dx, dy ->
-                    graphics.drawStringCP(marker.info2, thumbnailX + dx, thumbnailY - graphics.fontMetricsCP.descent + dy)
-                }
+                graphics.drawStringCP(marker.info2, thumbnailX, thumbnailY - graphics.fontMetricsCP.descent)
 
                 if (markerLabelStyle == MarkerLabelStyle.Index) {
                     graphics.color = java.awt.Color(thumbnailIndexColor.toInt(16))
@@ -561,9 +564,9 @@ class AnnotateZoom {
 
                         graphics.color = java.awt.Color(
                             when (channel) {
-                                Channel.Red -> "ff6b6b".toInt(16)
-                                Channel.Green -> "5fd38d".toInt(16)
-                                Channel.Blue -> "5b9dff".toInt(16)
+                                Channel.Red -> (if (lightBackground) "c92a2a" else "ff6b6b").toInt(16)
+                                Channel.Green -> (if (lightBackground) "2b8a3e" else "5fd38d").toInt(16)
+                                Channel.Blue -> (if (lightBackground) "1c5fd0" else "5b9dff").toInt(16)
                                 else -> "888888".toInt(16)
                             }
                         )
@@ -600,16 +603,12 @@ class AnnotateZoom {
                 }
                 graphics.color = java.awt.Color(titleColor.toInt(16))
                 setAdaptiveFont(graphics, titleFont, title, titleWidth)
-                graphics.drawShadow { dx, dy ->
-                    graphics.drawStringCP(title, offsetX + dx, textY + dy)
-                }
+                graphics.drawStringCP(title, offsetX, textY)
 
                 graphics.color = java.awt.Color(subtitleColor.toInt(16))
                 setAdaptiveFont(graphics, titleFont, subtitle, subtitleWidth)
                 subtitleWidth = graphics.fontMetricsCP.stringWidth(subtitle)
-                graphics.drawShadow { dx, dy ->
-                    graphics.drawStringCP(subtitle, offsetX + inputImage.width - subtitleWidth + dx, textY + dy)
-                }
+                graphics.drawStringCP(subtitle, offsetX + inputImage.width - subtitleWidth, textY)
             }
 
             if (text.isNotBlank()) {
@@ -617,9 +616,7 @@ class AnnotateZoom {
                 for (textLine in text.lines()) {
                     textY += textFontHeight
                     graphics.font = textFont
-                    graphics.drawShadow { dx, dy ->
-                        graphics.drawStringCP(textLine, offsetX + dx, textY + dy)
-                    }
+                    graphics.drawStringCP(textLine, offsetX, textY)
                 }
             }
 

@@ -38,7 +38,7 @@ class ReadmeExamplesTest {
         val decorate = examples("### Annotation Colors").single().annotate.decorate
         assertEquals(decorate.colorTheme.colors, decorate.resolveColors(), "the example shows the colors of its theme")
         val colors = decorate.colors
-        assertTrue(listOf(colors.background, colors.title, colors.text, colors.accent, colors.secondary, colors.frame, colors.grid, colors.shadow).none { it == null })
+        assertTrue(listOf(colors.background, colors.title, colors.text, colors.accent, colors.secondary, colors.frame, colors.grid, colors.shadow, colors.overlay).none { it == null })
         for (theme in ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.entries) {
             assertTrue("`${theme.name}`" in section("### Annotation Colors"), theme.name)
         }

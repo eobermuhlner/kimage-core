@@ -38,12 +38,22 @@ class AnnotationColorsConfigTest : AbstractAstroProcessIntegrationTest() {
 
     @Test
     fun `every color can be overridden`() {
-        val colors = AnnotationColorsConfig("000001", "000002", "000003", "000004", "000005", "000006", "000007", "000008")
+        val colors = AnnotationColorsConfig("000001", "000002", "000003", "000004", "000005", "000006", "000007", "000008", "000009")
         val resolved = DecorationConfig(colors = colors).resolveColors()
         assertEquals(
-            listOf("000001", "000002", "000003", "000004", "000005", "000006", "000007", "000008"),
-            listOf(resolved.background, resolved.title, resolved.text, resolved.accent, resolved.secondary, resolved.frame, resolved.grid, resolved.shadow)
+            listOf("000001", "000002", "000003", "000004", "000005", "000006", "000007", "000008", "000009"),
+            listOf(resolved.background, resolved.title, resolved.text, resolved.accent, resolved.secondary, resolved.frame, resolved.grid, resolved.shadow, resolved.overlay)
         )
+    }
+
+    @Test
+    fun `the overlay color follows the text color unless the theme or the configuration sets it`() {
+        fun overlay(theme: ColorTheme, colors: AnnotationColorsConfig) =
+            DecorationConfig(colorTheme = theme, colors = colors).resolveColors().overlay
+
+        assertEquals("123456", overlay(ColorTheme.Aurora, AnnotationColorsConfig(text = "123456")))
+        assertEquals("abcdef", overlay(ColorTheme.Aurora, AnnotationColorsConfig(text = "123456", overlay = "abcdef")))
+        assertEquals(ColorTheme.Paper.colors.overlay, overlay(ColorTheme.Paper, AnnotationColorsConfig(text = "123456")))
     }
 
     @Test

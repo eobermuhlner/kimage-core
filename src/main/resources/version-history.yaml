@@ -4,6 +4,12 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.13.0"
+  changes:
+    - "annotate.decorate.colorTheme: new themes Paper and PaperMono (without colors) with dark texts on a white margin; set colorTheme: Paper to print the annotated image."
+    - "annotate.decorate.colors.overlay: new optional color of the scale bar and the ticks on the image; without it they keep the color of text, so nothing has to be changed."
+    - "annotate.decorate: the soft shadow is only drawn on the image and the object close-ups, no longer behind the texts in the margin, and the brightness graphs use darker colors on a light background; nothing has to be changed in configurations."
+
 - version: "5.12.0"
   changes:
     - "annotate.decorate.colorTheme: new themes Aurora, Nebula, Gold, Hubble and Mono with two matching colors on a dark tinted margin; set for example colorTheme: Aurora to use them."

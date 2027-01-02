@@ -7,7 +7,7 @@ data class AnnotationColors(
     /** The margin around the image, not the image itself. */
     val background: String,
     val title: String,
-    /** Subtitle, additional text, object information and coordinate labels. */
+    /** Subtitle, additional text, object information and coordinate labels, all in the margin. */
     val text: String,
     /** Markers in the image and their index. */
     val accent: String,
@@ -17,5 +17,8 @@ data class AnnotationColors(
     val frame: String,
     /** Coordinate grid and the grid of the brightness graphs. */
     val grid: String,
+    /** Soft shadow behind everything that is drawn on the image and the thumbnails. */
     val shadow: String = "000000",
+    /** Scale bar and ticks, which are drawn on the image. */
+    val overlay: String = text,
 )

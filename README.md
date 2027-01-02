@@ -2453,7 +2453,7 @@ annotate:
     title: "{targetName}"       # Main title (supports tokens like {targetName})
     subtitle: "{integration}"   # Subtitle (supports tokens), e.g. 68x180s = 3h24m
     text: ""                    # Additional text (optional)
-    colorTheme: "Aurora"        # Aurora, Nebula, Gold, Hubble, Mono, White, Cyan, Red, Green, Blue (default: Green)
+    colorTheme: "Aurora"        # Aurora, Nebula, Gold, Hubble, Mono, Paper, PaperMono, White, Cyan, Red, Green, Blue (default: Green)
     colors:                     # Replace single colors of the theme (optional, see Annotation Colors)
       accent: null              # Hex color code without #, null = color of the theme
     grid: false                 # Same as coordinates.grid (kept for older configurations)
@@ -2535,7 +2535,13 @@ are searched as common names (for example `Sh2-281` finds the Orion Nebula).
 | `Gold` | Warm gold, fits galaxies |
 | `Hubble` | Orange markers and teal names, fits SHO images |
 | `Mono` | Only white and gray, leaves the color to the image |
+| `Paper` | For printing: dark texts on a white margin, cyan markers and a light scale bar on the image |
+| `PaperMono` | Like `Paper` without colors, for black and white printing |
 | `White`, `Cyan`, `Red`, `Green`, `Blue` | One color with neutral texts on a black margin (`Green` is used if `colorTheme` is missing) |
+
+`White` has white texts on a **black** margin. For a white margin use `Paper` or `PaperMono`.
+The white margin makes the sky look darker, and prints are often darker than the screen: brighten the image a little for printing if needed.
+The curves of the brightness graphs stay red, green and blue in every theme, they are darker on a light `background`.
 
 `annotate.decorate.colors` replaces single colors of the theme. All keys are optional, the others keep the color of the theme.
 This example shows all keys with the colors of `Aurora`:
@@ -2547,12 +2553,13 @@ annotate:
     colors:
       background: "0a0e14"      # Margin around the image ("000000" for a black margin)
       title: "f2f5f9"           # Title
-      text: "8b98a9"            # Subtitle, text, object information, coordinate labels, ticks and scale bar
+      text: "8b98a9"            # Subtitle, text, object information and coordinate labels (in the margin)
       accent: "5eead4"          # Markers in the image and their index
       secondary: "a5b4fc"       # Object names
       frame: "3a4656"           # Borders of the image and the object close-ups
       grid: "435466"            # Coordinate grid and the grid of the brightness graphs
-      shadow: "000000"          # Soft shadow behind texts and markers
+      shadow: "000000"          # Soft shadow behind everything drawn on the image and the close-ups
+      overlay: "8b98a9"         # Scale bar and ticks on the image (if missing: text, or the color of the theme for Paper and PaperMono)
 ```
 
 The colors are hex codes with 6 digits without `#` (YAML treats the text after an unquoted ` #` as a comment). An invalid color stops the processing at the start.

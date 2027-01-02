@@ -150,7 +150,7 @@ annotate:
     text: ""                    # Additional descriptive text (optional)
     markerStyle: Square         # Marker shape: Square, Rectangle, Circle
     markerLabelStyle: Index     # Label style: Index, Name, None
-    colorTheme: Aurora          # Color theme: Aurora, Nebula, Gold, Hubble, Mono, White, Cyan, Red, Green, Blue
+    colorTheme: Aurora          # Color theme: Aurora, Nebula, Gold, Hubble, Mono, Paper, PaperMono, White, Cyan, Red, Green, Blue
     # Object markers, RA/Dec grid and scale bar need a plate solution: uncomment this and the platesolve section
     #coordinates:
     #  grid: true

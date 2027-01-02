@@ -303,15 +303,17 @@ data class DecorationConfig(
             return value
         }
         val theme = colorTheme.colors
+        val text = color("text", colors.text, theme.text)
         return AnnotationColors(
             background = color("background", colors.background, theme.background),
             title = color("title", colors.title, theme.title),
-            text = color("text", colors.text, theme.text),
+            text = text,
             accent = color("accent", colors.accent, theme.accent),
             secondary = color("secondary", colors.secondary, theme.secondary),
             frame = color("frame", colors.frame, theme.frame),
             grid = color("grid", colors.grid, theme.grid),
             shadow = color("shadow", colors.shadow, theme.shadow),
+            overlay = color("overlay", colors.overlay, if (theme.overlay == theme.text) text else theme.overlay),
         )
     }
 }
@@ -326,6 +328,8 @@ data class AnnotationColorsConfig(
     var frame: String? = null,
     var grid: String? = null,
     var shadow: String? = null,
+    /** `null` uses [text] unless the theme has its own color. */
+    var overlay: String? = null,
 )
 
 data class CoordinatesConfig(
