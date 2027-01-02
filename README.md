@@ -3145,3 +3145,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 ---
 
 Questions or problems? Please open an [issue](https://github.com/eobermuhlner/kimage-core/issues).
+
+## Licence
+
+The program is released under the [MIT License](LICENSE). The photos in this README are © Eric Obermühlner.
