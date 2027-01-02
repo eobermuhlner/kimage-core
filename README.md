@@ -148,6 +148,7 @@ output:
 - At the end of every `process` run (also when all stages were skipped because their outputs exist) the images in
   `annotate.annotatedOutputDirectory` are copied into the gallery directory, flat, without subdirectories.
   If the session has no annotated images (`annotate.enabled: false`), the images in `output.outputDirectory` are copied instead.
+- The additional themes of `annotate.decorate.colorThemes` (`M42_RGB_Paper.jpg`) are not copied.
 - Only files with one of the `extensions` are copied (no TIFF/FITS by default, and no `.wcs` files).
 - A rerun overwrites the copies of the same session when the image changed.
 - If another session already put a file with the same name into the gallery, the copy gets the name of the session directory
@@ -2454,6 +2455,7 @@ annotate:
     subtitle: "{integration}"   # Subtitle (supports tokens), e.g. 68x180s = 3h24m
     text: ""                    # Additional text (optional)
     colorTheme: "Aurora"        # Aurora, Nebula, Gold, Hubble, Mono, Paper, PaperMono, White, Cyan, Red, Green, Blue (default: Green)
+    colorThemes: []             # Several themes, wins over colorTheme, e.g. [Aurora, Paper] (see Annotation Colors)
     colors:                     # Replace single colors of the theme (optional, see Annotation Colors)
       accent: null              # Hex color code without #, null = color of the theme
     grid: false                 # Same as coordinates.grid (kept for older configurations)
@@ -2542,6 +2544,22 @@ are searched as common names (for example `Sh2-281` finds the Orion Nebula).
 `White` has white texts on a **black** margin. For a white margin use `Paper` or `PaperMono`.
 The white margin makes the sky look darker, and prints are often darker than the screen: brighten the image a little for printing if needed.
 The curves of the brightness graphs stay red, green and blue in every theme, they are darker on a light `background`.
+
+`annotate.decorate.colorThemes` writes several versions of the annotated image, for example one for the screen and one for printing:
+
+```yaml
+annotate:
+  decorate:
+    colorThemes: [Aurora, Paper]
+```
+
+- `colorThemes` wins over `colorTheme`. If it is missing or empty, `colorTheme` is used.
+- The **first** theme is the normal annotated image: it has the normal file name (`M42_RGB.jpg`), uses `colors` and is copied to the [Gallery](#gallery).
+- The other themes are additional versions with the theme as suffix (`M42_RGB_Paper.jpg`). They do not use `colors`, are not copied to the gallery
+  and have no own `.wcs` file (it is the same as the one of the first theme).
+- The `draw` steps are the same in all versions, so a white `draw` text is not visible on the margin of `Paper`.
+- A theme that is listed twice stops the processing at the start. The files of a theme that you remove from the list are not deleted.
+- To add a theme to a finished session run `process --from-stacked`.
 
 `annotate.decorate.colors` replaces single colors of the theme. All keys are optional, the others keep the color of the theme.
 This example shows all keys with the colors of `Aurora`:

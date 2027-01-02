@@ -144,6 +144,28 @@ class GalleryTest {
         assertTrue(gallery().resolve("M42_Ha.jpg").exists())
     }
 
+    // ---- additional color themes ----
+
+    @Test
+    fun additionalThemesOfAnEarlierRunAreNotCopied() {
+        val session = session("m42", annotated = listOf("M42_RGB.jpg", "M42_RGB_Paper.jpg", "M42_Blue.jpg"))
+
+        copy(session)
+
+        assertEquals(setOf("M42_RGB.jpg", "M42_Blue.jpg"), gallery().list()!!.filter { !it.startsWith(".") }.toSet())
+    }
+
+    @Test
+    fun branchesWithTheNameOfAThemeAreCopied() {
+        val session = session("m42", annotated = listOf("M42.jpg", "M42_Red.jpg"))
+        val map = listOf("M42.jpg" to "", "M42_Red.jpg" to "Red")
+            .associate { (name, branch) -> session.resolve("astro-process/annotated/$name").canonicalPath to branch }
+
+        copyToGallery(session, "astro-process/annotated", "astro-process/output", gallery(), listOf("jpg"), emptyList(), map)
+
+        assertEquals(setOf("M42.jpg", "M42_Red.jpg"), gallery().list()!!.filter { !it.startsWith(".") }.toSet())
+    }
+
     // ---- branch selection ----
 
     private fun files(vararg names: String) = names.map { File(dir, it).apply { writeText(it) } }

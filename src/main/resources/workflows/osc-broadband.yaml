@@ -334,6 +334,7 @@ annotate:
     markerStyle: Square         # Marker shape: Square, Rectangle, Circle
     markerLabelStyle: Index     # Label style: Index, Name, None
     colorTheme: Aurora          # Color theme: Aurora, Nebula, Gold, Hubble, Mono, Paper, PaperMono, White, Cyan, Red, Green, Blue
+    #colorThemes: [Aurora, Paper] # Several versions, wins over colorTheme (here an additional one for printing with the suffix _Paper)
     # Object markers, RA/Dec grid and scale bar need a plate solution: uncomment this and the platesolve section
     #coordinates:
     #  grid: true

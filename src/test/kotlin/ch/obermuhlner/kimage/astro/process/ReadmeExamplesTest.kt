@@ -35,7 +35,9 @@ class ReadmeExamplesTest {
 
     @Test
     fun `the annotation color example is valid and lists all colors and themes`() {
-        val decorate = examples("### Annotation Colors").single().annotate.decorate
+        val (themesExample, colorsExample) = examples("### Annotation Colors").also { assertEquals(2, it.size) }
+        assertEquals(listOf("Aurora", "Paper"), themesExample.annotate.decorate.resolveColorThemes().map { it.name })
+        val decorate = colorsExample.annotate.decorate
         assertEquals(decorate.colorTheme.colors, decorate.resolveColors(), "the example shows the colors of its theme")
         val colors = decorate.colors
         assertTrue(listOf(colors.background, colors.title, colors.text, colors.accent, colors.secondary, colors.frame, colors.grid, colors.shadow, colors.overlay).none { it == null })

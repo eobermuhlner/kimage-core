@@ -285,6 +285,8 @@ data class DecorationConfig(
     var subtitle: String = "",
     var text: String = "",
     var colorTheme: ColorTheme = Green,
+    /** Writes one annotated image per theme and replaces [colorTheme], empty to use only [colorTheme]. */
+    var colorThemes: MutableList<ColorTheme> = mutableListOf(),
     var colors: AnnotationColorsConfig = AnnotationColorsConfig(),
     var platesolveMarkers: PlatesolveMarkersConfig = PlatesolveMarkersConfig(),
     var grid: Boolean = false,
@@ -293,7 +295,14 @@ data class DecorationConfig(
     var markerLabelStyle: MarkerLabelStyle = MarkerLabelStyle.Index,
     var markers: MutableList<MarkerConfig> = mutableListOf()
 ) {
-    /** The colors of [colorTheme], replaced by the given [colors]. */
+    /** The themes of the annotated images, the first one is the main theme. */
+    fun resolveColorThemes(): List<ColorTheme> {
+        val duplicates = colorThemes.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        require(duplicates.isEmpty()) { "annotate.decorate.colorThemes contains ${duplicates.joinToString()} more than once" }
+        return colorThemes.ifEmpty { listOf(colorTheme) }
+    }
+
+    /** The colors of the main theme, replaced by the given [colors]. */
     fun resolveColors(): AnnotationColors {
         fun color(name: String, value: String?, themeColor: String): String {
             if (value == null) return themeColor
@@ -302,7 +311,7 @@ data class DecorationConfig(
             }
             return value
         }
-        val theme = colorTheme.colors
+        val theme = resolveColorThemes().first().colors
         val text = color("text", colors.text, theme.text)
         return AnnotationColors(
             background = color("background", colors.background, theme.background),
@@ -1656,7 +1665,13 @@ class AstroProcess(val config: ProcessConfig) {
     }
 
     private fun requireAnnotateConfig() {
-        if (config.annotate.enabled && config.annotate.decorate.enabled) config.annotate.decorate.resolveColors()
+        val decorate = config.annotate.decorate
+        if (!config.annotate.enabled || !decorate.enabled) return
+        decorate.resolveColors()
+        val themes = decorate.resolveColorThemes()
+        if (decorate.colorTheme !in themes && decorate.colorTheme != DecorationConfig().colorTheme) {
+            Log.warn("annotate.decorate.colorTheme ${decorate.colorTheme} is not used because annotate.decorate.colorThemes is set")
+        }
     }
 
     private fun requirePerformanceConfig() {
@@ -4165,11 +4180,44 @@ class AstroProcess(val config: ProcessConfig) {
     ): Image {
         if (!annotateConfig.enabled) return inputImage
 
-        val currentDir = workingDirectory
-
-        val annotateOutputDir = currentDir.resolve(annotateConfig.annotatedOutputDirectory)
+        val annotateOutputDir = workingDirectory.resolve(annotateConfig.annotatedOutputDirectory)
         annotateOutputDir.mkdirs()
+        val outputName = outputConfig.outputName.replaceTokens(infoTokens)
 
+        val mainImage = renderAnnotation(inputImage, infoTokens, wcs, annotateConfig, annotateConfig.decorate.resolveColors())
+        for (extension in outputConfig.outputImageExtensions) {
+            val annotatedFile = annotateOutputDir.resolve("$outputName.$extension")
+            Log.info("Writing $annotatedFile")
+            ImageWriter.write(mainImage, annotatedFile)
+            writtenOutputs.record(annotatedFile, infoTokens)
+        }
+        if (wcs != null) {
+            val annotatedWcsFile = annotateOutputDir.resolve("$outputName.wcs")
+            Log.info("Writing $annotatedWcsFile")
+            writeWcs(wcs, annotatedWcsFile)
+        }
+
+        // the additional themes are not recorded in writtenOutputs, so that they are not copied to the gallery
+        val additionalThemes = if (annotateConfig.decorate.enabled) annotateConfig.decorate.resolveColorThemes().drop(1) else emptyList()
+        for (theme in additionalThemes) {
+            val themeImage = renderAnnotation(inputImage, infoTokens, wcs, annotateConfig, theme.colors)
+            for (extension in outputConfig.outputImageExtensions) {
+                val annotatedFile = annotateOutputDir.resolve("$outputName${additionalThemeSuffix(theme)}.$extension")
+                Log.info("Writing $annotatedFile")
+                ImageWriter.write(themeImage, annotatedFile)
+            }
+        }
+
+        return mainImage
+    }
+
+    private fun renderAnnotation(
+        inputImage: Image,
+        infoTokens: Map<String, String>,
+        wcs: Map<String, String>?,
+        annotateConfig: AnnotateConfig,
+        colors: AnnotationColors
+    ): Image {
         var annotatedImage = inputImage
 
         annotatedImage = if (annotateConfig.decorate.enabled) {
@@ -4177,7 +4225,7 @@ class AstroProcess(val config: ProcessConfig) {
             annotateZoom.title = annotateConfig.decorate.title.replaceAnnotationTokens(infoTokens)
             annotateZoom.subtitle = annotateConfig.decorate.subtitle.replaceAnnotationTokens(infoTokens)
             annotateZoom.text = annotateConfig.decorate.text.replaceAnnotationTokens(infoTokens)
-            annotateZoom.setColors(annotateConfig.decorate.resolveColors())
+            annotateZoom.setColors(colors)
             annotateZoom.markerStyle = annotateConfig.decorate.markerStyle
             annotateZoom.markerLabelStyle = annotateConfig.decorate.markerLabelStyle
             annotateZoom.magnitude = Optional.ofNullable(config.annotate.decorate.platesolveMarkers.magnitude)
@@ -4259,20 +4307,6 @@ class AstroProcess(val config: ProcessConfig) {
             }
         } else {
             annotatedImage
-        }
-
-        val outputName = outputConfig.outputName.replaceTokens(infoTokens)
-        for (finalOutputImageExtension in outputConfig.outputImageExtensions) {
-            val annotatedFile = currentDir.resolve(annotateConfig.annotatedOutputDirectory)
-                .resolve("$outputName.$finalOutputImageExtension")
-            Log.info("Writing $annotatedFile")
-            ImageWriter.write(annotatedImage, annotatedFile)
-            writtenOutputs.record(annotatedFile, infoTokens)
-        }
-        if (wcs != null) {
-            val annotatedWcsFile = currentDir.resolve(annotateConfig.annotatedOutputDirectory).resolve("$outputName.wcs")
-            Log.info("Writing $annotatedWcsFile")
-            writeWcs(wcs, annotatedWcsFile)
         }
 
         return annotatedImage

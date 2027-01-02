@@ -1,4 +1,4 @@
-version 5.13.0
+version 5.14.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01
@@ -12,7 +12,7 @@ AlignConfig.resampling: Resampling = Lanczos3
 AlignConfig.starSeparation: double = 10.0
 AlignConfig.starThreshold: double = 0.2
 AnnotateConfig.annotatedOutputDirectory: String = astro-process/annotated
-AnnotateConfig.decorate: DecorationConfig = DecorationConfig(enabled=false, title=, subtitle=, text=, colorTheme=Green, colors=AnnotationColorsConfig(background=null, title=null, text=null, accent=null, secondary=null, frame=null, grid=null, shadow=null, overlay=null), platesolveMarkers=PlatesolveMarkersConfig(enabled=true, magnitude=1.7976931348623157E308, minObjectSize=50, whiteList=null, blackList=null), grid=false, coordinates=CoordinatesConfig(grid=false, spacing=0.0, ticks=false, labels=false, scaleBar=false, scaleBarLength=0.0, scaleBarPosition=BottomLeft), markerStyle=Rectangle, markerLabelStyle=Index, markers=[])
+AnnotateConfig.decorate: DecorationConfig = DecorationConfig(enabled=false, title=, subtitle=, text=, colorTheme=Green, colorThemes=[], colors=AnnotationColorsConfig(background=null, title=null, text=null, accent=null, secondary=null, frame=null, grid=null, shadow=null, overlay=null), platesolveMarkers=PlatesolveMarkersConfig(enabled=true, magnitude=1.7976931348623157E308, minObjectSize=50, whiteList=null, blackList=null), grid=false, coordinates=CoordinatesConfig(grid=false, spacing=0.0, ticks=false, labels=false, scaleBar=false, scaleBarLength=0.0, scaleBarPosition=BottomLeft), markerStyle=Rectangle, markerLabelStyle=Index, markers=[])
 AnnotateConfig.draw: DrawConfig = DrawConfig(enabled=false, margin=MarginConfig(top=0, left=0, bottom=0, right=0), steps=[])
 AnnotateConfig.enabled: boolean = false
 AnnotationColorsConfig.accent: String = null
@@ -99,6 +99,7 @@ DeconvolutionConfig.iterations: int = 20
 DeconvolutionConfig.noiseLevel: double = 0.01
 DeconvolutionConfig.psfSigma: double = 1.5
 DecorationConfig.colorTheme: AnnotateZoom$ColorTheme = Green
+DecorationConfig.colorThemes: List<AnnotateZoom$ColorTheme> = []
 DecorationConfig.colors: AnnotationColorsConfig = AnnotationColorsConfig(background=null, title=null, text=null, accent=null, secondary=null, frame=null, grid=null, shadow=null, overlay=null)
 DecorationConfig.coordinates: CoordinatesConfig = CoordinatesConfig(grid=false, spacing=0.0, ticks=false, labels=false, scaleBar=false, scaleBarLength=0.0, scaleBarPosition=BottomLeft)
 DecorationConfig.enabled: boolean = false
@@ -307,7 +308,7 @@ PlatesolveMarkersConfig.whiteList: List<String> = null
 PointXYConfig.x: int = 0
 PointXYConfig.y: int = 0
 ProcessConfig.align: AlignConfig = AlignConfig(reference=First, referenceFile=null, reject=FrameRejectConfig(enabled=true, maxFwhmRatio=1.8, minRoundnessRatio=0.8, minStarCountRatio=0.5, minSnrRatio=0.5), starThreshold=0.2, maxStars=100, positionTolerance=2.0, resampling=Lanczos3, starSeparation=10.0, maxScaleDeviation=0.01, minMatchFraction=0.3, alignedOutputDirectory=astro-process/aligned, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
-ProcessConfig.annotate: AnnotateConfig = AnnotateConfig(enabled=false, decorate=DecorationConfig(enabled=false, title=, subtitle=, text=, colorTheme=Green, colors=AnnotationColorsConfig(background=null, title=null, text=null, accent=null, secondary=null, frame=null, grid=null, shadow=null, overlay=null), platesolveMarkers=PlatesolveMarkersConfig(enabled=true, magnitude=1.7976931348623157E308, minObjectSize=50, whiteList=null, blackList=null), grid=false, coordinates=CoordinatesConfig(grid=false, spacing=0.0, ticks=false, labels=false, scaleBar=false, scaleBarLength=0.0, scaleBarPosition=BottomLeft), markerStyle=Rectangle, markerLabelStyle=Index, markers=[]), draw=DrawConfig(enabled=false, margin=MarginConfig(top=0, left=0, bottom=0, right=0), steps=[]), annotatedOutputDirectory=astro-process/annotated)
+ProcessConfig.annotate: AnnotateConfig = AnnotateConfig(enabled=false, decorate=DecorationConfig(enabled=false, title=, subtitle=, text=, colorTheme=Green, colorThemes=[], colors=AnnotationColorsConfig(background=null, title=null, text=null, accent=null, secondary=null, frame=null, grid=null, shadow=null, overlay=null), platesolveMarkers=PlatesolveMarkersConfig(enabled=true, magnitude=1.7976931348623157E308, minObjectSize=50, whiteList=null, blackList=null), grid=false, coordinates=CoordinatesConfig(grid=false, spacing=0.0, ticks=false, labels=false, scaleBar=false, scaleBarLength=0.0, scaleBarPosition=BottomLeft), markerStyle=Rectangle, markerLabelStyle=Index, markers=[]), draw=DrawConfig(enabled=false, margin=MarginConfig(top=0, left=0, bottom=0, right=0), steps=[]), annotatedOutputDirectory=astro-process/annotated)
 ProcessConfig.calibrate: CalibrateConfig = CalibrateConfig(enabled=true, inputImageExtension=fit, debayer=DebayerConfig(enabled=false, cleanupBadPixels=true, bayerPattern=RGGB, interpolation=RCD, badPixelMinSigma=0.001, badPixelGradientThresholdFactor=10.0, badPixelSteepCountThresholdFactor=0.75), biasDirectory=bias, flatDirectory=flat, darkflatDirectory=darkflat, darkDirectory=dark, searchParentDirectories=true, darkskip=false, darkScalingFactor=1.0, pedestal=0.01, blackLevel=null, vignette=VignetteConfig(enabled=false, centerX=0.5, centerY=0.5, quadratic=0.0, quartic=0.0, fromLights=false), calibratedOutputDirectory=astro-process/calibrated, autoStretchPreview=AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false))
 ProcessConfig.description: String = null
 ProcessConfig.enhance: EnhanceConfig = EnhanceConfig(measure=RectangleConfig(enabled=false, x=0, y=0, width=0, height=0), regionOfInterest=RectangleConfig(enabled=false, x=0, y=0, width=0, height=0), steps=[], branches=null, input=null, histogram=HistogramConfig(enabled=true, histogramWidth=1000, histogramHeight=400, printPercentiles=false), enhancedOutputDirectory=astro-process/enhanced)

@@ -57,6 +57,16 @@ class AnnotationTemplateTest {
     }
 
     @Test
+    fun `uncommenting colorThemes writes Aurora and Paper`() {
+        for (name in names) {
+            val text = WorkflowRegistry.loadFromClasspath(name)
+            assertEquals(listOf(ColorTheme.Aurora), load(text).annotate.decorate.resolveColorThemes(), name)
+            val config = load(text.replace("    #colorThemes:", "    colorThemes:"))
+            assertEquals(listOf(ColorTheme.Aurora, ColorTheme.Paper), config.annotate.decorate.resolveColorThemes(), name)
+        }
+    }
+
+    @Test
     fun `template comments list exactly the existing themes and label styles`() {
         fun values(text: String, key: String) =
             Regex("(?m)^ *$key:.*#[^:]*: (.*)$").find(text)!!.groupValues[1].trim().split(", ")

@@ -1,5 +1,6 @@
 package ch.obermuhlner.kimage.astro.process
 
+import ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme
 import ch.obermuhlner.kimage.util.Log
 import org.yaml.snakeyaml.Yaml
 import java.io.File
@@ -62,6 +63,23 @@ internal fun selectGalleryFiles(candidates: List<File>, branchByPath: Map<String
     return matching
 }
 
+/** The end of the file name of an annotated image with an additional theme of `annotate.decorate.colorThemes`. */
+internal fun additionalThemeSuffix(theme: ColorTheme): String = "_${theme.name}"
+
+/**
+ * Removes the annotated images with an additional theme, also those of earlier runs:
+ * the name is the one of another image with the name of a theme as suffix, and it is not a normal output of this run (in [branchByPath]).
+ */
+private fun withoutAdditionalThemes(files: List<File>, branchByPath: Map<String, String>): List<File> {
+    val names = files.map { it.name }.toSet()
+    return files.filter { file ->
+        file.canonicalPath in branchByPath || ColorTheme.entries.none { theme ->
+            val suffix = additionalThemeSuffix(theme)
+            file.nameWithoutExtension.endsWith(suffix) && "${file.nameWithoutExtension.removeSuffix(suffix)}.${file.extension}" in names
+        }
+    }
+}
+
 val globalConfigFile: File
     get() = File(System.getProperty("user.home"), ".kimage-astro-process/config.yaml")
 
@@ -110,6 +128,7 @@ private const val GALLERY_INDEX = ".gallery-index.properties"
  * while the same file name from another session gets the session directory name as suffix.
  * A file that was copied before and has been deleted from the gallery is not copied again.
  *
+ * The additional themes of `annotate.decorate.colorThemes` are not copied.
  * With [branches] only the files of these branches are copied, see [selectGalleryFiles].
  *
  * @return the files in the gallery
@@ -128,7 +147,8 @@ fun copyToGallery(
         file.isFile && file.extension.lowercase() in wanted
     }?.sortedBy { it.name } ?: emptyList()
 
-    val sources = selectGalleryFiles(imagesIn(annotatedDirectory).ifEmpty { imagesIn(outputDirectory) }, branchByPath, branches)
+    val annotated = withoutAdditionalThemes(imagesIn(annotatedDirectory), branchByPath)
+    val sources = selectGalleryFiles(annotated.ifEmpty { imagesIn(outputDirectory) }, branchByPath, branches)
     if (sources.isEmpty()) return emptyList()
 
     gallery.mkdirs()
