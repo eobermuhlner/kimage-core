@@ -137,8 +137,8 @@ enhance:
   - reduceNoise:
       thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
       thresholds:               # Multiple scales for different noise types
-        - 0.01                  # Coarse noise threshold
-        - 0.001                 # Fine noise threshold
+        - 0.01                  # Fine noise threshold
+        - 0.001                 # Coarse noise threshold
 
   # Branches for different palettes
   branches:

@@ -104,9 +104,9 @@ enhance:
   - reduceNoise:
       thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
       thresholds:               # Multiple scales for different noise types
-        - 0.03                  # Coarse noise threshold
+        - 0.03                  # Fine noise threshold
         - 0.01                  # Medium noise threshold
-        - 0.003                 # Fine noise threshold
+        - 0.003                 # Coarse noise threshold
 
   branches:
     - name: "HOO"

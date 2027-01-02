@@ -189,8 +189,8 @@ enhance:
           - reduceNoise:
               thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
               thresholds:               # Multiple scales for different noise types
-                - 0.01                  # Coarse noise threshold
-                - 0.001                 # Fine noise threshold
+                - 0.01                  # Fine noise threshold
+                - 0.001                 # Coarse noise threshold
 
   # The same stars are put on top of the starless result. Delete the sub-branch 'starless' if you do not
   # need the nebula alone.

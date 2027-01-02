@@ -123,9 +123,9 @@ enhance:
           - reduceNoise:
               thresholding: Soft        # Soft (recommended), Hard, Sigmoid, SigmoidLike
               thresholds:               # Multiple scales for different noise types
-                - 0.03                  # Coarse noise threshold
+                - 0.03                  # Fine noise threshold
                 - 0.01                  # Medium noise threshold
-                - 0.003                 # Fine noise threshold
+                - 0.003                 # Coarse noise threshold
 
   # Every palette is derived from the starless image, and the same stars are put on top at the end.
   # The HOO palette also writes the starless image (sub-branch 'starless', output HOO_starless). The SHO palette
