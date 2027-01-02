@@ -51,7 +51,7 @@ The master frames, the stacking and the enhancement steps are not affected. This
 threads. Range: `0` or greater.
 
 - `0` (default, also if the section is missing) uses one thread per processor core, but never more than the memory allows.
-- `1` processes one frame at a time (the behaviour before version 2.4.0).
+- `1` processes one frame at a time (the behavior before version 2.4.0).
 - `n` requests `n` threads; this is also reduced if the memory is too small.
 
 Every frame in flight needs several copies of the image in memory. The program estimates this from the size of the first
@@ -246,7 +246,7 @@ Calibration math (all master frames are median stacks):
 ### Flats without bias frames
 
 Cameras add a constant offset to every pixel. It is not light and therefore not darkened by the optics. If it is not
-subtracted, dividing by a flat (or by `vignette`) makes the corners too bright, and usually coloured (for example purple).
+subtracted, dividing by a flat (or by `vignette`) makes the corners too bright, and usually colored (for example purple).
 A warning is printed in this case. Add bias frames, or set `calibrate.blackLevel` to the median of a bias frame taken with the
 same camera, gain and offset, for example `0.0427` for an ASI533MC at gain 100 and offset 70. The `vignette` command prints
 the value if it finds bias frames. (In a program that shows 16 bit values, divide the median by 65535.)
@@ -274,9 +274,9 @@ The vignette of a telescope and camera hardly changes, so it can be measured onc
 3. If the session was already processed, delete its `astro-process` directory: finished frames are not calibrated again
    when these settings change.
 
-- Matching flats are better: the curve does not correct dust, and it is the same for all colours.
+- Matching flats are better: the curve does not correct dust, and it is the same for all colors.
 - The values are only valid for the same telescope, reducer, camera and camera orientation in the drawtube. The command warns
-  if the flat is not radial or if its colours darken differently.
+  if the flat is not radial or if its colors darken differently.
 - Light pollution and moonlight are not vignetting: keep a `removeBackground` step.
 
 ### Vignette without flats from the lights

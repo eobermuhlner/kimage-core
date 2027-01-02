@@ -123,7 +123,7 @@ enhance:
     - generalizedHyperbolicStretch:
         D: 5.0                  # Stretch intensity (1.0-20.0); higher boosts more
         b: 5.0                  # Shape parameter (0.0-20.0); 0=linear, higher=more aggressive transition
-        SP: 0.1                 # Symmetry point — histogram value centred on the stretch (0.0-1.0)
+        SP: 0.1                 # Symmetry point — histogram value centered on the stretch (0.0-1.0)
         LP: 0.0                 # Shadow protection — pixels below this get only linear stretch (0.0-SP)
         HP: 1.0                 # Highlight protection — pixels above this get only linear stretch (SP-1.0)
       addToHighDynamicRange: true # Add this result to HDR processing
@@ -172,7 +172,7 @@ enhance:
         mode: Both               # Hot, Cold, Both
         sigmaThreshold: 5.0      # Outlier limit in standard deviations
         checkRadius: 2           # Currently has no effect
-        fixRadius: 1             # Radius of the neighbourhood whose average a pixel is compared with and replaced by
+        fixRadius: 1             # Radius of the neighborhood whose average a pixel is compared with and replaced by
         minNetNoise: 0.01        # Lower limit of the noise estimate, avoids false detections in smooth areas
     # Channel Remap Step (OSC dual-narrowband: Ha on Red, Oiii on Blue → remap Oiii to Green and Blue)
     - remapChannels:
@@ -259,7 +259,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
   The log shows the number of used stars, their median color and the applied gains (the smallest gain is always 1):
 
   ```
-  Star colours: 262 stars, median R/G 1.039, B/G 0.511 -> gains red 1.000, green 1.039, blue 2.036
+  Star colors: 262 stars, median R/G 1.039, B/G 0.511 -> gains red 1.000, green 1.039, blue 2.036
   ```
 
   To process several images identically, use the logged gains as `customRed`, `customGreen` and `customBlue` of the type `Custom`.
@@ -309,7 +309,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
   The log shows the number of matched stars, how many were rejected and why, the color spread and the applied gains (the smallest gain is always 1):
 
   ```
-  Catalog colours: 85 matched stars (rejected: 12 outside the magnitude range, 3 without color, 9 with a neighbour, 4 color outliers), spread R/G 0.052, B/G 0.071 -> gains red 1.000, green 1.021, blue 1.634
+  Catalog colors: 85 matched stars (rejected: 12 outside the magnitude range, 3 without color, 9 with a neighbor, 4 color outliers), spread R/G 0.052, B/G 0.071 -> gains red 1.000, green 1.021, blue 1.634
   ```
 
 - **`removeGreenNoise`** - Remove the green cast and green noise of color cameras (SCNR, average neutral): green above the average of red and blue is reduced to that average. Parameter: `amount` (0.0–1.0, default 1.0). Apply after white balance, usually after stretching. Requires a color image. It also affects really green-dominated pixels, such as the OIII signal of some narrowband palettes.
@@ -342,10 +342,10 @@ The enhancement pipeline supports these step types (use exactly one per step):
     An object that fills most of the frame cannot be told apart from the background: use custom sample points or a low degree.
 
     Choosing the `degree`:
-    - `2` for nebulae that fill most of the frame; a higher degree subtracts parts of the nebula and creates false colours.
+    - `2` for nebulae that fill most of the frame; a higher degree subtracts parts of the nebula and creates false colors.
     - `4` for a compact target with a lot of empty sky, if degree 2 leaves a dark ring or bright corners (vignetting without matching flats).
-      Check the corners of the result: if one of them gets a strong colour or brightness, go back to `2`.
-    - `6` with `sampleGrid: 24` and `kappa: 1.5` for a compact target (a galaxy, a planetary nebula, a globular cluster) with coloured glows in the corners or along the edges that degree 2 and 4 leave. The denser grid and the stricter `kappa` keep stars and the target out of the fit, so the high degree follows the colour gradients and not the object. Check that faint outer parts of the target are still there.
+      Check the corners of the result: if one of them gets a strong color or brightness, go back to `2`.
+    - `6` with `sampleGrid: 24` and `kappa: 1.5` for a compact target (a galaxy, a planetary nebula, a globular cluster) with colored glows in the corners or along the edges that degree 2 and 4 leave. The denser grid and the stricter `kappa` keep stars and the target out of the fit, so the high degree follows the color gradients and not the object. Check that faint outer parts of the target are still there.
 
   ![before](images/enhance_removebackground_before.png) → ![after](images/enhance_removebackground_after.png)
 
@@ -357,7 +357,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
   ![before](images/enhance_linear_baseline.png) → ![after](images/enhance_linearpercentile_after.png)
 
-- **`arcsinh`** - Hyperbolic arcsine stretch; maps [0,1]→[0,1] via `asinh(β·x)/asinh(β)`, lifts faint nebulosity. Every channel is stretched on its own, so bright colours become less saturated
+- **`arcsinh`** - Hyperbolic arcsine stretch; maps [0,1]→[0,1] via `asinh(β·x)/asinh(β)`, lifts faint nebulosity. Every channel is stretched on its own, so bright colors become less saturated
 
   ![before](images/enhance_linear_baseline.png) → ![after](images/enhance_arcsinh_after.png)
 
@@ -531,14 +531,14 @@ The background reaches its target exactly. The highlights are only compressed if
 
 **Debayer Algorithms:**
 - `None` / `Nearest` / `SuperPixel` / `SuperPixelHalf` — fast but low quality; useful for quick preview or alignment passes
-- `Bilinear` — simple 4-neighbour average; fast, slight colour blurring at edges
-- `Monochrome` — converts Bayer mosaic to luminance only (no colour separation)
+- `Bilinear` — simple 4-neighbor average; fast, slight color blurring at edges
+- `Monochrome` — converts Bayer mosaic to luminance only (no color separation)
 - `AHD` — Adaptive Homogeneity-Directed; good quality, edge-aware
 - `GLI` — Gradient-Limited Interpolation; similar to AHD with gradient-guided green channel
 - `VNG` — Variable Number of Gradients; selects only low-gradient directions per pixel, reducing zipper artefacts at fine edges; good balance of quality and sharpness
-- `PPG` — Patterned Pixel Grouping; uses hue-transit (ratio) correction for natural colour transitions; works well for high-saturation subjects
-- `AMaZE` — multi-pass Laplacian-corrected colour-difference interpolation; high detail and colour accuracy; slowest algorithm; can produce zipper artifacts in narrowband frames with near-zero Green signal
-- `RCD` — Ratio Corrected Demosaicing; interpolates colour ratios (R/G, B/G) instead of absolute differences; numerically stable when the Green channel contains near-zero signal, making it the recommended choice for dual-narrowband OSC captures; also delivers high-quality results on broadband RGB frames; **the default algorithm**
+- `PPG` — Patterned Pixel Grouping; uses hue-transit (ratio) correction for natural color transitions; works well for high-saturation subjects
+- `AMaZE` — multi-pass Laplacian-corrected color-difference interpolation; high detail and color accuracy; slowest algorithm; can produce zipper artifacts in narrowband frames with near-zero Green signal
+- `RCD` — Ratio Corrected Demosaicing; interpolates color ratios (R/G, B/G) instead of absolute differences; numerically stable when the Green channel contains near-zero signal, making it the recommended choice for dual-narrowband OSC captures; also delivers high-quality results on broadband RGB frames; **the default algorithm**
 
 **Star Detection:**
 - `starThreshold`: 0.1 (more stars, noisier) to 0.5 (fewer stars, cleaner)

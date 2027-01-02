@@ -59,6 +59,7 @@ With [sessions](multi-night.md#sessions-configuration) the limits are compared w
   is not rejected because another night was darker, and a cloudy frame is compared with the other frames of its night.
 - **FWHM and roundness** with the median of all frames, because soft or trailed stars blur the stacked image.
   A whole night with much softer stars can be rejected; increase `maxFwhmRatio` to keep it.
+- If every frame would be rejected, all frames are used and the log contains a warning.
 - The frames of a session with fewer than 3 frames are always compared with the median of all frames.
 
 The reason states the median that was used, e.g. `SNR 8.0 < 50% of median SNR 20.0 of session night2` or

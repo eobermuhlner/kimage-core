@@ -144,7 +144,7 @@ enhance:
   - autoStretch:
       shadowClipping: 2.8       # black point = median − (2.8 × noise); raise for dark skies
       targetBackground: 0.005   # start under-exposed (calculated from darkObjectTarget below)
-      perChannel: false         # false = the same curve for all channels (keeps the colour balance); true = one curve per channel
+      perChannel: false         # false = the same curve for all channels (keeps the color balance); true = one curve per channel
     addToHighDynamicRange: true
 
   # Steps 6–11 — Sigmoid ×6: lift the under-exposed first exposure step by step
@@ -166,7 +166,7 @@ enhance:
   # Recovers highlight/shadow detail lost during stretching
   - highDynamicRange:
       contrastWeight: 0.2       # how much to favour the high-contrast snapshot
-      saturationWeight: 0.1     # how much to boost colour saturation
+      saturationWeight: 0.1     # how much to boost color saturation
       exposureWeight: 1.0       # how much to favour the best-exposed snapshot
       skyTarget: 0.12           # calculate the sigmoid midpoint so that the sky ends up here
       darkObjectTarget: 0.25    # calculate the autoStretch so that the object in the first (darkest) exposure has this brightness
@@ -175,18 +175,18 @@ enhance:
       finalGamma: 1.35          # darken the mid-tones (1.0 = linear spread, higher = more contrast)
       finalShoulder: 0.6        # roll the highlights off smoothly instead of clipping (0.0 = from the object level)
 
-  # Saturation — averaging the exposures reduces the colour
+  # Saturation — averaging the exposures reduces the color
   - saturation:
-      factor: 1.3               # colour saturation (1.0 = unchanged)
+      factor: 1.3               # color saturation (1.0 = unchanged)
 
   # Noise reduction: wavelet-based multi-scale denoise
   - reduceNoise:
       thresholding: Soft        # Soft preserves detail better than Hard
       thresholds: [0.01, 0.001] # one threshold per scale, from fine to coarse structures
 
-  # Every branch writes its own output file with a different colour treatment
+  # Every branch writes its own output file with a different color treatment
   branches:
-    - name: "RGB"               # the colours unchanged
+    - name: "RGB"               # the colors unchanged
       steps:
         - remapChannels:
             red: { red: 1.0 }
@@ -209,7 +209,7 @@ output:
 ## Starting from the stacked result
 
 The stacked image is the best result to keep: calibrating, aligning and stacking take hours, while the enhance steps
-(stretch, colours, HDR, ...) are what you experiment with.
+(stretch, colors, HDR, ...) are what you experiment with.
 
 ```sh
 kimage-astro-process process --from-stacked               # the only stacked result

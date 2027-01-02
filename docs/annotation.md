@@ -176,7 +176,7 @@ annotate:
       labels: true
 ```
 
-Requirements and behaviour:
+Requirements and behavior:
 
 - The image must be plate solved (see Platesolve Configuration) and `annotate.decorate.enabled` must be `true`.
   Without a plate solution nothing is drawn (the title, markers etc. are still created).

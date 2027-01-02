@@ -64,7 +64,7 @@ mosaic:
 - **Frames per panel:** a panel often has only 3 frames. Then rejection has too little data: prefer `stack.algorithm: Median` or `Average`
   over sigma clipping.
 - **Matching:** `normalizeScale` and `matchBackground` are fitted globally on the overlaps (stars are ignored) with one anchor panel
-  near the canvas centre kept fixed. Panels without overlap are not corrected. Use `None` and `false` if the panels are already
+  near the canvas center kept fixed. Panels without overlap are not corrected. Use `None` and `false` if the panels are already
   matched.
 - **Large mosaics:** the stitch runs in bands of rows and loads the panels of one band at a time. `outputScale` selects the pixel scale of the
   canvas directly. The stitched image needs 12 bytes per pixel for every copy of the image that the enhance steps hold (the working image and one per
@@ -135,7 +135,7 @@ mosaic:
 
 ## Example and run times
 
-A real test: 40 panels (6 x 7 grid minus two) of 3 x 120 s frames, a 3008 x 3008 colour camera at 368 mm (2.1 arcsec per pixel, 1.75 degrees per panel),
+A real test: 40 panels (6 x 7 grid minus two) of 3 x 120 s frames, a 3008 x 3008 color camera at 368 mm (2.1 arcsec per pixel, 1.75 degrees per panel),
 no calibration frames. The first run (calibrate, align, platesolve, stack) took about 3 to 4 hours, mostly alignment and plate solving
 of 40 panels. 36 panels could be placed. The stitch at `outputScale: 0.5` (10294 x 12302 pixels) took about 20 minutes; the enhance steps for a
 workflow with 8 HDR exposures at `outputScale: 0.35` (about 7200 x 8600 pixels) another 15 to 20 minutes. A rerun without changes skips all panels in seconds.

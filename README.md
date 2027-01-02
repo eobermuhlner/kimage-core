@@ -3,7 +3,7 @@
 Automated astrophotography processing: calibrate, align, stack, and enhance your images with one command.
 
 ![Helix Nebula processed with kimage-astro-process](docs/images/readme_hero.jpg)
-*Helix Nebula (NGC 7293), 148 x 120 s, colour camera. Workflow `osc-broadband` (configuration version 5.2.0), branch `SynLRGB_Full`, cropped.*
+*Helix Nebula (NGC 7293), 148 x 120 s, color camera. Workflow `osc-broadband` (configuration version 5.2.0), branch `SynLRGB_Full`, cropped.*
 
 From a single frame to the finished image:
 
@@ -82,7 +82,7 @@ kimage-astro-process init osc-broadband
 kimage-astro-process process
 ```
 
-`osc-broadband` is for colour cameras without narrowband filter. For other cameras and filters see [Choosing a Workflow](#choosing-a-workflow).
+`osc-broadband` is for color cameras without narrowband filter. For other cameras and filters see [Choosing a Workflow](#choosing-a-workflow).
 
 `init` prints what it found:
 ```
@@ -93,7 +93,12 @@ Smart init detected:
   Target       : M42
 Created kimage-astro-process.yaml
 ```
-Check the summary and correct `kimage-astro-process.yaml` if something is wrong. The calibration line shows the directory names
+Before the first run check:
+- the number of light frames and the target name,
+- the Bayer pattern (read from the FITS header `BAYERPAT`),
+- the directories of the calibration frames.
+
+Correct `kimage-astro-process.yaml` if something is wrong. The calibration line shows the directory names
 that will be used, also if they do not exist: a missing or empty directory is skipped. Calibration frames must have the same file extension as the light frames,
 a directory with only other files stops the run with an error.
 
@@ -113,8 +118,8 @@ The result is noisy, but shows that everything works. Set `quick: false` again f
 | `astro-process/annotated/` | The finished images with title and frame, if the workflow creates them |
 | `astro-process/stacked/` | The stacked image before the enhancement |
 
-Most workflows write several versions of the image with different colours, the name of the version is part of the file name.
-With `osc-broadband` look at `RGB` first, it has the unchanged colours. Delete the `branches` that you do not need from the configuration.
+Most workflows write several versions of the image with different colors, the name of the version is part of the file name.
+With `osc-broadband` look at `RGB` first, it has the unchanged colors. Delete the `branches` that you do not need from the configuration.
 
 ### Change the Look
 1. Edit the `enhance` section of `kimage-astro-process.yaml`, for example the [brightness](#final-image-brightness).
@@ -125,12 +130,14 @@ With `osc-broadband` look at `RGB` first, it has the unchanged colours. Delete t
 
 | Term | Meaning |
 |---|---|
+| Workflow | A ready-made configuration for a type of camera and target, `init` copies it into your directory |
+| Branch | One of several versions of the image that a workflow creates from the same stack |
 | Light frame | A photo of the target |
 | Bias, dark, flat, darkflat | Calibration frames that remove sensor noise, hot pixels, dust shadows and vignetting |
-| OSC | One-shot colour camera, its sensor records all colours at once |
-| Debayer | Calculate the full colours from the raw pixels of a colour sensor |
+| OSC | One-shot color camera, its sensor records all colors at once |
+| Debayer | Calculate the full colors from the raw pixels of a color sensor |
 | Narrowband, Ha, OIII, SII | Filters for the light of single gases (hydrogen, oxygen, sulfur) |
-| HOO, SHO | Colour palettes that map these gases to red, green and blue |
+| HOO, SHO | Color palettes that map these gases to red, green and blue |
 | Stretch | Brighten a dark linear image so that faint details become visible |
 | FWHM | Size of the stars in pixels, smaller is sharper |
 | Plate solving | Find the sky position of an image from its stars |
@@ -138,9 +145,16 @@ With `osc-broadband` look at `RGB` first, it has the unchanged colours. Delete t
 ## Choosing a Workflow
 
 **Step 1 — What camera type?**
-- **OSC (one-shot colour)** — single sensor capturing R, G, B via a Bayer filter → use any `osc-*` workflow
+- **OSC (one-shot color)** — single sensor capturing R, G, B via a Bayer filter → use any `osc-*` workflow
 - **Mono** — single-channel sensor → use `mono-rgb`, once for every filter. The program does not separate frames by filter: R, G and B frames in one
-  directory are stacked into one gray image. See [Mono Camera — Combine the Filters](docs/variants-and-sources.md#mono-camera--combine-the-filters)
+  directory are stacked into one gray image. Use one directory per filter and run `init` and `process` in each of them:
+  ```
+  M42/
+  ├── R/*.fit
+  ├── G/*.fit
+  └── B/*.fit
+  ```
+  Then combine the results, see [Mono Camera — Combine the Filters](docs/variants-and-sources.md#mono-camera--combine-the-filters)
 
 **Step 2 — What kind of target?**
 
@@ -150,11 +164,12 @@ With `osc-broadband` look at `RGB` first, it has the unchanged colours. Delete t
 | `osc-narrowband-ha-oiii` | Color camera with a dual-band Ha + OIII filter (HOO palette) |
 | `osc-narrowband-ha-oiii-sii` | The same filter with a synthetic SHO-style palette (see the note below) |
 | `osc-narrowband-ha-oiii-starnet`, `osc-narrowband-ha-oiii-sii-starnet` | The same palettes with small, neutral stars and additional starless images. StarNet++ must be installed |
-| `osc-small-object` | Color camera, small target: 2× resolution with drizzle. Needs dithered frames (the telescope moved a little between the frames) |
+| `osc-small-object` | Color camera, small target: 2× resolution with drizzle. Needs dithered frames (the telescope moved a little between the frames). Twice the pixels do not mean twice the detail: that depends on seeing, focus and sampling |
 | `starless` | Stars and nebula are processed separately and put together again. The result contains the stars |
 | `mono-rgb` | Mono camera (one filter per run), or frames that are already debayered |
 
-**SHO with a color camera is synthetic:** Ha and SII are both recorded by the red pixels and cannot be separated. The `osc-narrowband-ha-oiii-sii` workflows
+**SHO with a color camera is synthetic:** The sensor has only red, green and blue pixels. The light of Ha and SII is both deep red, so the red
+pixels record the sum of both and it cannot be separated afterwards. The `osc-narrowband-ha-oiii-sii` workflows
 use the red channel for both, so red and green of the palette start with the same data. For a true SHO image stack the
 frames of every filter separately and combine them, see [Named Sources](docs/variants-and-sources.md#named-sources--combine-existing-stacks).
 
@@ -188,16 +203,18 @@ Calibration directories that several targets share can also be above the working
 Check the log for the directories that were used, so that an unrelated `dark` or `flat` directory further up is not taken by mistake.
 Set `calibrate.searchParentDirectories: false` to use only the working directory.
 
-**Use matching calibration frames.** The program does not check them:
+**Use matching calibration frames.** The program does not check them, and a run without errors does not mean that they match.
+Wrong frames leave gradients, dust shadows or hot pixels in the result:
 - Dark frames: same camera, gain, offset, temperature and exposure time as the light frames.
 - Bias frames: same camera, gain and offset.
-- Flat frames: same telescope, camera orientation, focus and filter. Darkflat frames: same exposure time, gain and offset as the flat frames.
+- Flat frames: same telescope, camera orientation, focus and filter.
+- Darkflat frames correct the flat frames, not the light frames: same exposure time, gain and offset as the flat frames.
 
 **Delete the master after changing calibration frames.** The stacked masters are stored next to the calibration frames (`master_dark_bayer.tif`, `master_flat_bayer.tif`, ...)
 and always reused. New, removed or replaced calibration frames have no effect until you delete the `master_*` file in that directory. The light frames are then calibrated again automatically.
 
-`init` also recognises these common variants automatically:
-- Light frames in a `light/` or `lights/` subdirectory (any capitalisation)
+`init` also recognizes these common variants automatically:
+- Light frames in a `light/` or `lights/` subdirectory (any capitalization)
 - Folders with several image formats: only the most frequent format counts as light frames (thumbnails ending in `_thn`, like the `*_thn.jpg` of ASIAIR, and a few stray images are ignored); with as many files of two formats FITS wins over `tif`, `png` and `jpg`. Camera raw files are also detected, but cannot be processed: convert them first
 - Calibration directories named `biases/`, `darks/`, `flats/`, `darkflats/`, `dark_flat/`, `dark_flats/` (case-insensitive)
 
@@ -213,7 +230,10 @@ Anything else (dated folders such as `2024-08-10 Flat`, `Flat_OFF`) is not guess
 | JPEG | yes | yes | 8 bits per channel: only for sharing, a poor input |
 | Camera raw (CR2, NEF, ARW, ...), XISF | no | no | Convert to FITS or TIFF first |
 
-- **FITS input:** integer data is scaled to the range 0 to 1. Data with 32-bit floats must already have this range. 64-bit floats are not supported.
+- **FITS files with floating point data must contain values between 0 and 1.** The program does not check this. Convert files with another range
+  (for example 0 to 65535) first, otherwise the result is wrong without an error message.
+- **FITS files with integer data** are scaled from the full range of their type to 0 to 1, after `BZERO` and `BSCALE` are applied. `DATAMIN` and `DATAMAX` are ignored.
+- **Channels:** gray images (also raw Bayer images) and RGB images can be read. An alpha channel of PNG and TIFF files is ignored.
 - **Orientation:** the header `ROWORDER` is not used, the first row of the file is the top of the image. If the colors are wrong, try another `format.debayer.bayerPattern`.
 - **Color profile:** no color profile is written to the images.
 - **Highest precision:** set `format.outputImageExtension: fits` to keep 32-bit floats between the stages. It needs about twice the disk space.
@@ -291,6 +311,21 @@ Check `format.inputImageExtension` and `format.inputDirectory`, and that you sta
 ### The result has wrong colors or a grid pattern
 
 Compare `format.debayer.bayerPattern` with your camera. Set `format.debayer.enabled: false` for a mono camera and for images that already have colors.
+
+A slight color cast is a question of the white balance: compare the branches of the workflow, and see
+[`whitebalance`](docs/enhancement-steps.md#available-enhancement-step-types). The images have no color profile, so programs with color management can show them differently.
+
+### Gradients or dark corners in the result
+
+Check that the flat frames match the light frames, and use bias or darkflat frames with them
+(see [Flats without bias frames](docs/configuration.md#flats-without-bias-frames)). Gradients of light pollution and moonlight are
+not removed by flats: use the step `removeBackground`.
+
+### The image is upside down or mirrored
+
+- **Rotated by 180 degrees** (texts would be upside down, but readable after turning): use the step `rotate` with `angle: 180`.
+- **Mirrored:** some programs store the rows of FITS files from bottom to top, and the header `ROWORDER` is not used. There is no step that mirrors an image:
+  save the files with the top row first, or mirror the finished image in another program.
 
 ### No stars or wrong alignment
 
@@ -374,6 +409,6 @@ Questions or problems? Please open an [issue](https://github.com/eobermuhlner/ki
 Pull requests are welcome. Write a failing test before you change the code, and run all tests with `./gradlew build` (JDK 17).
 Changed settings need an entry in `src/main/resources/version-history.yaml` and an update of this documentation.
 
-## Licence
+## License
 
 The program is released under the [MIT License](LICENSE). The photos in this documentation are © Eric Obermühlner.

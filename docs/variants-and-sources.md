@@ -45,7 +45,7 @@ enhance:
 
 The shared prefix result is cached under `astro-process/enhanced/common/`; each branch's steps are cached under their own subdirectory.
 
-## Nested Branches — Shared Colour Mapping with Multiple Stretches
+## Nested Branches — Shared Color Mapping with Multiple Stretches
 
 A branch can contain its own `branches` list, letting you share a common processing step across related variants without repeating YAML. Output files are written only at the leaf branches; intermediate parent branches produce no output.
 
@@ -54,7 +54,7 @@ enhance:
   branches:
     - name: "HOO"
       steps:
-        - remapChannels:          # colour mapping runs once for all children
+        - remapChannels:          # color mapping runs once for all children
             signals:
               ha:   { from: { red: 1.0 } }
               oiii: { from: { green: 0.7, blue: 0.3 } }
@@ -98,7 +98,7 @@ enhance:
 Resolution rules (evaluated at each leaf, innermost wins):
 1. Leaf has `outputName` → use it directly.
 2. An ancestor has `outputName` → `"<ancestorOutputName>_<names from that ancestor down to the leaf>"`.
-3. No `outputName` anywhere → join all ancestor and leaf names with `_` (default behaviour).
+3. No `outputName` anywhere → join all ancestor and leaf names with `_` (default behavior).
 
 `outputName` on a non-leaf branch has no direct effect on output (non-leaves never write output), but it sets the prefix for all descendant leaves that do not override it.
 
@@ -174,7 +174,7 @@ enhance:
 
 | Value | Needs `findStars` | Description |
 |---|---|---|
-| `FwhmEllipse` | Yes | FWHM-based ellipses per star (default; original behaviour). Params: `factor`, `starThreshold`, `channel` |
+| `FwhmEllipse` | Yes | FWHM-based ellipses per star (default; original behavior). Params: `factor`, `starThreshold`, `channel` |
 | `WhiteTopHat` | No | Morphological white top-hat: `original − open(original, disk)`. Params: `diskRadius`, `maskThreshold` |
 | `GaussianBlurDiff` | No | Subtract a heavily blurred version and threshold: `original − blur(original, blurRadius)`. Params: `blurRadius`, `maskThreshold` |
 | `DifferenceOfGaussians` | No | Scale-selective: `blur(img, dogRadius1) − blur(img, dogRadius2)`. Params: `dogRadius1`, `dogRadius2`, `maskThreshold` |
@@ -219,7 +219,7 @@ enhance:
         starsBranch:
           steps:
             - arcsinh: { beta: 1500 }      # gentle stretch: small stars, not overblown
-            - saturation: { factor: 0.3 } # dual-band star colours carry little information, desaturate them
+            - saturation: { factor: 0.3 } # dual-band star colors carry little information, desaturate them
         backgroundBranch:
           steps:
             - targetStretch: { targetBackground: 0.15, targetHighlight: 0.9 }
@@ -276,7 +276,7 @@ The stars are detected in the image that the step receives, with `align.starThre
 |---|---|---|---|
 | `None` | Leave star holes as black | — | Fastest |
 | `Annulus` | Fill with median of a thin ring just outside the star ellipse | Good | Fast |
-| `Erosion` | BFS inward from boundary, averaging known neighbours each layer (default) | Good | Fast |
+| `Erosion` | BFS inward from boundary, averaging known neighbors each layer (default) | Good | Fast |
 | `Polynomial` | Fit a 2-D plane through the annulus boundary samples | Very good | Fast |
 | `RBF` | Thin-plate spline through boundary samples | Very good | Moderate |
 | `Telea` | Fast-marching fill with distance-weighted gradient propagation | Excellent | Moderate |
