@@ -1864,7 +1864,7 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
         assertTrue(alignedDir.exists(), "Aligned directory should exist")
         val previewFiles = alignedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
         assertTrue(previewFiles.isNotEmpty(), "At least one _preview.jpg should exist in aligned directory")
-        val previewImage = ImageReader.read(previewFiles.first())
+        val previewImage = ImageReader.read(previewFiles.minByOrNull { it.name }!!)
         assertReferenceImage("aligned_preview_mono", previewImage)
     }
 
@@ -1903,7 +1903,7 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
         assertTrue(alignedDir.exists(), "Aligned directory should exist")
         val previewFiles = alignedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
         assertTrue(previewFiles.isNotEmpty(), "At least one _preview.jpg should exist in aligned directory")
-        val previewImage = ImageReader.read(previewFiles.first())
+        val previewImage = ImageReader.read(previewFiles.minByOrNull { it.name }!!)
         assertTrue(
             previewImage.channels.containsAll(listOf(Channel.Red, Channel.Green, Channel.Blue)),
             "OSC preview should have three RGB channels, got: ${previewImage.channels}"
@@ -1942,7 +1942,7 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
         assertTrue(calibratedDir.exists(), "Calibrated directory should exist")
         val previewFiles = calibratedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
         assertTrue(previewFiles.isNotEmpty(), "At least one _preview.jpg should exist in calibrated directory")
-        val previewImage = ImageReader.read(previewFiles.first())
+        val previewImage = ImageReader.read(previewFiles.minByOrNull { it.name }!!)
         assertReferenceImage("calibrated_preview_mono", previewImage)
     }
 
@@ -1982,7 +1982,7 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
         assertTrue(calibratedDir.exists(), "Calibrated directory should exist")
         val previewFiles = calibratedDir.listFiles { f -> f.name.endsWith("_preview.jpg") } ?: emptyArray()
         assertTrue(previewFiles.isNotEmpty(), "At least one _preview.jpg should exist in calibrated directory")
-        val previewImage = ImageReader.read(previewFiles.first())
+        val previewImage = ImageReader.read(previewFiles.minByOrNull { it.name }!!)
         assertTrue(
             previewImage.channels.containsAll(listOf(Channel.Red, Channel.Green, Channel.Blue)),
             "OSC calibrated preview should have three RGB channels, got: ${previewImage.channels}"
