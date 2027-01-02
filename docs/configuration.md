@@ -11,7 +11,7 @@ Run `kimage-astro-process config` to print all settings that are in effect, incl
 
 ## Top-Level Configuration
 ```yaml
-version: "5.0.0"            # Version of kimage-astro-process this file was written for (see below)
+version: "6.0.0"            # Version of kimage-astro-process this file was written for (see below)
 quick: false                 # Enable quick mode (process limited images)
 quickCount: 3               # Number of images to process in quick mode (of every session)
 sessions: null               # Several nights with their own calibration frames (see multi-night.md)

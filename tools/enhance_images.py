@@ -116,7 +116,7 @@ BRANCHES = {
         "sharpen": [PERCENTILE] + CONTRAST + [{"sharpen": {"strength": 0.5}}],
         "unsharp": [PERCENTILE] + CONTRAST + [unsharp(3, 1.0)],
         "deconvolve": [PERCENTILE, deconvolve(1.0, 5)] + CONTRAST,
-        "deconvolve_default": [PERCENTILE, deconvolve(1.5, 20)] + CONTRAST,
+        "deconvolve_strong": [PERCENTILE, deconvolve(1.5, 20)] + CONTRAST,
         "unsharp_strong": [PERCENTILE] + CONTRAST + [unsharp(3, 5.0)],
     },
 }
@@ -147,7 +147,7 @@ def process(work, name):
         "tokens": {}, "referenceWidth": size, "referenceHeight": size, "frames": [name], "rejected": {}}))
     # JSON is valid YAML
     (directory / "kimage-astro-process.yaml").write_text(json.dumps({
-        "version": "5.16.0",
+        "version": "6.0.0",
         "format": {"inputImageExtension": "tif"},
         "annotate": {"enabled": False},
         "enhance": {"steps": [], "branches": [{"name": b, "steps": s} for b, s in BRANCHES[name].items()]},
@@ -273,7 +273,7 @@ def main():
         "noise": row("noise", [("none", "Original (9 frames)"), ("reduce", "reduceNoise"), ("tgv", "tgvDenoise")],
                      with_histogram=False),
         "sharpening": row("detail", [("none", "Original"), ("sharpen", "sharpen"), ("unsharp", "unsharpMask"),
-                                     ("deconvolve", "deconvolve"), ("deconvolve_default", "deconvolve, defaults"),
+                                     ("deconvolve", "deconvolve"), ("deconvolve_strong", "deconvolve, too strong"),
                                      ("unsharp_strong", "unsharpMask, too strong")], with_histogram=False),
         "hdr": row("core", [("auto", "autoStretch"), ("auto", "autoStretch, core", core), ("gamma135", "highDynamicRange"),
                             ("gamma135", "highDynamicRange, core", core)], 2, False),

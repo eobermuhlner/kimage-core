@@ -531,6 +531,7 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
                 steps = mutableListOf(
                     EnhanceStepConfig(
                         deconvolve = DeconvolutionConfig(
+                            psfSigma = 1.5,
                             iterations = 50
                         )
                     )
@@ -569,6 +570,7 @@ class AstroProcessIntegrationTest : AbstractAstroProcessIntegrationTest() {
                     EnhanceStepConfig(
                         deconvolve = DeconvolutionConfig(
                             algorithm = DeconvolutionAlgorithm.Wiener,
+                            psfSigma = 1.5,
                             iterations = 10,
                             noiseLevel = 0.005
                         )

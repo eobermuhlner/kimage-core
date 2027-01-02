@@ -73,7 +73,7 @@ The required fields are `description:` (shown by `--list`) and `version:` (see [
 
 ```yaml
 description: "My custom workflow"
-version: "5.0.0"
+version: "6.0.0"
 enhance:
   steps:
     - autoStretch:
@@ -90,7 +90,7 @@ Running `kimage-astro-process init osc-broadband` writes this pipeline (plus cal
 
 ```yaml
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
-version: "5.0.0"
+version: "6.0.0"
 
 quick: false                    # Set to true for testing (processes quickCount frames only)
 quickCount: 3

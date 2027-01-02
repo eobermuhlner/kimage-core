@@ -1,5 +1,5 @@
 description: "Mono camera, pre-debayered RGB or luminance frames"
-version: "5.0.0"
+version: "6.0.0"
 
 # kimage Astrophotography Processing Configuration - Mono Camera Workflow
 #

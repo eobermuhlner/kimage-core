@@ -164,8 +164,8 @@ enhance:
     # Deconvolution Step (Richardson-Lucy)
     - deconvolve:
         algorithm: "RichardsonLucy"  # Algorithm: RichardsonLucy, Wiener
-        psfSigma: 1.5            # PSF sigma for Gaussian kernel (0.5-5.0)
-        iterations: 20           # Number of iterations (5-100)
+        psfSigma: 1.0            # PSF sigma for Gaussian kernel (0.5-5.0)
+        iterations: 5            # Number of iterations, only for RichardsonLucy (5-100)
         noiseLevel: 0.01         # Noise level (only for Wiener)
     # Cosmetic Correction Step (hot and cold pixels)
     - cosmeticCorrection:
@@ -383,9 +383,9 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`sharpen`** - Apply sharpening filter
 - **`unsharpMask`** - Apply unsharp mask filter
 
-  ![Original, sharpen, unsharpMask, gentle deconvolution, default deconvolution and too strong unsharpMask](images/enhance_sharpening.jpg)
+  ![Original, sharpen, unsharpMask, deconvolution, too strong deconvolution and too strong unsharpMask](images/enhance_sharpening.jpg)
   *Eagle Nebula, 140 frames, enlarged. Top: original, `sharpen` with `strength: 0.5`, `unsharpMask` with `radius: 3`, `strength: 1`.
-  Bottom: `deconvolve` with `psfSigma: 1.0`, `iterations: 5`, then with the defaults (`1.5` and `20`), which are too strong for this image: dark rings around the stars.
+  Bottom: `deconvolve` with the defaults (`psfSigma: 1.0`, `iterations: 5`), then too strong with `1.5` and `20`: dark rings around the stars.
   Right: `unsharpMask` with `strength: 5` amplifies the noise and the edges.*
 
 - **`reduceNoise`** - Multi-scale median-wavelet noise reduction
@@ -398,7 +398,7 @@ The enhancement pipeline supports these step types (use exactly one per step):
   *Eagle Nebula, only 9 frames, enlarged. `reduceNoise` with `thresholds: [0.06, 0.04, 0.02]`, `tgvDenoise` with `lambda: 5`. Both are much stronger than the defaults to make the effect visible: faint stars and fine details are softened too.*
 
 - **`deconvolve`** - Richardson-Lucy or Wiener deconvolution to restore resolution. Dark rings around the stars mean that it is too strong:
-  lower `psfSigma` and `iterations`, for example to `1.0` and `5`. See the comparison at `unsharpMask`
+  lower `psfSigma` and `iterations`. See the comparison at `unsharpMask`
 - **`cosmeticCorrection`** - Remove hot/cold pixels
 - **`highDynamicRange`** - Combine multiple enhancement results
 
@@ -602,8 +602,8 @@ The background reaches its target exactly. The highlights are only compressed if
 - `fixRadius`: 1 (3x3 area) to 3 (7x7 area)
 
 **Deconvolution:**
-- `psfSigma`: 1.0 (tight stars) to 3.0 (looser blur - 1.5 is typical)
-- `iterations`: 5 (faster) to 100 (more aggressive restoration)
+- `psfSigma`: default 1.0. Raise it carefully for stars with a large FWHM: if it is too large, dark rings appear around the stars
+- `iterations`: default 5, more iterations sharpen more, but also amplify noise and rings. `Wiener` does not use it
 - Best results achieved after good calibration and stacking
 - Too many iterations can introduce artifacts/noise amplification
 

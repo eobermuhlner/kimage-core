@@ -1,4 +1,4 @@
-version 5.16.0
+version 6.0.0
 AlignConfig.alignedOutputDirectory: String = astro-process/aligned
 AlignConfig.autoStretchPreview: AutoStretchPreviewConfig = AutoStretchPreviewConfig(enabled=false, shadowClipping=2.8, targetBackground=0.1, perChannel=false)
 AlignConfig.maxScaleDeviation: double = 0.01
@@ -95,9 +95,9 @@ DecomposeConfig.mode: DecomposeMode = LRGB
 DecomposeConfig.red: BranchConfig = null
 DecomposeConfig.saturation: BranchConfig = null
 DeconvolutionConfig.algorithm: DeconvolutionAlgorithm = RichardsonLucy
-DeconvolutionConfig.iterations: int = 20
+DeconvolutionConfig.iterations: int = 5
 DeconvolutionConfig.noiseLevel: double = 0.01
-DeconvolutionConfig.psfSigma: double = 1.5
+DeconvolutionConfig.psfSigma: double = 1.0
 DecorationConfig.colorTheme: AnnotateZoom$ColorTheme = Green
 DecorationConfig.colorThemes: List<AnnotateZoom$ColorTheme> = []
 DecorationConfig.colors: AnnotationColorsConfig = AnnotationColorsConfig(background=null, title=null, text=null, accent=null, secondary=null, frame=null, grid=null, shadow=null, overlay=null)

@@ -224,8 +224,8 @@ class AstroProcessConfigTest {
     fun `DeconvolutionConfig has correct defaults`() {
         val cfg = DeconvolutionConfig()
         assertEquals(DeconvolutionAlgorithm.RichardsonLucy, cfg.algorithm)
-        assertEquals(1.5, cfg.psfSigma)
-        assertEquals(20, cfg.iterations)
+        assertEquals(1.0, cfg.psfSigma)
+        assertEquals(5, cfg.iterations)
         assertEquals(0.01, cfg.noiseLevel)
     }
 

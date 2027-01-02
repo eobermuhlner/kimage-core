@@ -4,6 +4,11 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "6.0.0"
+  changes:
+    - "enhance.steps.deconvolve: the defaults are gentler, psfSigma is now 1.0 (it was 1.5) and iterations is now 5 (it was 20), because the old values often made dark rings around the stars; set psfSigma: 1.5 and iterations: 20 to keep the old result, configurations without deconvolve or with both values only need the new version."
+    - "The workflow templates written by init now have version 6.0.0, their settings are unchanged."
+
 - version: "5.16.0"
   changes:
     - "FITS input: the headers DATAMIN and DATAMAX are ignored, they gave every frame a different and often wrong brightness; if your files have these headers delete the directory astro-process and the master_* files next to the calibration frames and process them again, and convert files with 32-bit floats outside of 0 to 1 to this range first."

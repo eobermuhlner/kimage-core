@@ -850,8 +850,8 @@ data class CosmeticCorrectionConfig(
 
 data class DeconvolutionConfig(
     var algorithm: DeconvolutionAlgorithm = DeconvolutionAlgorithm.RichardsonLucy,
-    var psfSigma: Double = 1.5,
-    var iterations: Int = 20,
+    var psfSigma: Double = 1.0,
+    var iterations: Int = 5,
     var noiseLevel: Double = 0.01,
 )
 
