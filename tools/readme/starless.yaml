@@ -1,4 +1,4 @@
-description: "Creates the images of the starless sections in README.md, see tools/README.md"
+description: "Creates the images of the starless sections in docs/variants-and-sources.md, see tools/README.md"
 version: "5.5.0"
 
 format:

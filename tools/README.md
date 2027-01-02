@@ -41,7 +41,7 @@ gives the same numbers.
     python tools/readme_images.py --astro E:/Astro
 
 Needs the processed image sets, which are too big for git. Only regenerate the photos when the output changes visibly
-(every version stays in the git history) and update the version in the captions of `README.md`.
+(every version stays in the git history) and update the version in the captions of `README.md` and `docs/variants-and-sources.md`.
 
 The starless images (`readme_star_*.jpg`) are made from the stacked image of M16 and need StarNet++ (set its path in the configuration):
 

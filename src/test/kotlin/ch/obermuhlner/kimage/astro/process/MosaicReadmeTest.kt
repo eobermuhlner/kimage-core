@@ -8,27 +8,27 @@ import org.junit.jupiter.api.Test
 import org.yaml.snakeyaml.Yaml
 import java.io.File
 
-/** Checks that the README documents every key of [MosaicConfig] with its default and a valid example. */
+/** Checks that `docs/mosaic.md` documents every key of [MosaicConfig] with its default and a valid example. */
 class MosaicReadmeTest {
 
-    private val readme = File("README.md").readText().replace("\r\n", "\n")
+    private val readme = Documentation.text
 
-    private val heading = "### Mosaic Configuration"
+    private val heading = "# Mosaic Configuration"
 
     private fun section(): String {
         val lines = readme.lines()
         val start = lines.indexOf(heading)
-        assertTrue(start >= 0, "README has no heading '$heading'")
+        assertTrue(start >= 0, "The documentation has no heading '$heading'")
         var code = false
         return lines.drop(start + 1).takeWhile { line ->
             if (line.trimStart().startsWith("```")) code = !code
-            code || !Regex("#{1,3} .*").matches(line)
+            code || !Regex("# .*").matches(line)
         }.joinToString("\n")
     }
 
     private fun reference(): String =
         Regex("```yaml\n(mosaic:.*?)\n```", RegexOption.DOT_MATCHES_ALL).find(section())?.groupValues?.get(1)
-            ?: error("README has no yaml reference starting with 'mosaic:' in $heading")
+            ?: error("The documentation has no yaml reference starting with 'mosaic:' in $heading")
 
     @Test
     fun `every mosaic key is documented with its default`() {
@@ -43,12 +43,12 @@ class MosaicReadmeTest {
             "resampling" to defaults.resampling.name,
         )
         val keys = MosaicConfig::class.java.declaredFields.map { it.name }.filter { it != "Companion" }.toSet()
-        assertEquals(keys, expected.keys, "a mosaic key was added: document it in README and add it here")
+        assertEquals(keys, expected.keys, "a mosaic key was added: document it in docs/mosaic.md and add it here")
         val reference = reference()
         for ((key, default) in expected) {
             val line = reference.lines().firstOrNull { it.trimStart().startsWith("$key:") }
-            assertTrue(line != null, "README does not describe mosaic.$key")
-            assertEquals(default, line!!.substringAfter(":").trim().substringBefore(" ").trim(), "README default of mosaic.$key")
+            assertTrue(line != null, "The documentation does not describe mosaic.$key")
+            assertEquals(default, line!!.substringAfter(":").trim().substringBefore(" ").trim(), "The documentation default of mosaic.$key")
         }
     }
 
@@ -64,7 +64,7 @@ class MosaicReadmeTest {
         assertEquals(Resampling.Lanczos3, examples[0].mosaic.resampling)
         val text = section()
         for (word in listOf("3 frames", "Median", "mosaic-report.tsv", "outputScale", "platesolve", "astro-process/panels")) {
-            assertTrue(text.contains(word), "README mosaic section does not mention '$word'")
+            assertTrue(text.contains(word), "The documentation mosaic section does not mention '$word'")
         }
     }
 

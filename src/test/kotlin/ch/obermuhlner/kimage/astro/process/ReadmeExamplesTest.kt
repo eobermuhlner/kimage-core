@@ -6,18 +6,17 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.yaml.snakeyaml.Yaml
-import java.io.File
 
-/** Checks that the YAML examples of the README about several nights, matching and named sources are valid configurations. */
+/** Checks that the YAML examples of the documentation about several nights, matching and named sources are valid configurations. */
 class ReadmeExamplesTest {
 
-    private val readme = File("README.md").readText().replace("\r\n", "\n")
+    private val readme = Documentation.text
 
     /** The text below [heading] up to the next heading of the same or a higher level. */
     private fun section(heading: String): String {
         val lines = readme.lines()
         val start = lines.indexOf(heading)
-        assertTrue(start >= 0, "README has no heading '$heading'")
+        assertTrue(start >= 0, "The documentation has no heading '$heading'")
         val level = heading.takeWhile { it == '#' }.length
         var code = false
         return lines.drop(start + 1).takeWhile { line ->
@@ -35,20 +34,20 @@ class ReadmeExamplesTest {
 
     @Test
     fun `the annotation color example is valid and lists all colors and themes`() {
-        val (themesExample, colorsExample) = examples("### Annotation Colors").also { assertEquals(2, it.size) }
+        val (themesExample, colorsExample) = examples("## Annotation Colors").also { assertEquals(2, it.size) }
         assertEquals(listOf("Aurora", "Paper"), themesExample.annotate.decorate.resolveColorThemes().map { it.name })
         val decorate = colorsExample.annotate.decorate
         assertEquals(decorate.colorTheme.colors, decorate.resolveColors(), "the example shows the colors of its theme")
         val colors = decorate.colors
         assertTrue(listOf(colors.background, colors.title, colors.text, colors.accent, colors.secondary, colors.frame, colors.grid, colors.shadow, colors.overlay).none { it == null })
         for (theme in ch.obermuhlner.kimage.astro.annotate.AnnotateZoom.ColorTheme.entries) {
-            assertTrue("`${theme.name}`" in section("### Annotation Colors"), theme.name)
+            assertTrue("`${theme.name}`" in section("## Annotation Colors"), theme.name)
         }
     }
 
     @Test
     fun `examples of several nights are valid`() {
-        val examples = examples("## Several Nights of One Target") + examples("### Sessions Configuration")
+        val examples = examples("# Several Nights of One Target") // includes Sessions Configuration
         assertEquals(4, examples.size)
         for (example in examples) assertEquals(2, example.sessions?.size)
         assertTrue(examples[1].stack.matchFrames.scale, "different exposure times need matchFrames.scale")
@@ -57,7 +56,7 @@ class ReadmeExamplesTest {
 
     @Test
     fun `the stacking reference with matchFrames is valid`() {
-        val example = examples("### Stacking Configuration").single()
+        val example = examples("## Stacking Configuration").single()
         assertEquals(StackConfig().matchFrames, example.stack.matchFrames)
     }
 
@@ -84,7 +83,7 @@ class ReadmeExamplesTest {
 
     @Test
     fun `the example of combineLuminance is valid`() {
-        val example = examples("### Luminance from Another Stack — `combineLuminance`").single()
+        val example = examples("## Luminance from Another Stack — `combineLuminance`").single()
         val step = example.enhance.steps.mapNotNull { it.combineLuminance }.single()
         assertEquals(example.sources!!.single().name, step.image)
         assertEquals(CombineLuminanceConfig(image = "ha", strength = 0.5, matchBrightness = true, saturation = 1.15), step)
@@ -97,7 +96,7 @@ class ReadmeExamplesTest {
         assertFalse(readme.contains("Include only FITS files with EXPTIME"))
         val section = section(NAMED_SOURCES)
         for (text in listOf("must already exist", "not aligned to each other", "astro-process/<name>/stacked", "#several-nights-of-one-target", "#different-exposure-times")) {
-            assertTrue(section.contains(text), "README does not mention '$text' in $NAMED_SOURCES")
+            assertTrue(section.contains(text), "The documentation does not mention '$text' in $NAMED_SOURCES")
         }
         for (key in listOf("minExposureSeconds", "maxExposureSeconds")) {
             assertNotNull(Regex("""^  $key: null .*has no effect""", setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE)).find(readme), key)
@@ -106,6 +105,6 @@ class ReadmeExamplesTest {
     }
 
     private companion object {
-        const val NAMED_SOURCES = "### Named Sources — Combine Existing Stacks"
+        const val NAMED_SOURCES = "## Named Sources — Combine Existing Stacks"
     }
 }

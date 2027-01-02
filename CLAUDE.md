@@ -82,9 +82,9 @@ Reference images are binary PNG files stored in git - commit them to preserve th
 
 ## End-User CLI
 
-Application name: `kimage-astro-process` (entry point `ch.obermuhlner.kimage.astro.process.AstroProcessKt`). Commands: `init`, `process`, `config`, `stars`, `archive`, `version`. Reads `kimage-astro-process.yaml` from the current directory; `init` writes `defaultAstroProcessConfigText`. See `README.md` for the full config reference — it is the authoritative documentation for pipeline semantics and parameter ranges.
+Application name: `kimage-astro-process` (entry point `ch.obermuhlner.kimage.astro.process.AstroProcessKt`). Commands: `init`, `process`, `config`, `stars`, `vignette`, `archive`, `version`. Reads `kimage-astro-process.yaml` from the current directory; `init` writes `defaultAstroProcessConfigText`. `README.md` is the entry page for users; the guides in `docs/*.md` are the authoritative documentation for pipeline semantics and parameter ranges: `configuration.md`, `enhancement-steps.md`, `variants-and-sources.md`, `multi-night.md`, `mosaic.md`, `annotation.md`, `frame-quality.md`, `commands.md`.
 
-**Whenever the processing of the `kimage-astro-process.yaml` configuration is modified (added/changed/removed steps, parameters, or semantics), you MUST update `README.md` to reflect the changes.**
+**Whenever the processing of the `kimage-astro-process.yaml` configuration is modified (added/changed/removed steps, parameters, or semantics), you MUST update the matching guide in `docs/` (and `README.md` if it mentions the setting) to reflect the changes.** `DocumentationTest` checks that all examples are valid and all links exist.
 
 ## Versioning (MANDATORY)
 
@@ -103,7 +103,7 @@ Pure refactorings, tests and documentation need no new version.
 - Each change is one sentence for the user: name the full config key, say what changed and **what to do** (e.g. "Set it to true to keep the old behaviour").
 - Never edit or remove entries that are already committed.
 - `ConfigSchemaTest` fails if config keys, types or defaults change without a new version. It cannot check the bump level, nor detect changed meaning or algorithms: decide those with the table above. It rewrites `src/test/resources/config-schema.txt` for a new version; commit that file too. Never delete it just to make the test pass.
-- After a major bump, review the bundled `src/main/resources/workflows/*.yaml`, set their `version`, and update the `version` in the `README.md` examples.
+- After a major bump, review the bundled `src/main/resources/workflows/*.yaml`, set their `version`, and update the `version` in the examples of `README.md` and `docs/*.md`.
 - Whenever a bundled workflow changes, first append the SHA-256 (LF line endings) of its previously committed text to `src/main/resources/workflow-history.txt`, so that unedited installed copies are updated.
 
 ## Architecture

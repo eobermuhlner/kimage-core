@@ -3,12 +3,11 @@ package ch.obermuhlner.kimage.astro.process
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.io.File
 
-/** Checks that the README documents the white balance type `Catalog` with the defaults of [WhitebalanceConfig]. */
+/** Checks that the documentation describes the white balance type `Catalog` with the defaults of [WhitebalanceConfig]. */
 class CatalogReadmeTest {
 
-    private val readme = File("README.md").readText()
+    private val readme = Documentation.text
     private val defaults = WhitebalanceConfig()
 
     /** The block of `stack.matchFrames`, which has its own key `minStars`. */
@@ -30,9 +29,9 @@ class CatalogReadmeTest {
         for ((key, default) in documented) {
             val values = Regex("""^\s*#?\s*${key}:\s*([^\s#]+)""", RegexOption.MULTILINE)
                 .findAll(readme.replace(matchFramesBlock, "")).map { it.groupValues[1] }.toList()
-            assertTrue(values.isNotEmpty(), "README has no example line for $key")
+            assertTrue(values.isNotEmpty(), "The documentation has no example line for $key")
             for (value in values) {
-                assertEquals(default.toDouble(), value.toDouble(), 0.0, "README default of $key")
+                assertEquals(default.toDouble(), value.toDouble(), 0.0, "The documentation default of $key")
             }
         }
     }
@@ -49,10 +48,10 @@ class CatalogReadmeTest {
     @Test
     fun catalogTypeDescribesRequirementsAndFailureBehaviour() {
         val start = readme.indexOf("type: Catalog")
-        assertTrue(start >= 0, "README has no example with type: Catalog")
+        assertTrue(start >= 0, "The documentation has no example with type: Catalog")
         val section = readme.substring(start, minOf(readme.length, start + 6000))
         for (word in listOf("plate solution", "network", "cache", "warning", "not changed")) {
-            assertTrue(section.contains(word, ignoreCase = true), "README Catalog section does not mention '$word'")
+            assertTrue(section.contains(word, ignoreCase = true), "The documentation Catalog section does not mention '$word'")
         }
     }
 }

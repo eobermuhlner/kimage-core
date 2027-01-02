@@ -56,7 +56,7 @@ This document outlines the significant gaps between the current implementation a
 ## Priority 3 - Nice to Have
 
 ### 3.1 Mosaic Building
-- **Status**: Done: the `mosaic` configuration section stacks panels separately and stitches them (see README, Mosaic Configuration)
+- **Status**: Done: the `mosaic` configuration section stacks panels separately and stitches them (see docs/mosaic.md)
 
 ### 3.2 Blink / Image Comparison
 - **Status**: No blink functionality
