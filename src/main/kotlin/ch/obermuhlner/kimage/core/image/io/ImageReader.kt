@@ -67,28 +67,31 @@ object ImageReader {
         return matrixImage
     }
 
+    /** Reads gray (1 or 2 bands) and color images (3 or more bands), an alpha channel is ignored. */
     private fun readCustomImage(image: BufferedImage): MatrixImage {
-        val color = DoubleArray(3)
-        val matrixImage = MatrixImage(image.width, image.height)
+        val raster = image.raster
+        val matrixImage = if (raster.numBands <= 2) {
+            MatrixImage(image.width, image.height, Channel.Gray)
+        } else {
+            MatrixImage(image.width, image.height)
+        }
+        val maxValue = when (raster.transferType) {
+            DataBuffer.TYPE_USHORT -> 65535.0
+            DataBuffer.TYPE_SHORT -> 65535.0
+            DataBuffer.TYPE_INT -> Int.MAX_VALUE.toDouble()
+            DataBuffer.TYPE_BYTE -> 255.0
+            else -> 1.0 // Fallback, avoid division by zero
+        }
+        val offset = if (raster.transferType == DataBuffer.TYPE_SHORT) 32768 else 0
+
+        val bands = DoubleArray(raster.numBands)
+        val color = DoubleArray(matrixImage.channels.size)
         for (y in 0 until image.height) {
             for (x in 0 until image.width) {
-                image.raster.getPixel(x, y, color)
-
-                val maxValue = when (image.raster.transferType) {
-                    DataBuffer.TYPE_USHORT -> 65535.0
-                    DataBuffer.TYPE_SHORT -> 65535.0
-                    DataBuffer.TYPE_INT -> Int.MAX_VALUE.toDouble()
-                    DataBuffer.TYPE_BYTE -> 255.0
-                    else -> 1.0 // Fallback, avoid division by zero
-                }
-
+                raster.getPixel(x, y, bands)
                 for (i in color.indices) {
-                    color[i] = if (image.raster.transferType == DataBuffer.TYPE_SHORT)
-                        (color[i] + 32768) / maxValue
-                    else
-                        color[i] / maxValue
+                    color[i] = (bands[i] + offset) / maxValue
                 }
-
                 matrixImage.setPixel(x, y, color)
             }
         }
@@ -242,19 +245,21 @@ object ImageReader {
         throw IllegalArgumentException("Unknown FITS")
     }
 
+    /**
+     * Converts a FITS value with `BZERO` and `BSCALE`, and integers from the full range of their type to 0 .. 1.
+     * `DATAMIN` and `DATAMAX` are ignored: they only describe the content and differ from frame to frame.
+     */
     private fun scaleFitsValue(value: Double, hdu: BasicHDU<*>): Double {
-        return if (hdu.minimumValue != hdu.maximumValue) {
-            hdu.bZero + (value - hdu.minimumValue) / (hdu.maximumValue - hdu.minimumValue) * hdu.bScale
-        } else {
-            val scaledValue = hdu.bZero + value * hdu.bScale
-            when (hdu.bitPix) {
-                BasicHDU.BITPIX_BYTE -> scaledValue / (256.0 - 1)
-                BasicHDU.BITPIX_SHORT -> scaledValue / (65536.0 - 1)
-                BasicHDU.BITPIX_INT -> scaledValue / (4294967296.0 - 1)
-                BasicHDU.BITPIX_LONG -> scaledValue / (18446744073709551616.0 - 1)
-                BasicHDU.BITPIX_FLOAT -> scaledValue
-                else -> throw RuntimeException("Unknown bitpix: " + hdu.bitPix)
-            }
+        // bytes are unsigned in FITS, but signed in Java
+        val rawValue = if (hdu.bitPix == BasicHDU.BITPIX_BYTE && value < 0) value + 256.0 else value
+        val scaledValue = hdu.bZero + rawValue * hdu.bScale
+        return when (hdu.bitPix) {
+            BasicHDU.BITPIX_BYTE -> scaledValue / (256.0 - 1)
+            BasicHDU.BITPIX_SHORT -> scaledValue / (65536.0 - 1)
+            BasicHDU.BITPIX_INT -> scaledValue / (4294967296.0 - 1)
+            BasicHDU.BITPIX_LONG -> scaledValue / (18446744073709551616.0 - 1)
+            BasicHDU.BITPIX_FLOAT, BasicHDU.BITPIX_DOUBLE -> scaledValue
+            else -> throw RuntimeException("Unknown bitpix: " + hdu.bitPix)
         }
     }
 }

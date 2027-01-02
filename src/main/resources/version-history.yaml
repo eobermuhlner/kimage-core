@@ -4,6 +4,12 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.16.0"
+  changes:
+    - "FITS input: the headers DATAMIN and DATAMAX are ignored, they gave every frame a different and often wrong brightness; if your files have these headers delete the directory astro-process and the master_* files next to the calibration frames and process them again, and convert files with 32-bit floats outside of 0 to 1 to this range first."
+    - "FITS input: 8-bit files are read correctly (values above 127 were negative) and 64-bit floats are supported, their values must be between 0 and 1; process targets with 8-bit files again."
+    - "PNG and TIFF input: an alpha channel is ignored (images with 16 bits and alpha stopped the program, gray images with alpha were read as red and green); nothing has to be changed in configurations."
+
 - version: "5.15.0"
   changes:
     - "annotate.decorate.markerStyle Rectangle and Oval: the markers of plate solved objects now have the direction of the object, it was wrong in every image; nothing has to be changed in configurations."
