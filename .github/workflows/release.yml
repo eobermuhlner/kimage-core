@@ -1,0 +1,63 @@
+name: Release
+
+# Builds a GitHub release whenever the first entry of version-history.yaml (the program version) changes.
+on:
+  push:
+    branches: [master]
+    paths:
+      - src/main/resources/version-history.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: |
+          version=$(grep -m1 -E '^- version: ' src/main/resources/version-history.yaml | sed -E 's/^- version: "?([^"]+)"?.*/\1/')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            echo "Release v$version already exists, nothing to do"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Extract release notes
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          # the changes of the first entry
+          awk '/^- version:/ { n++; next } n == 1 && /^ +- "/ { sub(/^ +- "/, "- "); sub(/"$/, ""); print }' \
+            src/main/resources/version-history.yaml > release-notes.md
+          cat release-notes.md
+
+      - uses: actions/setup-java@v4
+        if: steps.version.outputs.exists == 'false'
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.version.outputs.exists == 'false'
+
+      - name: Build and test
+        if: steps.version.outputs.exists == 'false'
+        run: ./gradlew build distZip distTar
+
+      - name: Create release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          gh release create "v$v" \
+            --target "$GITHUB_SHA" \
+            --title "kimage-astro-process $v" \
+            --notes-file release-notes.md \
+            build/distributions/*.zip build/distributions/*.tar
