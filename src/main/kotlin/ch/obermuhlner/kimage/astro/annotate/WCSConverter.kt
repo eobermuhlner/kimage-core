@@ -2,11 +2,13 @@ package ch.obermuhlner.kimage.astro.annotate
 
 import ch.obermuhlner.kimage.core.matrix.DoubleMatrix
 import ch.obermuhlner.kimage.core.matrix.linearalgebra.invert
+import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * See: https://danmoser.github.io/notes/gai_fits-imgs.html
@@ -148,8 +150,25 @@ class WCSConverter(
         return -radius * cos(phi)
     }
 
+    /** Converts an angle on the sky to a length in pixels, independent of the rotation of the image. */
     fun convertDegreeToLength(degree: Double): Double {
-        return (cd1_1 * degree + cd2_1 * degree) / (cd1_1 * cd2_2 - cd1_2 * cd2_1)
+        return degree / sqrt(abs(cd1_1 * cd2_2 - cd1_2 * cd2_1))
+    }
+
+    /**
+     * Converts a position angle on the sky (degrees from north to east) at the given sky coordinates
+     * to the direction in the image, in degrees clockwise from the positive x axis (y downwards).
+     */
+    fun convertPositionAngle(raDegrees: Double, decDegrees: Double, positionAngle: Double): Double {
+        // the point in a small distance in the direction of the position angle
+        val distance = Math.toRadians(0.001)
+        val angle = Math.toRadians(positionAngle)
+        val dec = Math.toRadians(decDegrees)
+        val dec2 = asin(sin(dec) * cos(distance) + cos(dec) * sin(distance) * cos(angle))
+        val deltaRa = atan2(sin(angle) * sin(distance) * cos(dec), cos(distance) - sin(dec) * sin(dec2))
+        val (x1, y1) = convertRADecToXY(raDegrees, decDegrees)
+        val (x2, y2) = convertRADecToXY(raDegrees + Math.toDegrees(deltaRa), Math.toDegrees(dec2))
+        return Math.toDegrees(atan2(y2 - y1, x2 - x1))
     }
 
 }

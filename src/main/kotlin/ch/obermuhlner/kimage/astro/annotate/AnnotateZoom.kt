@@ -245,7 +245,7 @@ class AnnotateZoom {
             val pixelY = y.toInt()
             val majAx = ngc.majAx ?: ngc.minAx
             val minAx = ngc.minAx ?: ngc.majAx
-            val posAngle = ngc.posAngle ?: 0.0
+            val posAngle = ngc.posAngle?.let { wcsConverter.convertPositionAngle(ngc.ra, ngc.dec, it) } ?: 0.0
             val pixelMajAx =
                 if (majAx != null) wcsConverter.convertDegreeToLength(majAx).absoluteValue.toInt() else minObjectSize
             val pixelMinAx =
@@ -644,6 +644,7 @@ class AnnotateZoom {
         val info2: String,
         val majAx: Int = size,
         val minAx: Int = size,
+        /** Direction of the major axis in the image, in degrees clockwise from horizontal. */
         val posAngle: Double = 0.0
     )
 

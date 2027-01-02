@@ -4,6 +4,11 @@
 # If the major version of a configuration is older, the changes since its version are printed.
 # Describe the configuration key, what changed and what the user has to do. See 'Versioning' in CLAUDE.md.
 
+- version: "5.15.0"
+  changes:
+    - "annotate.decorate.markerStyle Rectangle and Oval: the markers of plate solved objects now have the direction of the object, it was wrong in every image; nothing has to be changed in configurations."
+    - "annotate.decorate.platesolveMarkers: the markers and close-ups have the correct size in rotated images (they were too small or too large, depending on the rotation), so other objects can pass minObjectSize or no longer fit into the image; run process --from-stacked again to correct existing annotated images."
+
 - version: "5.14.0"
   changes:
     - "annotate.decorate.colorThemes: new optional list of themes that wins over colorTheme and writes one annotated image per theme, for example colorThemes: [Aurora, Paper]; the first theme keeps the file name, the others get the theme as suffix (_Paper) and are not copied to the gallery."
