@@ -48,7 +48,7 @@ class ReadmeExamplesTest {
 
     @Test
     fun `examples of several nights are valid`() {
-        val examples = examples("### Several Nights of One Target") + examples("### Sessions Configuration")
+        val examples = examples("## Several Nights of One Target") + examples("### Sessions Configuration")
         assertEquals(4, examples.size)
         for (example in examples) assertEquals(2, example.sessions?.size)
         assertTrue(examples[1].stack.matchFrames.scale, "different exposure times need matchFrames.scale")

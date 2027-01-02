@@ -13,34 +13,66 @@ The first two are linear images, brightened with the same stretch for display: t
 
 *Photos © Eric Obermühlner*
 
-## 🚀 Quick Start (5 minutes)
+## Contents
+
+- **Start here:** [Quick Start](#-quick-start) · [Choosing a Workflow](#choosing-a-workflow) · [Organizing Your Files](#organizing-your-files) · [How It Works](#how-it-works)
+- **Adjust and fix:** [Common Settings](#common-settings) · [Common Issues & Solutions](#common-issues--solutions) · [Checking Your Frames](#checking-your-frames)
+- **Commands:** [Overview](#commands) · [`init`](#init-command) · [`archive`](#archive-command)
+- **Going further:** [Several Nights of One Target](#several-nights-of-one-target) · [Drizzle Stacking](#drizzle-stacking-advanced) · [Pipeline Variants](#pipeline-variants) · [Advanced Features](#advanced-features)
+- **Look up:** [Complete Configuration Reference](#complete-configuration-reference) (collapsed, open it at the end of this page)
+
+## 🚀 Quick Start
 
 ### Prerequisites
 - Java 17 or later
-- Astrophotography images (FITS, TIFF, etc.)
+- Astrophotography images in FITS or TIFF format (PNG and JPEG work too, with less quality).
+  Camera raw files (CR2, NEF, ARW, ...) cannot be read: convert them to FITS or TIFF first.
+- Free disk space for the intermediate files, much more than the images themselves need
+  (see [Performance Issues](#performance-issues) if disk space or memory is short)
 - Optional: calibration frames (bias, dark, flat)
+- Optional: [ASTAP](https://www.hnsky.org/astap.htm) to find the sky position and mark objects in the annotated images
+- Optional: [StarNet++](https://www.starnetastro.com/) for the `*-starnet` workflows
 
 ### Install
-Build the program from the source directory (needs a JDK 17):
+1. Download the `.zip` or `.tar` file of the [latest release](https://github.com/eobermuhlner/kimage-core/releases/latest) and unpack it.
+2. Add the `bin` directory of the unpacked program to your `PATH`.
+3. Open a new terminal and check the installation:
+   ```sh
+   kimage-astro-process version
+   ```
+
+<details>
+<summary>Build from source instead</summary>
+
+Needs a JDK 17:
 ```sh
-./gradlew installDist
+git clone https://github.com/eobermuhlner/kimage-core.git
+cd kimage-core
+./gradlew installDist       # Windows: .\gradlew installDist
 ```
-This creates the start script `build/install/kimage-astro-process/bin/kimage-astro-process`. Add this `bin` directory to your `PATH`.
+The program is created in `build/install/kimage-astro-process`, add its `bin` directory to your `PATH`.
+
+</details>
 
 ### Get Your First Result
+
+Put the light frames of one target into a directory, with the calibration frames in the subdirectories `bias`, `dark`, `flat`
+and `darkflat` if you have them (see [Organizing Your Files](#organizing-your-files)). Then run:
+
 ```sh
 # 1. Navigate to your image directory
 cd /path/to/your/images
 
-# 2. Initialize configuration (scans directory automatically)
-#    Run `kimage-astro-process init` alone to list the workflows, then pick one:
+# 2. Create the configuration (scans the directory automatically)
 kimage-astro-process init osc-broadband
 
 # 3. Process your images
 kimage-astro-process process
 ```
 
-`init` scans your directory and prints what it found before writing the config:
+`osc-broadband` is for colour cameras without narrowband filter. For other cameras and filters see [Choosing a Workflow](#choosing-a-workflow).
+
+`init` prints what it found:
 ```
 Smart init detected:
   Light frames : 42 *.fit in '.'
@@ -49,17 +81,454 @@ Smart init detected:
   Target       : M42
 Created kimage-astro-process.yaml
 ```
+Check the summary and correct `kimage-astro-process.yaml` if something is wrong. The calibration line shows the directory names
+that will be used, also if they do not exist: missing calibration frames are simply skipped.
 
-Review the summary, then open `kimage-astro-process.yaml` and adjust anything that looks wrong before running `process`. Your processed images will appear in `astro-process/output/`.
-
-### For Quick Testing
-Enable quick mode to process only 3 images:
+### Try It with a Few Images First
+Processing all frames can take hours. For a first test set quick mode in `kimage-astro-process.yaml`:
 ```yaml
-# Edit kimage-astro-process.yaml
 quick: true
 quickCount: 3
 ```
-With [sessions](#sessions-configuration), `quickCount` images of every session are processed.
+The result is noisy, but shows that everything works. Set `quick: false` again for the full run.
+
+### Find Your Images
+
+| Directory | Content |
+|---|---|
+| `astro-process/output/` | The finished images |
+| `astro-process/annotated/` | The finished images with title and frame, if the workflow creates them |
+| `astro-process/stacked/` | The stacked image before the enhancement |
+
+Most workflows write several versions of the image with different colours, the name of the version is part of the file name.
+With `osc-broadband` look at `RGB` first, it has the unchanged colours. Delete the `branches` that you do not need from the configuration.
+
+### Change the Look
+1. Edit the `enhance` section of `kimage-astro-process.yaml`, for example the [brightness](#final-image-brightness).
+2. **Delete the directory `astro-process/enhanced`.** Otherwise the old results are used again and your change has no effect.
+3. Run `kimage-astro-process process` again. Only the enhancement is repeated, not the calibration, alignment and stacking.
+
+### Terms
+
+| Term | Meaning |
+|---|---|
+| Light frame | A photo of the target |
+| Bias, dark, flat, darkflat | Calibration frames that remove sensor noise, hot pixels, dust shadows and vignetting |
+| OSC | One-shot colour camera, its sensor records all colours at once |
+| Debayer | Calculate the full colours from the raw pixels of a colour sensor |
+| Narrowband, Ha, OIII, SII | Filters for the light of single gases (hydrogen, oxygen, sulfur) |
+| HOO, SHO | Colour palettes that map these gases to red, green and blue |
+| Stretch | Brighten a dark linear image so that faint details become visible |
+| FWHM | Size of the stars in pixels, smaller is sharper |
+| Plate solving | Find the sky position of an image from its stars |
+
+## Choosing a Workflow
+
+**Step 1 — What camera type?**
+- **OSC (one-shot colour)** — single sensor capturing R, G, B via a Bayer filter → use any `osc-*` workflow
+- **Mono** — single-channel sensor with separate RGB filter exposures → use `mono-rgb`
+
+**Step 2 — What kind of target?**
+
+| If you are shooting… | Use |
+|---|---|
+| Galaxies, star clusters, emission nebulae under dark skies | `osc-broadband` ← default |
+| Narrowband with Ha + OIII filters (HOO palette) | `osc-narrowband-ha-oiii` |
+| Narrowband with Ha + OIII + SII filters (SHO palette) | `osc-narrowband-ha-oiii-sii` |
+| Narrowband with Ha + OIII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-starnet` |
+| Narrowband with Ha + OIII + SII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-sii-starnet` |
+| A small/compact target and want 2× resolution via drizzle | `osc-small-object` |
+| Any target where you want to process stars and nebulosity independently | `starless` |
+
+**Not sure?** Start with `osc-broadband` — it handles most targets well. Switch any time by rerunning `kimage-astro-process init <name> --force`.
+
+### Workflow Templates
+
+These workflow templates are built in (`kimage-astro-process init` lists them too):
+
+| Workflow name | Best for |
+|---|---|
+| `osc-broadband` | OSC camera, broadband RGB targets (galaxies, nebulae) — **default** |
+| `osc-narrowband-ha-oiii` | OSC camera, two-band narrowband (HOO palette) |
+| `osc-narrowband-ha-oiii-sii` | OSC camera, three-band narrowband (SHO palette) |
+| `osc-narrowband-ha-oiii-starnet` | Like `osc-narrowband-ha-oiii`, but the stars are separated with StarNet++ (must be installed): small neutral stars, a stretch tuned to the nebula only, and a starless HOO output |
+| `osc-narrowband-ha-oiii-sii-starnet` | Like `osc-narrowband-ha-oiii-sii`, but the stars are separated with StarNet++ (must be installed): small neutral stars on a stretch tuned to the nebula only, and a starless SHO output |
+| `osc-small-object` | OSC camera, small objects — includes crop and drizzle steps |
+| `starless` | Separate star/nebulosity processing with recombination |
+| `mono-rgb` | Mono camera, pre-debayered RGB or luminance frames |
+
+Templates are extracted to a per-user directory on first use so you can inspect and copy them.
+
+## Organizing Your Files
+
+Use one directory per target and run all commands in it:
+```
+your-project/                   working directory: run init and process here
+├── *.fit                       # Light frames (or in a light/ subdirectory)
+├── bias/*.fit                  # Bias frames (optional)
+├── dark/*.fit                  # Dark frames (optional)
+├── darkflat/*.fit              # Dark flat frames (optional)
+├── flat/*.fit                  # Flat frames (optional)
+└── kimage-astro-process.yaml   # Configuration file (created by init)
+```
+
+Calibration directories that several targets share can also be up to two levels above the working directory, the nearest one wins:
+```
+<session>/
+├── bias/  dark/  darkflat/  flat/
+├── <target 1>/                 working directory of the first target
+└── <target 2>/                 working directory of the second target
+```
+
+`init` also recognises these common variants automatically:
+- Light frames in a `light/` or `lights/` subdirectory (any capitalisation)
+- Folders with several image formats: only the most frequent format counts as light frames (thumbnails ending in `_thn`, like the `*_thn.jpg` of ASIAIR, and a few stray images are ignored); with as many files of two formats FITS wins over `tif`, `png` and `jpg`. Camera raw files are also detected, but cannot be processed: convert them first
+- Calibration directories named `biases/`, `darks/`, `flats/`, `darkflats/`, `dark_flat/`, `dark_flats/` (case-insensitive)
+
+Anything else (dated folders such as `2024-08-10 Flat`, `Flat_OFF`) is not guessed: set `calibrate.*Directory` in the configuration yourself.
+
+## How It Works
+
+The software automatically handles these steps:
+1. **Calibration** - Subtracts bias and dark current; divides by the normalized (darkflat- or bias-subtracted) flat, or by a measured vignette curve
+2. **Alignment** - Uses star positions to align all images
+3. **Stacking** - Combines aligned images (reduces noise)
+4. **Enhancement** - Applies contrast stretching, noise reduction, color balance
+
+With `mosaic.enabled` the steps 1 to 3 run for every panel on its own, then the panels are placed on the sky and stitched into one image
+before the enhancement, see [Mosaic Configuration](#mosaic-configuration).
+
+## Common Settings
+
+The settings you are most likely to change:
+
+### Input/Output Formats
+```yaml
+format:
+  inputImageExtension: "fit"    # Your image format (fit, tif, jpg, etc.)
+  inputDirectory: "."           # Where your light frames are located, relative to the working directory
+```
+
+### Output Formats
+```yaml
+output:
+  outputImageExtensions:      # Choose your output formats
+    - "tif"                   # Best quality
+    - "jpg"                   # For sharing
+    - "png"                   # For web use
+```
+
+### Enhancement Steps
+Enhancement uses a flexible step-by-step approach. Common steps include:
+
+- **rotate** - Rotate the image
+- **crop** - Remove unwanted edges
+- **scale** - Resize the image by a uniform scale factor
+- **whitebalance** - Color correction
+- **autoStretch** - Automatic STF stretch (luminance-based, PixInsight-compatible)
+- **edge** - Edge detection/enhancement (Sobel, Laplacian, etc.)
+- **linearPercentile** - Histogram stretching
+- **arcsinh** - Hyperbolic arcsine stretch (preserves star colour)
+- **generalizedHyperbolicStretch** - Generalized Hyperbolic Stretch (state-of-the-art parametric stretch with precise control)
+- **sigmoid** - S-curve contrast enhancement
+- **reduceNoise** - Noise reduction (multi-scale median wavelet)
+- **tgvDenoise** - TGV2 denoising (Total Generalized Variation, edge-preserving)
+- **deconvolve** - Richardson-Lucy deconvolution (restores resolution)
+- **highDynamicRange** - HDR processing
+
+The default configuration includes a sophisticated pipeline that works well for most images.
+
+### Calibration Frames
+```yaml
+calibrate:
+  biasDirectory: "bias"         # Bias frames location
+  darkDirectory: "dark"         # Dark frames location
+  flatDirectory: "flat"         # Flat frames location
+```
+
+### Alignment Quality
+```yaml
+align:
+  starThreshold: 0.2            # Lower = more stars detected (0.1-0.5)
+  maxStars: 100                 # More stars = better alignment
+  positionTolerance: 2.0        # Pixel tolerance for alignment
+  resampling: Lanczos3          # Bilinear, Bicubic or Lanczos3 (sharpest stars)
+```
+
+### Frame Rejection
+Frames with clouds, bad seeing, focus drift, wind or tracking errors are rejected before alignment (enabled by default).
+The limits are relative to the median of the frames, so they adapt to the optics, seeing and sampling:
+```yaml
+align:
+  reject:
+    enabled: true
+    maxFwhmRatio: 1.8           # Reject frames with FWHM > 1.8 x median FWHM (soft stars)
+    minRoundnessRatio: 0.8      # Reject frames with roundness < 0.8 x median roundness (trailed stars)
+    minStarCountRatio: 0.5      # Reject frames with fewer than 50% of the median star count (clouds, haze)
+    minSnrRatio: 0.5            # Reject frames with a star SNR below 50% of the median SNR (clouds, haze, bright sky)
+```
+Run `kimage-astro-process stars` to see which frames would be rejected and why.
+During `kimage-astro-process process` the log lists all frames sorted by score, each rated `pass` or `REJECTED: <reason>`.
+The calibrated preview image of a rejected frame is renamed to `<name>_preview_REJECTED.jpg`
+(and back to `<name>_preview.jpg` if a later run accepts it), so the rejected frames can be checked visually
+in `astro-process/calibrated/` by sorting or searching for `REJECTED`.
+Only put frames of the same target, filter and exposure time into one session, otherwise a whole group may be rejected
+(e.g. the short exposures for having fewer stars). See [Different exposure times](#different-exposure-times).
+
+With [sessions](#sessions-configuration) the limits are compared with different medians:
+- **Star count and SNR** with the median of the session of the frame. They depend on the sky of the night, so a moonlit night
+  is not rejected because another night was darker, and a cloudy frame is compared with the other frames of its night.
+- **FWHM and roundness** with the median of all frames, because soft or trailed stars blur the stacked image.
+  A whole night with much softer stars can be rejected; increase `maxFwhmRatio` to keep it.
+- The frames of a session with fewer than 3 frames are always compared with the median of all frames.
+
+The reason states the median that was used, e.g. `SNR 8.0 < 50% of median SNR 20.0 of session night2` or
+`FWHM 6.10 > 1.80 x median FWHM 3.00 of all frames`.
+
+## Common Issues & Solutions
+
+### Image Format Problems
+
+**Problem: Using TIFF files instead of FITS**
+```yaml
+format:
+  inputImageExtension: "tif"
+```
+
+**Problem: Want different output formats**
+```yaml
+output:
+  outputImageExtensions:
+    - "tif"    # Highest quality for further processing
+    - "jpg"    # For sharing/web
+```
+
+### Filename Token Problems
+
+**Problem: Want to extract metadata from filenames for organized output**
+
+If your image filenames contain structured information (like `M42_300s_ISO800_2024-01-15_001.fit`), you can extract this into tokens for use in output naming.
+
+**Enable filename tokens and define the structure:**
+```yaml
+format:
+  filenameTokens:
+    enabled: true
+    separator: "_"           # Character that separates tokens in your filenames
+    names:                   # Token names in the same order as they appear in filenames
+      - targetName           # M42
+      - exposureTime         # 300s
+      - iso                  # ISO800
+      - dateTime             # 2024-01-15
+      - sequenceNumber       # 001
+```
+
+**Use tokens in output naming:**
+```yaml
+output:
+  outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_processed"
+  # This creates: M42_2024-01-15_15x300s_ISO800_processed.tif
+```
+
+**Common filename token patterns:**
+- **Basic:** `target_exposure_iso_sequence` → `M42_300s_ISO800_001.fit`
+- **Detailed:** `target_exp_bin_camera_iso_date_temp_seq` → `M42_300s_1x1_ASI294MC_ISO800_20240115_-10C_001.fit`
+- **Simple:** `target_sequence` → `M42_001.fit`
+
+**Troubleshooting tokens:**
+- **Error "Wrong number of tokens":** Make sure your `names` list has exactly the same number of items as tokens in your filename when split by the separator
+- **Missing separator:** If filenames use different separators (like `-` or `.`), update the `separator` field
+- **Inconsistent filenames:** All image files must follow the same naming pattern
+
+### Alignment Issues
+
+**Problem: No stars detected for alignment**
+- Lower the `starThreshold` (try 0.1)
+- Check if images need debayering first
+- Make sure images aren't completely over/under exposed
+
+**Problem: Images don't align properly**
+```yaml
+align:
+  starThreshold: 0.1         # Detect more stars
+  maxStars: 200              # Use more stars for alignment
+  positionTolerance: 5.0     # Allow more tolerance
+```
+- Also check the stacked `max` file for elongated/streaky stars
+
+### Final Image Brightness
+
+How to change the brightness depends on the stretch that your configuration uses.
+
+**`highDynamicRange` with `skyTarget` and `finalSky`** (`osc-broadband`, `osc-small-object`, `mono-rgb` and the `osc-narrowband-ha-oiii-sii` workflows):
+the settings of the exposures are calculated, so changing `autoStretch.targetBackground` has no effect. Change these values of the existing step instead:
+```yaml
+  - highDynamicRange:
+      skyTarget: 0.12           # brightness of the exposures, higher shows more of the faint outer parts
+      darkObjectTarget: 0.25
+      finalSky: 0.02            # raise for a brighter sky
+      finalObject: 0.85         # raise for brighter objects
+      finalGamma: 1.35          # lower for brighter mid-tones, raise for darker ones
+```
+
+**`targetStretch`** (the `osc-narrowband-ha-oiii` workflows): raise `targetBackground` for a brighter sky, lower `targetHighlight` if bright cores are blown out.
+
+**`autoStretch` without `skyTarget`** (`starless` and own configurations): `targetBackground` is where the sky background lands
+on a 0–1 scale. The typical range is 0.05 (dark) to 0.3 (bright), the default is 0.1. Following `sigmoid` steps change the brightness further.
+
+Delete `astro-process/enhanced` before running `kimage-astro-process process` again.
+
+### Performance Issues
+
+**Problem: Processing too slow**
+
+- Enable quick mode: `quick: true, quickCount: 3`
+- Reduce `maxStars` to 50
+- Calibration, background normalization, alignment and the star quality analysis process several frames at the same time.
+  Check the line `Processing frames with N threads (...)` in the log: if it says `limited by memory` give the program
+  more memory (see below) to use more cores. If the disk is slow, more threads do not help.
+
+**Problem: `WARNING: Processing frames with N threads (limited by memory, M wanted)`**
+
+Every frame in flight needs several copies of the image in memory (alignment needs the most, 24 copies counted: 17 measured plus headroom for the garbage collector, because the
+star finding auto stretch boxes every pixel). The default heap of the JVM is a quarter of the physical memory. Raise it with
+the environment variable `JAVA_OPTS` of the start script (`KIMAGE_ASTRO_PROCESS_OPTS` works too):
+```sh
+# Linux, macOS, Git Bash
+JAVA_OPTS=-Xmx24g kimage-astro-process process
+```
+```powershell
+# Windows PowerShell (stays set until the window is closed)
+$env:JAVA_OPTS = "-Xmx24g"
+kimage-astro-process process
+```
+Use `performance.threads: 1` to go back to one frame at a time if the machine runs out of memory anyway.
+The enhancement of `stack.perFrame` (one enhancement per aligned frame) is not parallelised, only the calibrate, normalize and align stages before it.
+
+**Problem: Stacking runs out of disk space in system temp**
+
+Stacking writes memory-mapped temp files. For large frame counts, these can be tens of gigabytes. Redirect them to a drive with more space:
+```yaml
+stack:
+  tempDir: "/data/tmp"          # Linux/macOS — drizzle also uses this path
+  # tempDir: "D:/tmp"           # Windows
+```
+
+**Problem: No disk space to spare — use tile-based stacking**
+
+Set `maxDiskSpaceBytes: 0` to process row-by-row without any temp files. Each image is loaded from disk once per row strip, so it's slower but requires zero additional disk space:
+```yaml
+stack:
+  maxDiskSpaceBytes: 0          # tile-based, no disk usage
+```
+
+Or set a specific limit (e.g. 4 GB) and let the pipeline decide automatically:
+```yaml
+stack:
+  maxDiskSpaceBytes: 4GB        # or 4000000000
+```
+
+**Problem: Changed settings have no effect, or processing steps must be redone**
+
+Delete the directory of the first stage to redo, then run `kimage-astro-process process` again:
+
+| To redo everything from | Delete |
+|---|---|
+| Enhancement (most common) | `astro-process/enhanced` |
+| Stacking | `astro-process/stacked` |
+| Alignment | `astro-process/aligned` |
+
+The software automatically skips steps where output files already exist, so deleting specific directories forces those steps to be redone with your new settings.
+
+**What a later run repeats**
+
+- **New or changed frames:** a frame is calibrated, normalized or aligned again if its file is missing or older than the file
+  of the previous stage. So after adding frames only the new frames are processed, and then the stack is repeated. To calibrate
+  one frame again, delete its file in `astro-process/calibrated`. A changed *input* file is not detected.
+- **Reference frame:** if the reference changes, all frames are aligned again. With `align.reference: Best`, or if a new
+  frame sorts before the first one, adding frames can change it. Set `align.referenceFile` to avoid this.
+- **Master frames:** if a bias, dark, darkflat or flat master is newer than the calibrated frames, they are all processed again.
+  With `sessions` only the frames of the sessions that use this master are processed again.
+- **Background level:** the common level is kept in `astro-process/normalized/minBackground.yaml` and also used for frames that
+  are added later. If you delete it, it is determined again and all frames are normalized again.
+- **Stack settings:** if `stack.algorithm`, `weighting`, `matchFrames`, `kappa`, `iterations`, `precision` or `drizzle` change, the stack is
+  repeated from the existing aligned frames. The settings and frames of the stack are stored in
+  `astro-process/stacked/stack-settings.txt`. A stack of an older version without this file is reused,
+  except if `matchFrames` is enabled.
+- **Brightness of the frames:** with `stack.matchFrames` the measurement of a frame is stored in `astro-process/aligned/<frame>.match`.
+  It is repeated only if the frame, the reference frame or a setting of `matchFrames` changed.
+- **Interrupted runs:** start `kimage-astro-process process` again, it continues with the frames that are not finished.
+- Changed `calibrate` and `normalizeBackground` settings are not detected: delete the directory of the stage.
+
+## Checking Your Frames
+
+### Quality Assessment & Tips
+
+**Evaluate your images before processing:**
+```sh
+kimage-astro-process stars
+```
+The frames are listed sorted by descending score, with the rating `pass` or `REJECTED: <reason>`. Example:
+```
+ 1. light001 : score 0.2761, FWHM 3.28 px, roundness 0.91, 5148 stars, SNR 454.0  pass
+ 2. light042 : score 0.1200, FWHM 6.50 px, roundness 0.80, 6012 stars, SNR 380.0  REJECTED: FWHM 6.50 > 1.80 x median FWHM 3.46
+```
+With `sessions` the frames of all sessions are ranked together. The name can be used for `align.referenceFile`, followed by the session:
+```
+ 1. night1_light001  session night1 : score 0.2761, FWHM 3.28 px, roundness 0.91, 5148 stars, SNR 454.0  pass
+```
+The star quality is measured on the linear data (the green pixels if `format.debayer` is enabled).
+- **FWHM**: median full width at half maximum of the 100 brightest isolated, unsaturated stars, in pixels (lower = sharper)
+- **roundness**: median ratio of minor to major star axis (1.0 = round, lower = elongated by tracking errors or wind)
+- **stars**: number of stars at least 5 sigma above the background (drops with clouds, haze or bright sky)
+- **SNR**, **background**, **noise**: median star signal to noise ratio, background level and background noise
+- **score**: roundness / FWHM (higher is better)
+
+The best frame is logged after the list; `align.reference: Best` uses the same selection for the alignment reference.
+Note that the score only measures sharpness and roundness: frames rejected because of clouds or haze (low SNR or star count) can still have a good score.
+
+**Best Practices:**
+- **Use Good Calibration Frames** - Quality bias, dark, and flat frames make a huge difference; never use flats without bias frames or `calibrate.blackLevel`
+- **Quick Mode for Testing** - Set `quick: true` to process just 3 images while experimenting
+- **Check the Max File** - The stacked `max` file in `astro-process/stacked/` reveals alignment problems - look for elongated or streaky stars
+- **Default Settings Work Well** - The included enhancement pipeline handles most cases automatically
+- **Inspect Progress** - Each processing step saves intermediate files you can examine
+
+### Conditions Report
+
+Every `kimage-astro-process process` run writes `astro-process/aligned/frame-conditions.tsv`, a table (tab separated, opens in any spreadsheet) with one
+row for every input frame, also for the frames that are not stacked. With `quick: true` it only contains the processed frames.
+
+| Column | Meaning |
+|---|---|
+| `session` | Name of the session, empty without `sessions` |
+| `frame` | Name of the frame in all stages |
+| `observationTime` | `DATE-OBS` of the original FITS file, empty for other formats |
+| `background` | Sky brightness (0 to 1, the green or gray channel) of the calibrated frame, before `normalizeBackground` |
+| `noise`, `fwhm`, `roundness`, `starCount`, `snr` | Star quality, see [Quality Assessment & Tips](#quality-assessment--tips) |
+| `transparency` | Brightness of the stars relative to the reference frame, only with `stack.matchFrames`. `(estimated)` marks a frame with too few stars, which got the median of its session |
+| `weight` | Weight in the stack, the mean is 1. Empty if the frame is not stacked, and with `stack.perFrame` |
+| `status` | `reference`, `aligned`, `rejected` (by `align.reject`) or `failed` (could not be aligned) |
+| `reason` | Why the frame is not stacked |
+
+The columns from `background` to `snr` are empty if the configuration does not need the star quality: `align.reject.enabled: false`,
+`stack.weighting: None` and no `align.reference: Best`.
+
+The log shows a summary for each session, with the median transparency of the measured frames:
+```
+Session night1: 41 of 45 frames used, 3 rejected, 1 not aligned, median transparency 0.962, 71.8% of the total weight
+Session night2: 38 of 38 frames used, 0 rejected, 0 not aligned, median transparency 0.683, 28.2% of the total weight
+```
+
+How to read it (sorted by `observationTime`):
+- **`transparency` drops, `background` rises:** thin clouds or haze that are lit by the moon or the city.
+- **`transparency` drops slowly, `background` rises slowly:** the target sinks into thicker air.
+- **`background` rises, `transparency` stays the same:** moonlight or dawn. The noise rises, and `stack.weighting: Noise` lowers the weight.
+- **`fwhm` rises:** the focus drifts or the seeing gets worse. **`roundness` drops:** wind or tracking errors.
+- **A night with a small share of the weight** contributes little to the stack, but it does no harm if it is weighted.
+- **The reference has a `transparency` far below most others** (values above 1): choose a clearer frame with `align.referenceFile`.
+
+`background` and `noise` of frames with a different exposure time or gain cannot be compared directly.
 
 ## Commands
 
@@ -73,8 +542,11 @@ With [sessions](#sessions-configuration), `quickCount` images of every session a
 | `vignette [<flat directory>]` | Measure the vignette of the flat frames and print it as configuration for sessions without flats (see [Sessions without flats](#sessions-without-flats)) |
 | `archive [--dry-run] [--yes] [--force] [--no-intermediates] [--no-originals]` | Free disk space of a finished target: delete intermediate frames and compress the original FITS frames |
 
-Without a command, `process` is run. If there is no `kimage-astro-process.yaml` in the current directory, all commands
-except `init`, `version` and `archive` use the bundled `osc-broadband` workflow (without the detection of `init`).
+All commands are run as `kimage-astro-process <command>`. Running `kimage-astro-process` without a
+command is the same as `kimage-astro-process process`, so `process` can be left out for a plain run. Options need the command
+name: `kimage-astro-process --from-stacked` does not work, use `kimage-astro-process process --from-stacked`.
+If there is no `kimage-astro-process.yaml` in the current directory, all commands except `init`, `version` and `archive`
+use the bundled `osc-broadband` workflow (without the detection of `init`).
 
 ### Starting from the stacked result
 
@@ -98,17 +570,17 @@ Keep this file together with the stacked image.
 
 - Finished enhance steps are read from `astro-process/enhanced`. After changing the `enhance` settings delete this directory
   first, otherwise the old results are used.
-- A plain `process` always works from the original frames and recreates a missing `.json` of an existing stacked image
+- A plain `kimage-astro-process process` always works from the original frames and recreates a missing `.json` of an existing stacked image
   (this is also how to create it for a stack made by an earlier version).
 - If several stacked results exist, `--from-stacked` refuses until you name one.
 - Changing `align`, `stack` or `calibrate` settings has no effect with `--from-stacked`: to reprocess everything (for example
-  after updating the program), delete `astro-process/stacked` and `astro-process/enhanced` and run a plain `process`.
+  after updating the program), delete `astro-process/stacked` and `astro-process/enhanced` and run a plain `kimage-astro-process process`.
 - Changing `stack.autoCrop.minCoverage` is not applied: the stored crop rectangle is used (a warning is logged).
 - It does not work with `stack.perFrame`, which has no stacked result.
 
 ### Gallery
 
-To browse the results of all sessions in one place, `process` can copy the final images into a central gallery directory.
+To browse the results of all sessions in one place, `kimage-astro-process process` can copy the final images into a central gallery directory.
 It is configured once per user in `~/.kimage-astro-process/config.yaml` (not in the session's `kimage-astro-process.yaml`):
 
 ```yaml
@@ -143,9 +615,9 @@ output:
 - Only the images written by the current run are selected, so reruns after changing a branch list pick the new selection;
   the images of branches that were copied earlier stay in the gallery.
 - An image that you delete from the gallery is not copied again, not even when the session is processed again
-  (`process --from-stacked` after tuning a step). To get it back, delete its line in `.gallery-index.properties`.
+  (`kimage-astro-process process --from-stacked` after tuning a step). To get it back, delete its line in `.gallery-index.properties`.
 
-- At the end of every `process` run (also when all stages were skipped because their outputs exist) the images in
+- At the end of every `kimage-astro-process process` run (also when all stages were skipped because their outputs exist) the images in
   `annotate.annotatedOutputDirectory` are copied into the gallery directory, flat, without subdirectories.
   If the session has no annotated images (`annotate.enabled: false`), the images in `output.outputDirectory` are copied instead.
 - The additional themes of `annotate.decorate.colorThemes` (`M42_RGB_Paper.jpg`) are not copied.
@@ -158,7 +630,7 @@ output:
 
 ### Log files
 
-`process` writes everything it prints to the console also to a log file
+`kimage-astro-process process` writes everything it prints to the console also to a log file
 `astro-process/logs/kimage-astro-process_yyyyMMdd-HHmmss.log`.
 Every line in the file starts with a timestamp (`yyyy-MM-dd HH:mm:ss.SSS`).
 Errors that abort processing are logged with their stack trace.
@@ -174,120 +646,18 @@ With `performance.threads: 1` the frames are processed one after the other and t
 block markers. The normalize stage writes two blocks per frame (minimum background pass and normalization), because the
 two passes run one after the other over all frames.
 
-## `archive` Command
-
-`archive` frees disk space for a finished target. Run it in the target's working directory (it reads `kimage-astro-process.yaml`
-and fails with an error and a non-zero exit status if the file does not exist). It does two things, both by default:
-
-1. **Deletes the regenerable intermediate frames** in the configured `calibrate.calibratedOutputDirectory`,
-   `normalizeBackground.outputDirectory` and `align.alignedOutputDirectory`.
-2. **Compresses the original FITS frames in place** (`*.fit`/`*.fits` become `*.fit.gz`/`*.fits.gz`) in the configured
-   `format.inputDirectory` and the `calibrate` bias, dark, flat and darkflat directories. With
-   [sessions](#sessions-configuration) also in these directories of every session.
-
-```sh
-kimage-astro-process archive --dry-run   # show what would be done, change nothing
-kimage-astro-process archive             # show the plan, ask for confirmation, then archive
-kimage-astro-process archive --yes       # no confirmation (for scripts)
-```
-
-| Flag | Effect |
-|---|---|
-| `--dry-run` | Lists what would be deleted and compressed and the bytes it would free ("would free"). Changes nothing and asks no confirmation. The numbers equal those of a real run |
-| `--yes` | Skips the confirmation prompt |
-| `--force` | Deletes the intermediates even if the final-result guard refuses |
-| `--no-intermediates` | Does not delete the intermediate directories (only compress originals) |
-| `--no-originals` | Does not compress the original frames (only delete intermediates) |
-
-Without `--yes` the plan is shown and one line is read from standard input; only `y` or `yes` (any case) proceeds.
-Any other answer, or no standard input, aborts without changes and with a non-zero exit status.
-
-### What is deleted and what is kept
-
-- **Deleted:** image frames and their preview files (and `*.transform` and `*.match` files) in the calibrated, normalized and aligned directories;
-  empty directories are removed afterwards.
-- **Kept:** stacked (with its `.json` metadata), enhanced, annotated and output results, the reference plate solve, calibration masters,
-  `stars.yaml` (and any other non-image file, e.g. `frame-quality.tsv` and the [conditions report](#conditions-report)) in the aligned directory.
-- **Compressed:** only FITS files directly inside the configured frame directories. TIFF, PNG, JPEG, camera raw files,
-  files that are already `.gz` and files in subdirectories are left unchanged.
-
-After archiving, `process --from-stacked` re-runs the enhance steps from the kept stacked result (see "Starting from the stacked result"); a plain `process` recalibrates, aligns and stacks again from the original frames.
-
-Compressed frames are read directly by the pipeline like uncompressed ones (see `inputImageExtension` and gzip input support),
-so no restore step is needed.
-
-### Safety guarantees
-
-- Each `.gz` is written under a temporary name (`*.gz.tmp`), re-read and compared byte for byte with the original,
-  and only then renamed; the original is deleted last. A failed file keeps its original, is named in the report,
-  and the other files are still processed. A stale `*.gz.tmp` from an interrupted run is overwritten.
-- Only directories whose canonical path lies strictly inside the working directory are touched. Calibration directories in
-  parent directories (shared with other targets), absolute paths outside, and symbolic links leaving the working directory
-  are never modified. This also applies to a session outside the working directory. The report names these directories
-  (`SKIPPED: ...`); this is not an error. Directories configured as `.` or `..` are never deleted.
-- Original frames are never deleted without a verified compressed copy: if an output directory is the same as a directory with
-  original light or calibration frames, contains one or is inside one, nothing is deleted from it and the report names it
-  (`SKIPPED: ...`). Only the working directory itself may be the input directory and contain the output directories.
-- Guard: intermediates are deleted only if the configured output directory contains a file and the configured stacked
-  directory contains a file. Otherwise the message states what is missing and the intermediates are kept; the originals are
-  still compressed. Use `--force` to bypass the guard.
-- Missing directories are skipped. Running the command twice is harmless (the second run reports zero files).
-
-### Report and exit status
-
-One line per action with file count and bytes freed (compression: original minus compressed size), followed by a total.
-The exit status is 0 on success (including nothing to do) and non-zero on a missing configuration file, a refused guard,
-a declined confirmation, or any failed file.
-
 ## `init` Command
 
-`init` selects a workflow template, applies smart detection of your directory's files, and writes `kimage-astro-process.yaml`.
-
-### Workflow Templates
-
-Eight built-in workflow templates are available:
-
-| Workflow name | Best for |
-|---|---|
-| `osc-broadband` | OSC camera, broadband RGB targets (galaxies, nebulae) — **default** |
-| `osc-narrowband-ha-oiii` | OSC camera, two-band narrowband (HOO palette) |
-| `osc-narrowband-ha-oiii-sii` | OSC camera, three-band narrowband (SHO palette) |
-| `osc-narrowband-ha-oiii-starnet` | Like `osc-narrowband-ha-oiii`, but the stars are separated with StarNet++ (must be installed): small neutral stars, a stretch tuned to the nebula only, and a starless HOO output |
-| `osc-narrowband-ha-oiii-sii-starnet` | Like `osc-narrowband-ha-oiii-sii`, but the stars are separated with StarNet++ (must be installed): small neutral stars on a stretch tuned to the nebula only, and a starless SHO output |
-| `osc-small-object` | OSC camera, small objects — includes crop and drizzle steps |
-| `starless` | Separate star/nebulosity processing with recombination |
-| `mono-rgb` | Mono camera, pre-debayered RGB or luminance frames |
-
-Templates are extracted to a per-user directory on first use so you can inspect and copy them.
-
-### Choosing a Workflow
-
-**Step 1 — What camera type?**
-- **OSC (one-shot colour)** — single sensor capturing R, G, B via a Bayer filter → use any `osc-*` workflow
-- **Mono** — single-channel sensor with separate RGB filter exposures → use `mono-rgb`
-
-**Step 2 — What kind of target?**
-
-| If you are shooting… | Use |
-|---|---|
-| Galaxies, star clusters, emission nebulae under dark skies | `osc-broadband` ← default |
-| Narrowband with Ha + OIII filters (HOO palette) | `osc-narrowband-ha-oiii` |
-| Narrowband with Ha + OIII + SII filters (SHO palette) | `osc-narrowband-ha-oiii-sii` |
-| Narrowband with Ha + OIII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-starnet` |
-| Narrowband with Ha + OIII + SII filters, StarNet++ installed, want small stars and starless outputs | `osc-narrowband-ha-oiii-sii-starnet` |
-| A small/compact target and want 2× resolution via drizzle | `osc-small-object` |
-| Any target where you want to process stars and nebulosity independently | `starless` |
-
-**Not sure?** Start with `osc-broadband` — it handles most targets well. Switch any time by rerunning `init <name> --force`.
+`kimage-astro-process init` selects a workflow template, applies smart detection of your directory's files, and writes `kimage-astro-process.yaml`.
 
 ### `init` Flags
 
 | Flag | Effect |
 |---|---|
 | *(no arguments)* | Same as `--list`: lists the workflow templates and the usage, and writes nothing |
-| `<workflow-name>` | Generates a config based on the named template with smart detection applied (e.g. `init mono-rgb`) |
+| `<workflow-name>` | Generates a config based on the named template with smart detection applied (e.g. `kimage-astro-process init mono-rgb`) |
 | `--list` | Lists all available workflow templates and their descriptions, then exits without writing any config |
-| `--force` | Overwrites an existing `kimage-astro-process.yaml` (without this flag, `init <workflow-name>` refuses to overwrite) |
+| `--force` | Overwrites an existing `kimage-astro-process.yaml` (without this flag, `kimage-astro-process init <workflow-name>` refuses to overwrite) |
 
 Examples:
 ```sh
@@ -299,9 +669,33 @@ kimage-astro-process init --list                 # same as init without argument
 kimage-astro-process init osc-broadband --force  # regenerate config, overwriting any existing one
 ```
 
+### What `init` Detects
+
+`init` inspects your working directory before writing `kimage-astro-process.yaml`:
+
+| What | How it's detected | Result in config |
+|---|---|---|
+| **Input file extension** | Counts image files by extension; picks the most common | `format.inputImageExtension` |
+| **Light frame subdirectory** | Looks for a `light/` or `lights/` folder (any case) | `format.inputDirectory` |
+| **Calibration directories** | Checks for `bias/biases/`, `dark/darks/`, `flat/flats/`, `darkflat/darkflats/dark_flat/` (case-insensitive) in the working directory and, if not found there, in its two parent directories | `calibrate.*Directory` |
+| **Bayer pattern** | Reads `BAYERPAT` FITS header from the first light frame | `format.debayer.bayerPattern` |
+| **Debayer on/off** | Disabled for TIFF/PNG/JPEG (already RGB); disabled for 3-channel FITS | `format.debayer.enabled` |
+| **Target name** | Reads `OBJECT` FITS header from the first light frame | `annotate.decorate.title` |
+| **File name tokens** | All light frames have ASIAIR names (`Light_M 42_180.0s_Bin1_533MC_gain100_20261217-002810_144deg_-10.0C_0001`, rotation optional) | `format.filenameTokens.enabled`, `names` |
+
+The recognized directories are described in [Organizing Your Files](#organizing-your-files).
+
+With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{date}_{stackedCount}x_{calibration}` (followed by `_{branchName}` if the workflow has branches).
+
+**Dual-band filter hint.** `init` cannot read the filter from the files, so it also looks at the stars of the first light frame (debayered, not calibrated). With a dual-band (Ha/OIII) filter, blue and green record the same line, so the blue/green ratio is almost the same for every star while the red/green ratio still changes from star to star. Broadband stars change both. If the stars look like that and you chose a workflow that is not a narrowband one, `init` prints a hint to use `init osc-narrowband-ha-oiii --force` instead. It is only a hint, `init` never switches the workflow by itself, and it can be wrong (it needs at least 30 usable stars). Any problem reading the frame is ignored.
+
+Calibration is never explicitly disabled — the pipeline skips any calibration stage whose directory does not exist. If `init` writes a non-default directory name (e.g. `darkDirectory: darks`), it found that directory on disk; otherwise it writes the default name and the stage is silently skipped when that directory is absent.
+
+If the detection is wrong, just edit `kimage-astro-process.yaml` before running `kimage-astro-process process`. If `kimage-astro-process process` finds no light frames (wrong `format.inputImageExtension` or `format.inputDirectory`, or `init` run in the wrong directory) it stops with an error message and exit code 1.
+
 ### Custom Workflows
 
-Workflow templates are plain YAML files stored in a per-user directory. Running `init --list` prints the path; the default locations are:
+Workflow templates are plain YAML files stored in a per-user directory. Running `kimage-astro-process init --list` prints the path; the default locations are:
 
 | OS | Path |
 |---|---|
@@ -334,7 +728,7 @@ enhance:
 
 ### The Default Pipeline — `osc-broadband`
 
-Running `init osc-broadband` writes this pipeline (plus calibrate/align/stack sections filled in by smart detection). The enhancement steps are annotated below — these are the sections you will most often customise. The listing is shortened: only the first of the seven output branches is shown.
+Running `kimage-astro-process init osc-broadband` writes this pipeline (plus calibrate/align/stack sections filled in by smart detection). The enhancement steps are annotated below — these are the sections you will most often customise. The listing is shortened: only the first output branch is shown.
 
 ```yaml
 description: "OSC camera, broadband RGB targets (galaxies, nebulae)"
@@ -432,8 +826,7 @@ enhance:
       thresholding: Soft        # Soft preserves detail better than Hard
       thresholds: [0.01, 0.001] # one threshold per scale, from fine to coarse structures
 
-  # Every branch writes its own output file with a different colour treatment:
-  # RGB, Luminance Driven, OpponentColor, PopulationSplit, CinematicNebula, DustEnhancement, SynLRGB_Full
+  # Every branch writes its own output file with a different colour treatment
   branches:
     - name: "RGB"               # the colours unchanged
       steps:
@@ -441,7 +834,7 @@ enhance:
             red: { red: 1.0 }
             green: { green: 1.0 }
             blue: { blue: 1.0 }
-    # ... 6 more branches, delete the ones you do not need
+    # ... more branches, delete the ones you do not need
 
 annotate:
   enabled: true                 # Annotated copies with title, subtitle and a frame (markers and grid need platesolve)
@@ -455,80 +848,72 @@ output:
   outputImageExtensions: [tif, jpg, png]
 ```
 
-## What `init` Detects
+## `archive` Command
 
-`init` inspects your working directory before writing `kimage-astro-process.yaml`:
+`kimage-astro-process archive` frees disk space for a finished target. Run it in the target's working directory (it reads `kimage-astro-process.yaml`
+and fails with an error and a non-zero exit status if the file does not exist). It does two things, both by default:
 
-| What | How it's detected | Result in config |
-|---|---|---|
-| **Input file extension** | Counts image files by extension; picks the most common | `format.inputImageExtension` |
-| **Light frame subdirectory** | Looks for a `light/` or `lights/` folder (any case) | `format.inputDirectory` |
-| **Calibration directories** | Checks for `bias/biases/`, `dark/darks/`, `flat/flats/`, `darkflat/darkflats/dark_flat/` (case-insensitive) in the working directory and, if not found there, in its two parent directories | `calibrate.*Directory` |
-| **Bayer pattern** | Reads `BAYERPAT` FITS header from the first light frame | `format.debayer.bayerPattern` |
-| **Debayer on/off** | Disabled for TIFF/PNG/JPEG (already RGB); disabled for 3-channel FITS | `format.debayer.enabled` |
-| **Target name** | Reads `OBJECT` FITS header from the first light frame | `annotate.decorate.title` |
-| **File name tokens** | All light frames have ASIAIR names (`Light_M 42_180.0s_Bin1_533MC_gain100_20261217-002810_144deg_-10.0C_0001`, rotation optional) | `format.filenameTokens.enabled`, `names` |
+1. **Deletes the regenerable intermediate frames** in the configured `calibrate.calibratedOutputDirectory`,
+   `normalizeBackground.outputDirectory` and `align.alignedOutputDirectory`.
+2. **Compresses the original FITS frames in place** (`*.fit`/`*.fits` become `*.fit.gz`/`*.fits.gz`) in the configured
+   `format.inputDirectory` and the `calibrate` bias, dark, flat and darkflat directories. With
+   [sessions](#sessions-configuration) also in these directories of every session.
 
-**Standard layout.** `init` is built for this layout and recognizes only small variations of it:
-
-```
-<session>/
-  bias/  dark/  darkflat/  flat/      shared by all targets of the session (optional)
-  <target>/                           working directory: run init and process here
-    Light_*.fit                       light frames (or in a light/ subdirectory)
+```sh
+kimage-astro-process archive --dry-run   # show what would be done, change nothing
+kimage-astro-process archive             # show the plan, ask for confirmation, then archive
+kimage-astro-process archive --yes       # no confirmation (for scripts)
 ```
 
-The calibration directories may also be inside the target directory, or up to two levels above it (the nearest one wins). Aliases are the plural names and different case (`Flats`, `darks`). Anything else (dated folders such as `2024-08-10 Flat`, `Flat_OFF`) is not guessed: set `calibrate.*Directory` in the configuration yourself.
+| Flag | Effect |
+|---|---|
+| `--dry-run` | Lists what would be deleted and compressed and the bytes it would free ("would free"). Changes nothing and asks no confirmation. The numbers equal those of a real run |
+| `--yes` | Skips the confirmation prompt |
+| `--force` | Deletes the intermediates even if the final-result guard refuses |
+| `--no-intermediates` | Does not delete the intermediate directories (only compress originals) |
+| `--no-originals` | Does not compress the original frames (only delete intermediates) |
 
-With other file names the tokens stay disabled and `output.outputName` becomes `{firstInput}_{date}_{stackedCount}x_{calibration}` (followed by `_{branchName}` if the workflow has branches).
+Without `--yes` the plan is shown and one line is read from standard input; only `y` or `yes` (any case) proceeds.
+Any other answer, or no standard input, aborts without changes and with a non-zero exit status.
 
-**Dual-band filter hint.** `init` cannot read the filter from the files, so it also looks at the stars of the first light frame (debayered, not calibrated). With a dual-band (Ha/OIII) filter, blue and green record the same line, so the blue/green ratio is almost the same for every star while the red/green ratio still changes from star to star. Broadband stars change both. If the stars look like that and you chose a workflow that is not a narrowband one, `init` prints a hint to use `init osc-narrowband-ha-oiii --force` instead. It is only a hint, `init` never switches the workflow by itself, and it can be wrong (it needs at least 30 usable stars). Any problem reading the frame is ignored.
+### What is deleted and what is kept
 
-Calibration is never explicitly disabled — the pipeline skips any calibration stage whose directory does not exist. If `init` writes a non-default directory name (e.g. `darkDirectory: darks`), it found that directory on disk; otherwise it writes the default name and the stage is silently skipped when that directory is absent.
+- **Deleted:** image frames and their preview files (and `*.transform` and `*.match` files) in the calibrated, normalized and aligned directories;
+  empty directories are removed afterwards.
+- **Kept:** stacked (with its `.json` metadata), enhanced, annotated and output results, the reference plate solve, calibration masters,
+  `stars.yaml` (and any other non-image file, e.g. `frame-quality.tsv` and the [conditions report](#conditions-report)) in the aligned directory.
+- **Compressed:** only FITS files directly inside the configured frame directories. TIFF, PNG, JPEG, camera raw files,
+  files that are already `.gz` and files in subdirectories are left unchanged.
 
-If the detection is wrong, just edit `kimage-astro-process.yaml` before running `process`. If `process` finds no light frames (wrong `format.inputImageExtension` or `format.inputDirectory`, or `init` run in the wrong directory) it stops with an error message and exit code 1.
+After archiving, `kimage-astro-process process --from-stacked` re-runs the enhance steps from the kept stacked result (see [Starting from the stacked result](#starting-from-the-stacked-result)); a plain `kimage-astro-process process` recalibrates, aligns and stacks again from the original frames.
 
-## Basic Workflow
+Compressed frames are read directly by the pipeline like uncompressed ones (see `inputImageExtension` and gzip input support),
+so no restore step is needed.
 
-The typical astrophotography processing follows these steps:
+### Safety guarantees
 
-**1. Calibration** → Remove sensor noise and optical artifacts
+- Each `.gz` is written under a temporary name (`*.gz.tmp`), re-read and compared byte for byte with the original,
+  and only then renamed; the original is deleted last. A failed file keeps its original, is named in the report,
+  and the other files are still processed. A stale `*.gz.tmp` from an interrupted run is overwritten.
+- Only directories whose canonical path lies strictly inside the working directory are touched. Calibration directories in
+  parent directories (shared with other targets), absolute paths outside, and symbolic links leaving the working directory
+  are never modified. This also applies to a session outside the working directory. The report names these directories
+  (`SKIPPED: ...`); this is not an error. Directories configured as `.` or `..` are never deleted.
+- Original frames are never deleted without a verified compressed copy: if an output directory is the same as a directory with
+  original light or calibration frames, contains one or is inside one, nothing is deleted from it and the report names it
+  (`SKIPPED: ...`). Only the working directory itself may be the input directory and contain the output directories.
+- Guard: intermediates are deleted only if the configured output directory contains a file and the configured stacked
+  directory contains a file. Otherwise the message states what is missing and the intermediates are kept; the originals are
+  still compressed. Use `--force` to bypass the guard.
+- Missing directories are skipped. Running the command twice is harmless (the second run reports zero files).
 
-**2. Alignment** → Align images using star positions
+### Report and exit status
 
-**3. Stacking** → Combine images to reduce noise
+One line per action with file count and bytes freed (compression: original minus compressed size), followed by a total.
+The exit status is 0 on success (including nothing to do) and non-zero on a missing configuration file, a refused guard,
+a declined confirmation, or any failed file.
 
-**4. Enhancement** → Stretch, balance, and enhance the final image
-
-### Directory Structure
-Organize your files like this:
-```
-your-project/
-├── *.fit                       # Light frames (your main images)
-├── bias/*.fit                  # Bias frames (optional)
-├── dark/*.fit                  # Dark frames (optional)
-├── darkflat/*.fit              # Dark flat frames (optional)
-├── flat/*.fit                  # Flat frames (optional)
-└── kimage-astro-process.yaml   # Configuration file (created by init)
-```
-
-`init` also recognises these common variants automatically:
-- Light frames in a `light/` or `lights/` subdirectory (any capitalisation)
-- Folders with several image formats: only the most frequent format counts as light frames (thumbnails ending in `_thn`, like the `*_thn.jpg` of ASIAIR, and a few stray images are ignored); with as many files of two formats FITS and raw formats win over `tif`, `png` and `jpg`
-- Calibration directories named `biases/`, `darks/`, `flats/`, `darkflats/`, `dark_flat/`, `dark_flats/` (case-insensitive)
-
-## Essential Configuration
-
-The most important settings you might want to change:
-
-### Input/Output Formats
-```yaml
-format:
-  inputImageExtension: "fit"    # Your image format (fit, tif, jpg, etc.)
-  inputDirectory: "."           # Where your light frames are located, relative to the working directory
-```
-
-### Several Nights of One Target
+## Several Nights of One Target
 List the nights in `sessions` to stack them into one image. Every night is calibrated with its own calibration frames, then all
 frames are aligned to one reference and stacked together:
 
@@ -554,13 +939,13 @@ sessions:
 align:
   referenceFile: "night1_Light_0001"   # Recommended: keeps the framing when you add a night
 ```
-`stars` lists the frames of all nights before a long run, and `quick: true` tests the configuration with a few frames of every night.
+`kimage-astro-process stars` lists the frames of all nights before a long run, and `quick: true` tests the configuration with a few frames of every night.
 
 After the run, the log shows how much every night contributed, see [Conditions Report](#conditions-report).
 
 See [Sessions Configuration](#sessions-configuration) for all settings.
 
-#### Different exposure times
+### Different exposure times
 
 Put frames of different exposure times into separate directories and list each as its own session, also if they are from the
 same night. Every session then uses darks of its own exposure time, and [frame rejection](#frame-rejection) compares the star
@@ -585,7 +970,7 @@ stack:
 Do not stack different exposure times without `matchFrames.scale`: their stars and nebulae have a different brightness. See
 [Stacking Configuration](#stacking-configuration).
 
-#### Recommended settings for long runs
+### Recommended settings for long runs
 
 The default algorithm is the median. It cannot use weights, so for more than about 20 frames an average with outlier rejection is
 better, but only together with `matchFrames.scale`: without matching, the rejection takes the clear frames of a cloudy night or the
@@ -599,7 +984,7 @@ sessions:
     directory: "2026-12-05"
 
 align:
-  referenceFile: "night1_Light_0001"      # A clear frame with a weak gradient, see the stars command
+  referenceFile: "night1_Light_0001"      # A clear frame with a weak gradient, see the `kimage-astro-process stars` command
 
 stack:
   algorithm: WinsorizedSigmaClipAverage
@@ -611,7 +996,7 @@ stack:
     enabled: true                         # Removes the borders that not all nights cover
 ```
 
-- **Pinned reference:** run `stars` first and set a good frame as `referenceFile`. With `reference: Best` a new night can change the
+- **Pinned reference:** run `kimage-astro-process stars` first and set a good frame as `referenceFile`. With `reference: Best` a new night can change the
   reference, and then all frames are aligned again.
 - **Test first:** a run with `quick: true` shows in `alignment-report.tsv` if every night can be aligned.
 - **Temporary space:** 500 color frames of 24 megapixels need about 144 GB, 500 frames of 9 megapixels about 54 GB. With
@@ -631,54 +1016,7 @@ stack:
   - Compared with the same average without matching and weights, some values were up to 1 % worse: the roundness of the stars (2 of 6 sets),
     the star size and the signal to noise ratio of the target (M104). The signal to noise ratio of the stars was 4 to 102 % better.
 
-### Calibration Frames
-```yaml
-calibrate:
-  biasDirectory: "bias"         # Bias frames location
-  darkDirectory: "dark"         # Dark frames location
-  flatDirectory: "flat"         # Flat frames location
-```
-
-### Alignment Quality
-```yaml
-align:
-  starThreshold: 0.2            # Lower = more stars detected (0.1-0.5)
-  maxStars: 100                 # More stars = better alignment
-  positionTolerance: 2.0        # Pixel tolerance for alignment
-  resampling: Lanczos3          # Bilinear, Bicubic or Lanczos3 (sharpest stars)
-```
-
-### Frame Rejection
-Frames with clouds, bad seeing, focus drift, wind or tracking errors are rejected before alignment (enabled by default).
-The limits are relative to the median of the frames, so they adapt to the optics, seeing and sampling:
-```yaml
-align:
-  reject:
-    enabled: true
-    maxFwhmRatio: 1.8           # Reject frames with FWHM > 1.8 x median FWHM (soft stars)
-    minRoundnessRatio: 0.8      # Reject frames with roundness < 0.8 x median roundness (trailed stars)
-    minStarCountRatio: 0.5      # Reject frames with fewer than 50% of the median star count (clouds, haze)
-    minSnrRatio: 0.5            # Reject frames with a star SNR below 50% of the median SNR (clouds, haze, bright sky)
-```
-Run `kimage-astro-process stars` to see which frames would be rejected and why.
-During `process` the log lists all frames sorted by score, each rated `pass` or `REJECTED: <reason>`.
-The calibrated preview image of a rejected frame is renamed to `<name>_preview_REJECTED.jpg`
-(and back to `<name>_preview.jpg` if a later run accepts it), so the rejected frames can be checked visually
-in `astro-process/calibrated/` by sorting or searching for `REJECTED`.
-Only put frames of the same target, filter and exposure time into one session, otherwise a whole group may be rejected
-(e.g. the short exposures for having fewer stars). See [Different exposure times](#different-exposure-times).
-
-With [sessions](#sessions-configuration) the limits are compared with different medians:
-- **Star count and SNR** with the median of the session of the frame. They depend on the sky of the night, so a moonlit night
-  is not rejected because another night was darker, and a cloudy frame is compared with the other frames of its night.
-- **FWHM and roundness** with the median of all frames, because soft or trailed stars blur the stacked image.
-  A whole night with much softer stars can be rejected; increase `maxFwhmRatio` to keep it.
-- The frames of a session with fewer than 3 frames are always compared with the median of all frames.
-
-The reason states the median that was used, e.g. `SNR 8.0 < 50% of median SNR 20.0 of session night2` or
-`FWHM 6.10 > 1.80 x median FWHM 3.00 of all frames`.
-
-### Drizzle Stacking (Advanced)
+## Drizzle Stacking (Advanced)
 
 Drizzle recovers resolution beyond the Nyquist limit when your frames have sub-pixel dithering between exposures. Instead of stacking pre-aligned images on a shared grid, each input pixel is forward-projected onto a supersampled output grid, distributing its flux proportionally across the output pixels it overlaps.
 
@@ -730,290 +1068,6 @@ Without rejection (`rejection: None`, the default), every input pixel contribute
 Use `crop` to drizzle only a sub-region instead of the full frame — useful for focusing on a specific object, reducing memory use, or avoiding noisy edges. Coordinates are in reference-frame pixels (the aligned coordinate system, before scale is applied). The output image size will be `width × scale` by `height × scale`.
 
 > **Note:** Drizzle is only effective when frames are dithered. Without dithering, use Median or a sigma-clipping algorithm instead.
-
-### Enhancement Steps (Advanced)
-Enhancement uses a flexible step-by-step approach. Common steps include:
-
-- **rotate** - Rotate the image
-- **crop** - Remove unwanted edges
-- **scale** - Resize the image by a uniform scale factor
-- **whitebalance** - Color correction
-- **autoStretch** - Automatic STF stretch (luminance-based, PixInsight-compatible)
-- **edge** - Edge detection/enhancement (Sobel, Laplacian, etc.)
-- **linearPercentile** - Histogram stretching
-- **arcsinh** - Hyperbolic arcsine stretch (preserves star colour)
-- **generalizedHyperbolicStretch** - Generalized Hyperbolic Stretch (state-of-the-art parametric stretch with precise control)
-- **sigmoid** - S-curve contrast enhancement
-- **reduceNoise** - Noise reduction (multi-scale median wavelet)
-- **tgvDenoise** - TGV2 denoising (Total Generalized Variation, edge-preserving)
-- **deconvolve** - Richardson-Lucy deconvolution (restores resolution)
-- **highDynamicRange** - HDR processing
-
-The default configuration includes a sophisticated pipeline that works well for most images.
-
-### Output Formats
-```yaml
-output:
-  outputImageExtensions:      # Choose your output formats
-    - "tif"                   # Best quality
-    - "jpg"                   # For sharing
-    - "png"                   # For web use
-```
-
-## Common Issues & Solutions
-
-### Image Format Problems
-
-**Problem: Using TIFF files instead of FITS**
-```yaml
-format:
-  inputImageExtension: "tif"
-```
-
-**Problem: Want different output formats**
-```yaml
-output:
-  outputImageExtensions:
-    - "tif"    # Highest quality for further processing
-    - "jpg"    # For sharing/web
-```
-
-### Filename Token Problems
-
-**Problem: Want to extract metadata from filenames for organized output**
-
-If your image filenames contain structured information (like `M42_300s_ISO800_2024-01-15_001.fit`), you can extract this into tokens for use in output naming.
-
-**Enable filename tokens and define the structure:**
-```yaml
-format:
-  filenameTokens:
-    enabled: true
-    separator: "_"           # Character that separates tokens in your filenames
-    names:                   # Token names in the same order as they appear in filenames
-      - targetName           # M42
-      - exposureTime         # 300s
-      - iso                  # ISO800
-      - dateTime             # 2024-01-15
-      - sequenceNumber       # 001
-```
-
-**Use tokens in output naming:**
-```yaml
-output:
-  outputName: "{targetName}_{date}_{stackedCount}x{exposureTime}_{iso}_processed"
-  # This creates: M42_2024-01-15_15x300s_ISO800_processed.tif
-```
-
-**Common filename token patterns:**
-- **Basic:** `target_exposure_iso_sequence` → `M42_300s_ISO800_001.fit`
-- **Detailed:** `target_exp_bin_camera_iso_date_temp_seq` → `M42_300s_1x1_ASI294MC_ISO800_20240115_-10C_001.fit`
-- **Simple:** `target_sequence` → `M42_001.fit`
-
-**Troubleshooting tokens:**
-- **Error "Wrong number of tokens":** Make sure your `names` list has exactly the same number of items as tokens in your filename when split by the separator
-- **Missing separator:** If filenames use different separators (like `-` or `.`), update the `separator` field
-- **Inconsistent filenames:** All image files must follow the same naming pattern
-
-### Alignment Issues
-
-**Problem: No stars detected for alignment**
-- Lower the `starThreshold` (try 0.1)
-- Check if images need debayering first
-- Make sure images aren't completely over/under exposed
-
-**Problem: Images don't align properly**
-```yaml
-align:
-  starThreshold: 0.1         # Detect more stars
-  maxStars: 200              # Use more stars for alignment
-  positionTolerance: 5.0     # Allow more tolerance
-```
-- Also check the stacked `max` file for elongated/streaky stars
-
-### Final Image Brightness
-
-How to change the brightness depends on the stretch that your configuration uses.
-
-**`highDynamicRange` with `skyTarget` and `finalSky`** (`osc-broadband`, `osc-small-object`, `mono-rgb` and the `osc-narrowband-ha-oiii-sii` workflows):
-the settings of the exposures are calculated, so changing `autoStretch.targetBackground` has no effect. Change these values of the existing step instead:
-```yaml
-  - highDynamicRange:
-      skyTarget: 0.12           # brightness of the exposures, higher shows more of the faint outer parts
-      darkObjectTarget: 0.25
-      finalSky: 0.02            # raise for a brighter sky
-      finalObject: 0.85         # raise for brighter objects
-      finalGamma: 1.35          # lower for brighter mid-tones, raise for darker ones
-```
-
-**`targetStretch`** (the `osc-narrowband-ha-oiii` workflows): raise `targetBackground` for a brighter sky, lower `targetHighlight` if bright cores are blown out.
-
-**`autoStretch` without `skyTarget`** (`starless` and own configurations): `targetBackground` is where the sky background lands
-on a 0–1 scale. The typical range is 0.05 (dark) to 0.3 (bright), the default is 0.1. Following `sigmoid` steps change the brightness further.
-
-Delete `astro-process/enhanced` before running `process` again.
-
-### Performance Issues
-
-**Problem: Processing too slow**
-
-- Enable quick mode: `quick: true, quickCount: 3`
-- Reduce `maxStars` to 50
-- Calibration, background normalization, alignment and the star quality analysis process several frames at the same time.
-  Check the line `Processing frames with N threads (...)` in the log: if it says `limited by memory` give the program
-  more memory (see below) to use more cores. If the disk is slow, more threads do not help.
-
-**Problem: `WARNING: Processing frames with N threads (limited by memory, M wanted)`**
-
-Every frame in flight needs several copies of the image in memory (alignment needs the most, 24 copies counted: 17 measured plus headroom for the garbage collector, because the
-star finding auto stretch boxes every pixel). The default heap of the JVM is a quarter of the physical memory. Raise it with
-the environment variable `JAVA_OPTS` of the start script (`KIMAGE_ASTRO_PROCESS_OPTS` works too):
-```sh
-JAVA_OPTS=-Xmx24g kimage-astro-process process
-```
-Use `performance.threads: 1` to go back to one frame at a time if the machine runs out of memory anyway.
-The enhancement of `stack.perFrame` (one enhancement per aligned frame) is not parallelised, only the calibrate, normalize and align stages before it.
-
-**Problem: Stacking runs out of disk space in system temp**
-
-Stacking writes memory-mapped temp files. For large frame counts, these can be tens of gigabytes. Redirect them to a drive with more space:
-```yaml
-stack:
-  tempDir: "/data/tmp"          # Linux/macOS — drizzle also uses this path
-  # tempDir: "D:/tmp"           # Windows
-```
-
-**Problem: No disk space to spare — use tile-based stacking**
-
-Set `maxDiskSpaceBytes: 0` to process row-by-row without any temp files. Each image is loaded from disk once per row strip, so it's slower but requires zero additional disk space:
-```yaml
-stack:
-  maxDiskSpaceBytes: 0          # tile-based, no disk usage
-```
-
-Or set a specific limit (e.g. 4 GB) and let the pipeline decide automatically:
-```yaml
-stack:
-  maxDiskSpaceBytes: 4GB        # or 4000000000
-```
-
-**Problem: Need to redo processing steps**
-
-- Delete intermediate files and rerun:
-```sh
-# To redo just enhancement onward (most common)
-rm -rf astro-process/enhanced
-kimage-astro-process process
-
-# To redo everything from stacking onward
-rm -rf astro-process/stacked
-kimage-astro-process process
-
-# To redo everything from alignment onward
-rm -rf astro-process/aligned
-kimage-astro-process process
-```
-
-The software automatically skips steps where output files already exist, so deleting specific directories forces those steps to be redone with your new settings.
-
-**What a later run repeats**
-
-- **New or changed frames:** a frame is calibrated, normalized or aligned again if its file is missing or older than the file
-  of the previous stage. So after adding frames only the new frames are processed, and then the stack is repeated. To calibrate
-  one frame again, delete its file in `astro-process/calibrated`. A changed *input* file is not detected.
-- **Reference frame:** if the reference changes, all frames are aligned again. With `align.reference: Best`, or if a new
-  frame sorts before the first one, adding frames can change it. Set `align.referenceFile` to avoid this.
-- **Master frames:** if a bias, dark, darkflat or flat master is newer than the calibrated frames, they are all processed again.
-  With `sessions` only the frames of the sessions that use this master are processed again.
-- **Background level:** the common level is kept in `astro-process/normalized/minBackground.yaml` and also used for frames that
-  are added later. If you delete it, it is determined again and all frames are normalized again.
-- **Stack settings:** if `stack.algorithm`, `weighting`, `matchFrames`, `kappa`, `iterations`, `precision` or `drizzle` change, the stack is
-  repeated from the existing aligned frames. The settings and frames of the stack are stored in
-  `astro-process/stacked/stack-settings.txt`. A stack of an older version without this file is reused,
-  except if `matchFrames` is enabled.
-- **Brightness of the frames:** with `stack.matchFrames` the measurement of a frame is stored in `astro-process/aligned/<frame>.match`.
-  It is repeated only if the frame, the reference frame or a setting of `matchFrames` changed.
-- **Interrupted runs:** start `process` again, it continues with the frames that are not finished.
-- Changed `calibrate` and `normalizeBackground` settings are not detected: delete the directory of the stage.
-
-### Conditions Report
-
-Every `process` run writes `astro-process/aligned/frame-conditions.tsv`, a table (tab separated, opens in any spreadsheet) with one
-row for every input frame, also for the frames that are not stacked. With `quick: true` it only contains the processed frames.
-
-| Column | Meaning |
-|---|---|
-| `session` | Name of the session, empty without `sessions` |
-| `frame` | Name of the frame in all stages |
-| `observationTime` | `DATE-OBS` of the original FITS file, empty for other formats |
-| `background` | Sky brightness (0 to 1, the green or gray channel) of the calibrated frame, before `normalizeBackground` |
-| `noise`, `fwhm`, `roundness`, `starCount`, `snr` | Star quality, see [Quality Assessment & Tips](#quality-assessment--tips) |
-| `transparency` | Brightness of the stars relative to the reference frame, only with `stack.matchFrames`. `(estimated)` marks a frame with too few stars, which got the median of its session |
-| `weight` | Weight in the stack, the mean is 1. Empty if the frame is not stacked, and with `stack.perFrame` |
-| `status` | `reference`, `aligned`, `rejected` (by `align.reject`) or `failed` (could not be aligned) |
-| `reason` | Why the frame is not stacked |
-
-The columns from `background` to `snr` are empty if the configuration does not need the star quality: `align.reject.enabled: false`,
-`stack.weighting: None` and no `align.reference: Best`.
-
-The log shows a summary for each session, with the median transparency of the measured frames:
-```
-Session night1: 41 of 45 frames used, 3 rejected, 1 not aligned, median transparency 0.962, 71.8% of the total weight
-Session night2: 38 of 38 frames used, 0 rejected, 0 not aligned, median transparency 0.683, 28.2% of the total weight
-```
-
-How to read it (sorted by `observationTime`):
-- **`transparency` drops, `background` rises:** thin clouds or haze that are lit by the moon or the city.
-- **`transparency` drops slowly, `background` rises slowly:** the target sinks into thicker air.
-- **`background` rises, `transparency` stays the same:** moonlight or dawn. The noise rises, and `stack.weighting: Noise` lowers the weight.
-- **`fwhm` rises:** the focus drifts or the seeing gets worse. **`roundness` drops:** wind or tracking errors.
-- **A night with a small share of the weight** contributes little to the stack, but it does no harm if it is weighted.
-- **The reference has a `transparency` far below most others** (values above 1): choose a clearer frame with `align.referenceFile`.
-
-`background` and `noise` of frames with a different exposure time or gain cannot be compared directly.
-
-### Quality Assessment & Tips
-
-**Evaluate your images before processing:**
-```sh
-kimage-astro-process stars
-```
-The frames are listed sorted by descending score, with the rating `pass` or `REJECTED: <reason>`. Example:
-```
- 1. light001 : score 0.2761, FWHM 3.28 px, roundness 0.91, 5148 stars, SNR 454.0  pass
- 2. light042 : score 0.1200, FWHM 6.50 px, roundness 0.80, 6012 stars, SNR 380.0  REJECTED: FWHM 6.50 > 1.80 x median FWHM 3.46
-```
-With `sessions` the frames of all sessions are ranked together. The name can be used for `align.referenceFile`, followed by the session:
-```
- 1. night1_light001  session night1 : score 0.2761, FWHM 3.28 px, roundness 0.91, 5148 stars, SNR 454.0  pass
-```
-The star quality is measured on the linear data (the green pixels if `format.debayer` is enabled).
-- **FWHM**: median full width at half maximum of the 100 brightest isolated, unsaturated stars, in pixels (lower = sharper)
-- **roundness**: median ratio of minor to major star axis (1.0 = round, lower = elongated by tracking errors or wind)
-- **stars**: number of stars at least 5 sigma above the background (drops with clouds, haze or bright sky)
-- **SNR**, **background**, **noise**: median star signal to noise ratio, background level and background noise
-- **score**: roundness / FWHM (higher is better)
-
-The best frame is logged after the list; `align.reference: Best` uses the same selection for the alignment reference.
-Note that the score only measures sharpness and roundness: frames rejected because of clouds or haze (low SNR or star count) can still have a good score.
-
-**Best Practices:**
-- **Use Good Calibration Frames** - Quality bias, dark, and flat frames make a huge difference; never use flats without bias frames or `calibrate.blackLevel`
-- **Quick Mode for Testing** - Set `quick: true` to process just 3 images while experimenting
-- **Check the Max File** - The stacked `max` file in `astro-process/stacked/` reveals alignment problems - look for elongated or streaky stars
-- **Default Settings Work Well** - The included enhancement pipeline handles most cases automatically
-- **Inspect Progress** - Each processing step saves intermediate files you can examine
-
-## How It Works
-
-The software automatically handles these steps:
-1. **Calibration** - Subtracts bias and dark current; divides by the normalized (darkflat- or bias-subtracted) flat, or by a measured vignette curve
-2. **Alignment** - Uses star positions to align all images
-3. **Stacking** - Combines aligned images (reduces noise)
-4. **Enhancement** - Applies contrast stretching, noise reduction, color balance
-
-With `mosaic.enabled` the steps 1 to 3 run for every panel on its own, then the panels are placed on the sky and stitched into one image
-before the enhancement, see [Mosaic Configuration](#mosaic-configuration).
 
 ## Pipeline Variants
 
@@ -1569,7 +1623,7 @@ For power users, the software also supports:
 - **Drizzle Stacking** - Recover resolution beyond the native pixel scale from dithered frames
 
 <details>
-<summary>Click to see full configuration reference</summary>
+<summary><b>Complete configuration reference</b>: all settings with their defaults, mosaics, plate solving, annotation and every enhancement step (click to open)</summary>
 
 ## Complete Configuration Reference
 
@@ -1626,7 +1680,13 @@ The log states the number of threads and what limited it.
 The installed start script sets no `-Xmx`, so the JVM default of a quarter of the physical memory applies.
 Give the program more memory with the environment variable `JAVA_OPTS` (`KIMAGE_ASTRO_PROCESS_OPTS` works too), for example:
 ```sh
+# Linux, macOS, Git Bash
 JAVA_OPTS=-Xmx24g kimage-astro-process process
+```
+```powershell
+# Windows PowerShell (stays set until the window is closed)
+$env:JAVA_OPTS = "-Xmx24g"
+kimage-astro-process process
 ```
 
 ### Target Configuration
@@ -1752,7 +1812,7 @@ sessions:                       # null = no sessions (default)
   prefix in `astro-process/calibrated`, `normalized` and `aligned` are not used anymore and can be deleted.
 - **Errors:** the run stops before anything is calibrated if a directory is missing or has no light frames, or if a name is used
   twice or contains characters that are not allowed in file names.
-- **Commands:** `stars` lists the frames of all sessions with their session, `quick` processes `quickCount` frames of every session,
+- **Commands:** `kimage-astro-process stars` lists the frames of all sessions with their session, `quick` processes `quickCount` frames of every session,
   and [`archive`](#archive-command) compresses the light and calibration frames of all sessions inside the working directory.
 - **Rejected frames:** star count and SNR are compared with the median of the night, FWHM and roundness with the median of all
   nights, see [Frame Rejection](#frame-rejection).
@@ -1851,7 +1911,7 @@ mosaic:
   also set to black, to hide the seam of the outermost pixels.
 - **Older stitched images:** a stitched image without a mask file (stitched before version 5.8.0) is still enhanced correctly: pixels that
   are exactly 0 in all channels are taken as uncovered, and no new stitch is needed. Only `mosaic_stacked_<N>` files get this fallback,
-  other files given to `process --from-stacked` are treated as before. The log says where the mask came from
+  other files given to `kimage-astro-process process --from-stacked` are treated as before. The log says where the mask came from
   ("The coverage mask was loaded from ..." or "... was derived from black pixels ..."). The enhanced results in `astro-process/enhanced`
   do not notice a change of the mask source: delete that directory to enhance an old mosaic again.
 - **Restrictions:** `mosaic` cannot be combined with `sessions` or `stack.perFrame`. A panel is one directory, several nights of a panel are not supported yet.
@@ -1862,12 +1922,12 @@ mosaic:
 
 | Command | With `mosaic.enabled: true` |
 |---------|-----------------------------|
-| `process` | Works. A rerun skips unchanged panels, see **Reruns**. |
-| `process --from-stacked` | Works on the stitched image `mosaic_stacked_<N>` and runs only `enhance`, `annotate` and `output`. |
-| `process` with `quick: true` | Every panel uses its first `quickCount` frames, all panels are still stacked and stitched. |
+| `kimage-astro-process process` | Works. A rerun skips unchanged panels, see **Reruns**. |
+| `kimage-astro-process process --from-stacked` | Works on the stitched image `mosaic_stacked_<N>` and runs only `enhance`, `annotate` and `output`. |
+| `kimage-astro-process process` with `quick: true` | Every panel uses its first `quickCount` frames, all panels are still stacked and stitched. |
 | `vignette` | Works as before: it measures the flats. The frames of the panels are measured with `calibrate.vignette.fromLights`. |
-| `stars` | **Not supported:** it looks for frames in `format.inputDirectory` itself, finds none and prints an empty list. |
-| `archive` | **Not supported:** it does not look into the panel directories and frees nothing. Archive the panels by hand. |
+| `kimage-astro-process stars` | **Not supported:** it looks for frames in `format.inputDirectory` itself, finds none and prints an empty list. |
+| `kimage-astro-process archive` | **Not supported:** it does not look into the panel directories and frees nothing. Archive the panels by hand. |
 
 #### Known limitations of mosaics
 
@@ -1962,7 +2022,7 @@ the value if it finds bias frames. (In a program that shows 16 bit values, divid
 The vignette of a telescope and camera hardly changes, so it can be measured once and used for sessions without flats:
 
 1. In a directory with a `flat` and a `bias` directory (taken with the same telescope, reducer and camera), run
-   `kimage-astro-process vignette`, or `kimage-astro-process vignette <flat directory>`. Like `process` it stores the master frames in
+   `kimage-astro-process vignette`, or `kimage-astro-process vignette <flat directory>`. Like `kimage-astro-process process` it stores the master frames in
    these directories.
 2. Copy the printed `calibrate` section into the `kimage-astro-process.yaml` of the session without flats:
 
@@ -2060,7 +2120,7 @@ align:
 ```
 
 All frames are aligned to the reference frame, so it defines the geometry of the stacked image, and it is the frame
-that is plate solved. With `reference: Best` the star quality of all frames is analyzed (see `stars` command) and the
+that is plate solved. With `reference: Best` the star quality of all frames is analyzed (see `kimage-astro-process stars` command) and the
 frame with the best score (round and sharp stars) is used, considering only frames with at least half the star count of
 the frame with the most stars (fewer stars usually means clouds or haze).
 The selected reference is remembered in `astro-process/aligned/reference.txt`; if the reference changes, all frames are aligned again.
@@ -2561,7 +2621,7 @@ annotate:
   and have no own `.wcs` file (it is the same as the one of the first theme).
 - The `draw` steps are the same in all versions, so a white `draw` text is not visible on the margin of `Paper`.
 - A theme that is listed twice stops the processing at the start. The files of a theme that you remove from the list are not deleted.
-- To add a theme to a finished session run `process --from-stacked`.
+- To add a theme to a finished session run `kimage-astro-process process --from-stacked`.
 
 `annotate.decorate.colors` replaces single colors of the theme. All keys are optional, the others keep the color of the theme.
 This example shows all keys with the colors of `Aurora`:
@@ -2658,8 +2718,8 @@ annotate:
 - **Exposure time:** FITS `EXPTIME` or `EXPOSURE`, or else a part of the file name such as `180.0s` or `500ms`.
 - **Nights:** frames that are more than 6 hours apart belong to different nights. A night has the date of its first frame.
   If the time of any frame is unknown, the first and the last date are used.
-- **Changing only the texts:** run `process --from-stacked`. For a stack made before version 5.11.0 the values come from the names of the
-  frames, and the last date can be one day late; run a normal `process` once to correct it.
+- **Changing only the texts:** run `kimage-astro-process process --from-stacked`. For a stack made before version 5.11.0 the values come from the names of the
+  frames, and the last date can be one day late; run a normal `kimage-astro-process process` once to correct it.
 
 Annotations show some values in a tidier form, the file names use the unchanged values:
 
@@ -3084,13 +3144,4 @@ The enhancement pipeline supports these step types (use exactly one per step):
 
 ---
 
-**Ready to process your first images?** Just run:
-```sh
-cd /your/images/directory
-kimage-astro-process init            # lists the workflows
-kimage-astro-process init osc-broadband
-kimage-astro-process process
-```
-
-That's it! Your enhanced astrophotography images will be waiting in `astro-process/output/`.
-
+Questions or problems? Please open an [issue](https://github.com/eobermuhlner/kimage-core/issues).
