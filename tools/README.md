@@ -35,6 +35,16 @@ Measures linear stacks of the same aligned frames, for example of different stac
 The first stack is the baseline of the `rel_*` values. The definitions are in the docstring of the script. The same input always
 gives the same numbers.
 
+## Images of the enhancement steps (`docs/images/enhance_*`)
+
+    ./gradlew installDist
+    pip install numpy tifffile Pillow
+    python tools/enhance_images.py
+
+Runs the program on the small linear crops in `tools/enhance/*.tif` (photos © Eric Obermühlner), so the full image sets are not needed.
+It takes about half a minute. Only regenerate the images when the output changes visibly, and look at all of them before committing.
+If settings in the script change, update the captions in `docs/enhancement-steps.md`.
+
 ## Photos of the README (`docs/images/readme_*.jpg`)
 
     pip install numpy tifffile Pillow

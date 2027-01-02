@@ -241,6 +241,9 @@ The enhancement pipeline supports these step types (use exactly one per step):
   - linearPercentile: { minPercentile: 0.0001, maxPercentile: 0.9999 }
   ```
 
+  ![Without white balance, with type Global and with type Stars](images/enhance_whitebalance.jpg)
+  *Galaxy M33 with the histograms of red, green and blue (white where all three overlap). Without white balance the three peaks are apart and the image is green. `Global` makes the sky neutral, but the galaxy stays greenish. `Stars` also corrects the galaxy.*
+
   The average star is assumed to be neutral: a hot star stays bluish and a cool star reddish, but the color of a field that is
   dominated by a young blue cluster or by stars reddened by dust is pulled towards neutral.
   Galaxies and nebulae are corrected with the same gains as the stars.
@@ -313,7 +316,13 @@ The enhancement pipeline supports these step types (use exactly one per step):
   ```
 
 - **`removeGreenNoise`** - Remove the green cast and green noise of color cameras (SCNR, average neutral): green above the average of red and blue is reduced to that average. Parameter: `amount` (0.0–1.0, default 1.0). Apply after white balance, usually after stretching. Requires a color image. It also affects really green-dominated pixels, such as the OIII signal of some narrowband palettes.
+
+  ![Recorded colors, synthetic SHO palette, and the palette after removeGreenNoise](images/enhance_palettes.jpg)
+  *Eagle Nebula. `remapChannels` puts the red channel into red and green, which gives yellow-green. `removeGreenNoise` limits the green and leaves the typical gold.*
 - **`saturation`** - Change the color saturation while keeping luminance and hue. Parameter: `factor` (0.0 = gray, 1.0 = unchanged, default 1.0; try 1.2–1.8). Colors that would clip are only saturated up to the limit. Apply after stretching. Requires a color image.
+
+  ![Saturation factor 1.0, 1.5 and 3.0](images/enhance_saturation.jpg)
+  *Eagle Nebula with an Ha + OIII filter. With `factor: 3.0` the red is clipped (the bar at the right end of the histogram) and details are lost.*
 
   ```yaml
   - removeGreenNoise: { amount: 1.0 }
@@ -347,27 +356,27 @@ The enhancement pipeline supports these step types (use exactly one per step):
       Check the corners of the result: if one of them gets a strong color or brightness, go back to `2`.
     - `6` with `sampleGrid: 24` and `kappa: 1.5` for a compact target (a galaxy, a planetary nebula, a globular cluster) with colored glows in the corners or along the edges that degree 2 and 4 leave. The denser grid and the stricter `kappa` keep stars and the target out of the fit, so the high degree follows the color gradients and not the object. Check that faint outer parts of the target are still there.
 
-  ![before](images/enhance_removebackground_before.png) → ![after](images/enhance_removebackground_after.png)
+  ![The same image with a gradient, after degree 2 and after degree 4](images/enhance_removebackground.jpg)
+  *Helix Nebula with the gradient of a bright sky. Degree 2 leaves a green glow on the left, degree 4 removes most of it. The brightness is stretched for display.*
 
 - **`autoStretch`** - Automatic STF (Screen Transfer Function) stretch; estimates background and noise from the image, then applies a Midtone Transfer Function to bring the background to a target brightness
 
-  ![before](images/enhance_linear_baseline.png) → ![after](images/enhance_autostretch_after.png)
+  See [Comparison of the Stretches](#comparison-of-the-stretches).
 
 - **`linearPercentile`** - Linear histogram stretching
 
-  ![before](images/enhance_linear_baseline.png) → ![after](images/enhance_linearpercentile_after.png)
-
 - **`arcsinh`** - Hyperbolic arcsine stretch; maps [0,1]→[0,1] via `asinh(β·x)/asinh(β)`, lifts faint nebulosity. Every channel is stretched on its own, so bright colors become less saturated
 
-  ![before](images/enhance_linear_baseline.png) → ![after](images/enhance_arcsinh_after.png)
+  See [Comparison of the Stretches](#comparison-of-the-stretches).
 
 - **`generalizedHyperbolicStretch`** - Parametric stretch around the symmetry point `SP`. The formula differs from the Generalized Hyperbolic Stretch of Siril and PixInsight, so their parameter values cannot be used here. Uses `SP + asinh(D·sinh(b·(x−SP)))/b` internally, with linear extrapolation outside `[LP, HP]` to protect shadows and highlights. When `b=0`, degenerates to a linear stretch with gain `D`.
 
-  ![before](images/enhance_linear_baseline.png) → ![after](images/enhance_generalizedhyperbolicstretch_after.png)
+  See [Comparison of the Stretches](#comparison-of-the-stretches).
 
 - **`sigmoid`** - S-curve contrast enhancement
 
-  ![before](images/enhance_stretched_baseline.png) → ![after](images/enhance_sigmoid_after.png)
+  ![Curves of sigmoid for different midpoint and strength](images/enhance_curves_sigmoid.png)
+  *Brightness before (horizontal) and after the step (vertical). Lower `midpoint` = brighter, higher `strength` = more contrast. With `strength: 1` and `midpoint: 0.5` nothing changes.*
 
 - **`highlightProtection`** (optional modifier, combinable with any stretch step) — after the stretch is applied, pixels whose luminance exceeds `threshold` are linearly blended back toward the original: fully stretched at `threshold`, fully original at luminance 1.0. Prevents star-core blowout ("star whitening"). Parameter: `threshold` (0.0–1.0, default 0.5).
 - **`blur`** - Apply Gaussian blur
@@ -375,11 +384,12 @@ The enhancement pipeline supports these step types (use exactly one per step):
 - **`unsharpMask`** - Apply unsharp mask filter
 - **`reduceNoise`** - Multi-scale median-wavelet noise reduction
 
-  ![before](images/enhance_stretched_baseline.png) → ![after](images/enhance_reducenoise_after.png)
+  See the comparison at `tgvDenoise`.
 
 - **`tgvDenoise`** - TGV2 (Total Generalized Variation, order 2) denoising via the Chambolle-Pock primal-dual algorithm. Edge-preserving variational method that avoids the "plastic" look of wavelet approaches. Parameters: `lambda` (data fidelity; higher = less smoothing, default 100.0), `alpha0` (curvature weight; higher = smoother ramps, less staircase, default 1.0), `alpha1` (gradient weight; higher = flatter regions, softer edges, default 2.0), `iterations` (Chambolle-Pock iterations, default 100).
 
-  ![before](images/enhance_stretched_baseline.png) → ![after](images/enhance_tgvdenoise_after.png)
+  ![Noisy image, after reduceNoise and after tgvDenoise](images/enhance_noise.jpg)
+  *Eagle Nebula, only 9 frames, enlarged. `reduceNoise` with `thresholds: [0.06, 0.04, 0.02]`, `tgvDenoise` with `lambda: 5`. Both are much stronger than the defaults to make the effect visible: faint stars and fine details are softened too.*
 
 - **`deconvolve`** - Richardson-Lucy or Wiener deconvolution to restore resolution
 - **`cosmeticCorrection`** - Remove hot/cold pixels
@@ -411,15 +421,19 @@ The enhancement pipeline supports these step types (use exactly one per step):
   off smoothly towards white instead of clipping, which keeps the structure in a bright core. The roll-off starts below
   `finalObject` by this fraction of the range between `finalSky` and `finalObject` (0.0 = starts at `finalObject`). This is independent of `skyTarget`, which only defines the brightness of the exposures.
 
-  ![before](images/enhance_stretched_baseline.png) → ![after](images/enhance_highdynamicrange_after.png)
+  ![Orion Nebula with autoStretch and with highDynamicRange](images/enhance_hdr.jpg)
+  *Orion Nebula. A single stretch burns out the core, the combined exposures keep its structure and the stars in it.*
+
+  ![highDynamicRange with finalGamma 1.0, 1.35 and 2.0](images/enhance_finalgamma.jpg)
+  *`finalGamma` with the same sky and object level: higher values darken the mid-tones and the faint outer parts.*
 
 - **`extractStars`** - Separate stars and background via inpainting, process independently, recombine. Parameters: `factor` (star radius multiplier × FWHM, default 2.0), `softMaskBlurRadius` (feather radius, default 5), `inpaint` (background fill: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`), `starImageAlgorithm` (star image creation: `Copy` | `Subtract` | `SoftMaskedMultiply` | `StarNet`, default `Subtract`; `StarNet` runs the external StarNet++ program, configured by `starnetExecutable` (default: `starnet++` on the PATH) and `starnetStride` (default 256)), `mergeAlgorithm` (branch merge: `LinearSoftBlend` | `AdditiveMerge` | `None`, default `AdditiveMerge`). `inpaint: None` uses the legacy copy-and-subtract method.
 
-  ![before](images/enhance_stretched_baseline.png) → ![after](images/enhance_extractstars_after.png)
+  See the [comparison with `removeStars`](variants-and-sources.md#starbackground-separation--extractstars).
 
 - **`removeStars`** - Subtract detected stars to produce a starless background image. Parameters: `factor` (star radius multiplier × FWHM, default 1.0), `inpaint` (fill algorithm for holes: `None` | `Annulus` | `Erosion` | `Polynomial` | `RBF` | `Telea`, default `Erosion`)
 
-  ![before](images/enhance_stretched_baseline.png) → ![after](images/enhance_removestars_after.png)
+  The holes of bright stars in a nebula can stay visible, see the [comparison with StarNet++](variants-and-sources.md#starbackground-separation--extractstars).
 - **`decompose`** - Split into LRGB/RGB/HSB components, process each, recombine
 - **`compositeChannels`** - Assemble named sources (R, G, B) into a single RGB image
 - **`remapChannels`** - Apply a linear channel mix to an RGB image. Each output channel (`red`, `green`, `blue`) is a weighted sum whose sources are raw input channels and/or named signals; results are clamped to [0, 1]. Default weights form the identity matrix (safe/non-destructive pass-through).
@@ -527,6 +541,20 @@ brightness for different targets. Use it instead of a chain of stretch and `sigm
 ```
 The background reaches its target exactly. The highlights are only compressed if they would end up above their target.
 
+### Comparison of the Stretches
+
+![The linear image and the same image after the different stretches](images/enhance_stretches.jpg)
+*Galaxy M33 after background removal and white balance, with histograms. Settings: `autoStretch` with `targetBackground: 0.1`, `arcsinh` with `beta: 500`,
+`generalizedHyperbolicStretch` with `D: 100`, `b: 8`, `SP: 0`, `sigmoid` with `midpoint: 0.3`, `strength: 2`, `targetStretch` with `targetBackground: 0.12`, `targetHighlight: 0.9`.*
+
+- `targetStretch` and `autoStretch` measure the image, so the same settings fit most images.
+- `arcsinh` and `generalizedHyperbolicStretch` are fixed curves. They also lift the sky and do not set a black point, so the result is gray
+  if the sky is not removed first, here with `linearPercentile` and `minPercentile: 0.02`. The right values depend on the brightness of the image.
+- `sigmoid` adds contrast to an image that is already stretched.
+
+![Curves of arcsinh and generalizedHyperbolicStretch](images/enhance_curves_stretch.png)
+*Brightness before (horizontal) and after the step (vertical). The steeper the start of the curve, the more the faint parts are lifted.*
+
 ## Parameter Ranges and Tips
 
 **Debayer Algorithms:**
@@ -574,3 +602,5 @@ The background reaches its target exactly. The highlights are only compressed if
 
 **Quantize:**
 - `levels`: 2 (binary) to 256 (full 8-bit, near-lossless); default 16 gives visible posterization; minimum 2
+
+*Photos © Eric Obermühlner*

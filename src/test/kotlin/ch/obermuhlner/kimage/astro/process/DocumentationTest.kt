@@ -104,4 +104,10 @@ class DocumentationTest {
         val step = load(example)!!.enhance.steps.mapNotNull { it.extractStars }.single()
         assertEquals(ExtractStarsConfig().starThreshold, step.starThreshold)
     }
+
+    @Test
+    fun `all images are used`() {
+        val unused = File("docs/images").listFiles()!!.map { it.name }.filter { it !in Documentation.text }
+        assertEquals(emptyList<String>(), unused.sorted())
+    }
 }

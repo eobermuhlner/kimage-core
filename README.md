@@ -225,7 +225,7 @@ Anything else (dated folders such as `2024-08-10 Flat`, `Flat_OFF`) is not guess
 | Format | Input | Output | Notes |
 |---|---|---|---|
 | FITS (`fit`, `fits`, also `.gz` as input) | yes | yes | Best input format. Written as 32-bit float without the header values of the original |
-| TIFF (`tif`, `tiff`) | yes | yes | Written with 16 bits per channel. Default of the files between the stages |
+| TIFF (`tif`, `tiff`) | yes | yes | Written with 16 bits per channel. Default of the files between the stages. 16-bit files that are compressed with a predictor cannot be read: save them without compression |
 | PNG | yes | yes | Written with 16 bits per channel |
 | JPEG | yes | yes | 8 bits per channel: only for sharing, a poor input |
 | Camera raw (CR2, NEF, ARW, ...), XISF | no | no | Convert to FITS or TIFF first |
